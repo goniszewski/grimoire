@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -101,15 +100,15 @@ export function findUnregistered(findings: Finding[], exceptions: ExceptionEntry
   return findings.filter((f) => !registered.has(`${f.package}:${f.ghsa}`.toLowerCase()));
 }
 
+// Commands are fixed literals (npm/bun audit) with argument arrays — no shell involved.
 function runCapture(command: string, args: string[], cwd: string): string {
-  try {
-    return execFileSync(command, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  } catch (error) {
-    // npm/bun audit exit non-zero when findings exist; stdout still holds the JSON report
-    const stdout = (error as { stdout?: string }).stdout;
-    if (stdout) return stdout;
-    throw error;
+  const proc = Bun.spawnSync([command, ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  const stdout = proc.stdout.toString();
+  // npm/bun audit exit non-zero when findings exist; stdout still holds the JSON report
+  if (proc.exitCode !== 0 && !stdout) {
+    throw new Error(`${command} ${args.join(" ")} failed in ${cwd}: ${proc.stderr.toString()}`);
   }
+  return stdout;
 }
 
 function main(): number {
