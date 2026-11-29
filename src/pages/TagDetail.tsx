@@ -2,17 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import {
-  ArrowLeft,
-  Calendar,
-  ExternalLink,
-  Globe,
-  Hash,
-  Loader2,
-  Pencil,
-  Search,
-  Tags as TagsIcon,
-} from "lucide-react";
+import { ArrowLeft, Calendar, ExternalLink, Hash, Loader2, Pencil, Search, Tags as TagsIcon } from "lucide-react";
 import { listBookmarks, listTags, updateTag, type ApiBookmark, type ApiTag } from "@/lib/api";
 import { bookmarkKeys } from "@/hooks/use-bookmarks";
 import { Badge } from "@/components/ui/badge";
@@ -23,6 +13,7 @@ import { toast } from "@/hooks/use-toast";
 import { applyRenamedTagToCache } from "@/lib/tag-cache";
 import { isDemoMode } from "@/demo/enabled";
 import { DemoInstallPrompt } from "@/components/DemoInstallPrompt";
+import { BookmarkFavicon } from "@/components/BookmarkFavicon";
 
 const PAGE_SIZE = 20;
 
@@ -56,22 +47,10 @@ function TagBookmarkRow({
   currentTag: string;
 }) {
   const displayTitle = bookmark.title ?? bookmark.url;
-  const favicon = bookmark.favicon_url;
 
   return (
     <article className="group flex min-w-0 items-center gap-3 rounded-lg border bg-card px-4 py-3 transition-[border-color,box-shadow] duration-150 ease-out hover:border-primary/30 hover:shadow-sm">
-      {favicon ? (
-        <img
-          src={favicon}
-          alt=""
-          className="h-4 w-4 shrink-0 rounded-sm"
-          onError={(event) => {
-            (event.target as HTMLImageElement).style.display = "none";
-          }}
-        />
-      ) : (
-        <Globe className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      )}
+      <BookmarkFavicon faviconUrl={bookmark.favicon_url} domain={bookmark.domain} className="h-4 w-4 shrink-0 rounded-sm" />
 
       <div className="min-w-0 flex-1">
         <h2 className="truncate text-sm font-medium">{displayTitle}</h2>

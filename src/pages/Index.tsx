@@ -49,7 +49,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRevisitState, loadDemoData } from "@/lib/api";
 import { isDemoMode } from "@/demo/enabled";
 import { DemoInstallPrompt } from "@/components/DemoInstallPrompt";
-import { generatedFavicon } from "@/lib/media-url";
+import { bookmarkFavicon } from "@/lib/media-url";
 
 const Index = () => {
   const store = useBookmarks();
@@ -348,7 +348,7 @@ const Index = () => {
       rawTitle: bm.title,
       summary: bm.description ?? "",
       domain: bm.domain,
-      favicon: bm.favicon_url ?? generatedFavicon(bm.domain),
+      favicon: bookmarkFavicon(bm.favicon_url, bm.domain),
       tags: bm.tags,
       category: "Uncategorized",
       category_id: bm.category_id,

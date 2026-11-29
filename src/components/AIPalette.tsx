@@ -9,7 +9,8 @@ import {
   CommandSeparator,
 } from "@/components/ui/command";
 import { searchBookmarks, type ApiBookmark } from "@/lib/api";
-import { Globe, Plus, Loader2 } from "lucide-react";
+import { Plus, Loader2 } from "lucide-react";
+import { BookmarkFavicon } from "@/components/BookmarkFavicon";
 
 interface AIPaletteProps {
   open: boolean;
@@ -133,18 +134,7 @@ export function AIPalette({ open, onOpenChange, onSelectBookmark, onAddBookmark 
                 onSelect={() => handleSelect(bm)}
                 className="flex items-center gap-3"
               >
-                {bm.favicon_url ? (
-                  <img
-                    src={bm.favicon_url}
-                    alt=""
-                    className="h-4 w-4 shrink-0 rounded-sm"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).style.display = "none";
-                    }}
-                  />
-                ) : (
-                  <Globe className="h-4 w-4 shrink-0 text-muted-foreground" />
-                )}
+                <BookmarkFavicon faviconUrl={bm.favicon_url} domain={bm.domain} className="h-4 w-4 shrink-0 rounded-sm" />
                 <div className="flex-1 min-w-0">
                   <div className="truncate text-sm font-medium">
                     {bm.title ?? bm.url}

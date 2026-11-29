@@ -20,11 +20,7 @@ import type {
   LibraryParityFilterParams,
   TagMatch,
 } from "@/lib/api";
-import {
-  generatedFavicon,
-  normaliseBookmarkMediaSet,
-  normaliseDaemonMediaUrl,
-} from "@/lib/media-url";
+import { bookmarkFavicon, normaliseBookmarkMediaSet, normaliseDaemonMediaUrl } from "@/lib/media-url";
 
 export type SearchMode = "keyword" | "semantic" | "hybrid";
 
@@ -332,7 +328,7 @@ function toUIBookmark(bm: BookmarkForUi, categoryMap: Map<string, string>): UIBo
     rawTitle: bm.title,
     summary: bm.description ?? "",
     domain: bm.domain,
-    favicon: normaliseDaemonMediaUrl(bm.favicon_url) ?? generatedFavicon(bm.domain),
+    favicon: bookmarkFavicon(bm.favicon_url, bm.domain),
     screenshot: normaliseDaemonMediaUrl(bm.screenshot_url),
     tags: bm.tags,
     category: bm.category_id ? (categoryMap.get(bm.category_id) ?? "Uncategorized") : "Uncategorized",
