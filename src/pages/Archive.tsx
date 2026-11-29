@@ -12,7 +12,7 @@ import { toast } from "@/hooks/use-toast";
 import { ToastAction } from "@/components/ui/toast";
 import { formatDistanceToNow } from "date-fns";
 import { openBookmarkExternal } from "@/lib/bookmark-open";
-import { bookmarkFavicon, generatedFavicon } from "@/lib/media-url";
+import { bookmarkFavicon } from "@/lib/media-url";
 
 const archiveQueryKey = bookmarkKeys.archive;
 

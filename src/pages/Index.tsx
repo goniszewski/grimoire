@@ -49,7 +49,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRevisitState, loadDemoData } from "@/lib/api";
 import { isDemoMode } from "@/demo/enabled";
 import { DemoInstallPrompt } from "@/components/DemoInstallPrompt";
-import { bookmarkFavicon, generatedFavicon } from "@/lib/media-url";
+import { bookmarkFavicon } from "@/lib/media-url";
 
 const Index = () => {
   const store = useBookmarks();

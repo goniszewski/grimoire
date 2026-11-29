@@ -26,7 +26,7 @@ import { ArrowLeft, Trash2, ArchiveRestore, ExternalLink, Search } from "lucide-
 import { toast } from "@/hooks/use-toast";
 import { formatDistanceToNow, differenceInDays, addDays, parseISO } from "date-fns";
 import { openBookmarkExternal } from "@/lib/bookmark-open";
-import { bookmarkFavicon, generatedFavicon } from "@/lib/media-url";
+import { bookmarkFavicon } from "@/lib/media-url";
 
 const RETENTION_DAYS = 30;
 

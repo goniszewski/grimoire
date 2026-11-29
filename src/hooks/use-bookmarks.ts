@@ -20,7 +20,7 @@ import type {
   LibraryParityFilterParams,
   TagMatch,
 } from "@/lib/api";
-import { bookmarkFavicon, generatedFavicon, normaliseBookmarkMediaSet, normaliseDaemonMediaUrl } from "@/lib/media-url";
+import { bookmarkFavicon, normaliseBookmarkMediaSet, normaliseDaemonMediaUrl } from "@/lib/media-url";
 
 export type SearchMode = "keyword" | "semantic" | "hybrid";
 
