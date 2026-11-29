@@ -60,7 +60,7 @@ jobs:
 
       - name: Install daemon dependencies
         working-directory: daemon
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Run production dependency audit
         run: npm run audit:production

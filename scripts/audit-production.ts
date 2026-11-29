@@ -40,9 +40,11 @@ export interface ExceptionsFile {
   exceptions: ExceptionEntry[];
 }
 
+const GHSA_PATTERN = /GHSA-[a-z0-9-]+/i;
+
 function ghsaFromUrl(url: string | undefined): string {
   if (!url) return "UNKNOWN";
-  const match = url.match(/GHSA-[a-z0-9-]+/i);
+  const match = GHSA_PATTERN.exec(url);
   return match ? match[0].toUpperCase() : "UNKNOWN";
 }
 
