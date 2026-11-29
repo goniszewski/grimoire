@@ -101,6 +101,11 @@ other sites cannot frame the UI.
 - Safe backup names and daemon-local encrypted package path checks.
 - In-process guards that prevent concurrent destructive or expensive backup
   work.
+- Request-body caps enforced while reading the stream, so chunked bodies
+  (no `Content-Length`) and bodies larger than their declared
+  `Content-Length` are rejected with `413` just like oversized declared
+  bodies. Mutating routes cap at 64 KiB by default, `/capture` at 256 KiB,
+  `/settings` at 512 KiB, and `/import` at 10 MiB.
 
 ### Data Protection
 

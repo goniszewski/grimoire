@@ -272,6 +272,53 @@ describe("Security hardening", () => {
     expect(captureRes.status).toBe(413);
   });
 
+  it("rejects oversized chunked bodies with no Content-Length header", async () => {
+    const app = createApp({ db, queue, startTime: new Date(), version: "0.0.0-test", staticDir: false });
+
+    const oversized = new Uint8Array(256 * 1024 + 1);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(oversized);
+        controller.close();
+      },
+    });
+    const res = await app.request("/capture", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: stream,
+    });
+    expect(res.status).toBe(413);
+  });
+
+  it("rejects bodies that exceed their declared Content-Length", async () => {
+    const app = createApp({ db, queue, startTime: new Date(), version: "0.0.0-test", staticDir: false });
+
+    const res = await app.request("/capture", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Content-Length": "2" },
+      body: `{"url":"${"https://example.com/".padEnd(256 * 1024, "a")}"}`,
+    });
+    expect(res.status).toBe(413);
+  });
+
+  it("parses an in-limit body that has no Content-Length header", async () => {
+    const app = createApp({ db, queue, startTime: new Date(), version: "0.0.0-test", staticDir: false });
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{}"));
+        controller.close();
+      },
+    });
+    // Reaches the handler (422 on the empty payload), proving the capped body was replayed.
+    const res = await app.request("/backup/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: stream,
+    });
+    expect(res.status).toBe(422);
+  });
+
   it("rejects invalid declared body lengths on guarded endpoints", async () => {
     const app = createApp({ db, queue, startTime: new Date(), version: "0.0.0-test", staticDir: false });
 
