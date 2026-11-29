@@ -23,6 +23,7 @@ import { toast } from "@/hooks/use-toast";
 import { applyRenamedTagToCache } from "@/lib/tag-cache";
 import { isDemoMode } from "@/demo/enabled";
 import { DemoInstallPrompt } from "@/components/DemoInstallPrompt";
+import { bookmarkFavicon } from "@/lib/media-url";
 
 const PAGE_SIZE = 20;
 
@@ -56,7 +57,7 @@ function TagBookmarkRow({
   currentTag: string;
 }) {
   const displayTitle = bookmark.title ?? bookmark.url;
-  const favicon = bookmark.favicon_url;
+  const favicon = bookmarkFavicon(bookmark.favicon_url, bookmark.domain);
 
   return (
     <article className="group flex min-w-0 items-center gap-3 rounded-lg border bg-card px-4 py-3 transition-[border-color,box-shadow] duration-150 ease-out hover:border-primary/30 hover:shadow-sm">
