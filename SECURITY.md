@@ -133,6 +133,15 @@ other sites cannot frame the UI.
 Public one-command, published-artifact, and Homebrew validation must not be
 claimed while unauthenticated release URLs return `404`.
 
+## Dependency Audit Exceptions
+
+`npm run audit:production` runs the production dependency audits (root npm
+tree, root `bun.lock` tree, and the daemon) and fails on any advisory that is
+not listed in [`docs/security-audit-exceptions.json`](docs/security-audit-exceptions.json).
+Each exception must name an owner, an applicability note, and a review date;
+expired review dates fail the check. The same gate runs in CI (Quality Gates,
+`dependency-audit` job).
+
 ## Known Limitations
 
 - Any local process that can reach `127.0.0.1:3210` can call unprotected REST
