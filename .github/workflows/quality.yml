@@ -138,6 +138,36 @@ jobs:
           path: test-results/
           if-no-files-found: warn
 
+  e2e-mocked:
+    name: Browser e2e, mocked daemon flows (TASK-136)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install Chromium
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Run mocked-flow e2e (Vite dev server auto-starts)
+        run: ./node_modules/.bin/playwright test --project=chromium
+
+      - name: Upload e2e artifacts on failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: grimoire-e2e-mocked-artifacts
+          path: test-results/
+          if-no-files-found: warn
+
   homebrew:
     name: Homebrew tap and install smoke test
     runs-on: macos-latest
