@@ -9,6 +9,7 @@ import { test as base, expect, type Page } from "@playwright/test";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import {
   closeSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -28,6 +29,26 @@ const DAEMON_ENTRY = join(DAEMON_CWD, "src", "index.ts");
 
 const HEALTH_TIMEOUT_MS = 30_000;
 const STOP_TIMEOUT_MS = 5_000;
+
+// Child processes get a constant PATH (never an inherited variable one) and the
+// binaries are resolved to absolute paths in the parent, where the real PATH
+// is available.
+const CONST_PATH = "/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin";
+
+function resolveOnPath(bin: string): string {
+  for (const dir of (process.env.PATH ?? "").split(":")) {
+    if (!dir) continue;
+    const candidate = join(dir, bin);
+    if (existsSync(candidate)) return candidate;
+  }
+  return bin;
+}
+
+const BUN_BIN = resolveOnPath("bun");
+
+function childBaseEnv(): NodeJS.ProcessEnv {
+  return { PATH: CONST_PATH, HOME: process.env.HOME ?? tmpdir() };
+}
 
 export interface RealDaemonHandle {
   baseURL: string;
@@ -92,7 +113,13 @@ function stopChild(child: ChildProcess | null): Promise<void> {
 
 function buildFrontend(): void {
   if (process.env.GRIMOIRE_E2E_SKIP_BUILD === "1") return;
-  execFileSync("npm", ["run", "build"], { cwd: REPO_ROOT, stdio: "pipe" });
+  // Same as `npm run build` (which is `vite build`), invoked directly so the
+  // child never needs an inherited PATH.
+  execFileSync(process.execPath, [join(REPO_ROOT, "node_modules/vite/bin/vite.js"), "build"], {
+    cwd: REPO_ROOT,
+    stdio: "pipe",
+    env: childBaseEnv(),
+  });
 }
 
 function listDataDirFiles(dataDir: string): string[] {
@@ -123,7 +150,7 @@ const withDaemon = base.extend<Record<string, never>, { realDaemon: RealDaemonHa
       // AI and embeddings stay off: no keys, so enrichment never leaves the
       // machine and bookmark content is fully determined by what the test saves.
       const env: NodeJS.ProcessEnv = {
-        ...process.env,
+        ...childBaseEnv(),
         HOST: "127.0.0.1",
         PORT: String(port),
         DATA_DIR: dataDir,
@@ -136,7 +163,7 @@ const withDaemon = base.extend<Record<string, never>, { realDaemon: RealDaemonHa
 
       let child: ChildProcess | null = null;
       const start = async (): Promise<void> => {
-        child = spawn("bun", [DAEMON_ENTRY], {
+        child = spawn(BUN_BIN, [DAEMON_ENTRY], {
           cwd: DAEMON_CWD,
           env,
           stdio: ["ignore", logFd, logFd],
