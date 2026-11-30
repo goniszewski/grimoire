@@ -187,13 +187,15 @@ test("export and import round-trip through the real daemon", async ({ page, real
   expect(importBody.data.total).toBeGreaterThanOrEqual(1);
 
   // The import runs in the background; poll the real list until it lands.
-  let imported: BookmarkRow | undefined;
-  const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline && !imported) {
-    imported = await findBookmarkByUrl(page, baseURL, importUrl);
-    if (!imported) await page.waitForTimeout(500);
-  }
-  expect(imported, `imported bookmark ${importUrl} should appear`).toBeDefined();
+  await expect
+    .poll(async () => (await findBookmarkByUrl(page, baseURL, importUrl))?.id, {
+      timeout: 20_000,
+      intervals: [250, 500, 1000],
+      message: `imported bookmark ${importUrl} should appear in the real daemon`,
+    })
+    .toBeDefined();
+  const imported = await findBookmarkByUrl(page, baseURL, importUrl);
+  expect(imported).toBeDefined();
 
   // The imported title is searchable through the real search API.
   const hits = await searchApi(page, baseURL, importToken);

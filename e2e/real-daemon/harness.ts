@@ -16,6 +16,7 @@ import {
   readdirSync,
   rmSync,
 } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -47,7 +48,7 @@ function freePort(): Promise<number> {
     server.on("error", reject);
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
-      const port = typeof address === "object" && address !== null ? address.port : 0;
+      const port = address?.port ?? 0;
       server.close(() => resolvePort(port));
     });
   });
@@ -208,7 +209,7 @@ export const test = withDaemon.extend({
 export { expect };
 
 export function uniqueToken(prefix: string): string {
-  const random = Math.random().toString(36).slice(2, 10);
+  const random = randomBytes(6).toString("hex");
   return `${prefix}${Date.now().toString(36)}${random}`;
 }
 
