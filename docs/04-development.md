@@ -133,4 +133,33 @@ npm run tools:setup
 export PATH="$PWD/local/bin:$PATH"
 ```
 
+## Pre-release security and integrity checklist
+
+Before publishing a release, every item below must hold on the exact release
+commit. Most are enforced by CI on every pull request; run the local commands
+once against the release candidate as well.
+
+- `npm run check` passes: lint, type-check (frontend + daemon), unit and
+  daemon tests, API docs drift check, production build, task-board validation
+  (`npm run task-board:check`), and the production dependency audit
+  (`npm run audit:production`).
+- The production dependency audit has no unreviewed findings. Every remaining
+  finding must be registered in
+  [security-audit-exceptions.json](security-audit-exceptions.json) with an
+  owner, an applicability note, and an unexpired review date; expired or
+  unregistered findings fail the audit.
+- CI `Quality Gates` is green on the release commit, including the browser
+  e2e jobs: mocked daemon flows (`e2e-mocked`), real isolated daemon core
+  journey (`e2e-real-daemon`), and the static demo smoke (`demo`).
+- Request-body caps are verified by focused daemon tests: declared,
+  chunked, and under-declared oversized bodies are rejected with `413`.
+  Limits: 64 KiB default JSON, `/capture` 256 KiB, `/settings` 512 KiB,
+  `/import` 10 MiB. See [SECURITY.md](../SECURITY.md) for the full boundary.
+- The daemon remains loopback-only by default (`127.0.0.1:3210`, Docker
+  `127.0.0.1:3210:3210`); any non-loopback origin must be an exact
+  `CORS_ORIGINS` entry behind an authenticated proxy, never a wildcard.
+- Release archives are built from the tagged commit, signed, and verified
+  with `npm run release:final:check` before the formula and installer pins
+  are updated (see the release steps above).
+
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for contribution expectations.
