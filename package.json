@@ -33,6 +33,7 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "test:e2e:demo": "playwright test --config=playwright.demo.config.ts",
+    "test:e2e:real": "GRIMOIRE_E2E_SKIP_DEV_SERVER=1 playwright test --project=chromium-real-daemon",
     "type-check": "npm run type-check:frontend && npm run type-check:daemon",
     "type-check:daemon": "cd daemon && bun run check",
     "type-check:frontend": "tsc --noEmit -p tsconfig.app.json",
