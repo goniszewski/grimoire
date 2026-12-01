@@ -571,7 +571,7 @@ function verifyPublishedSignature(options: {
 function signerPrimaryFingerprint(statusOutput: string): string | undefined {
   for (const line of statusOutput.split(/\r?\n/)) {
     const fields = line.trim().split(/\s+/);
-    if (fields[0] === "[GNUPG:]" && fields[1] === "VALIDSIG") return fields[fields.length - 1].toUpperCase();
+    if (fields[0] === "[GNUPG:]" && fields[1] === "VALIDSIG") return fields.at(-1)?.toUpperCase();
   }
   return undefined;
 }
