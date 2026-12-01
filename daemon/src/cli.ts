@@ -713,6 +713,7 @@ async function handleUpdateInstallCommand(
           archivePath: archive,
           checksumPath: checksum!,
           signaturePath: signature,
+          keyPath: undefined,
         }
       : await resolveDownloadedUpgradeArtifact(parsed, io, workDir, { requireSignature: !allowUnsigned });
 
@@ -720,6 +721,7 @@ async function handleUpdateInstallCommand(
       archivePath: artifact.archivePath,
       checksumPath: artifact.checksumPath,
       signaturePath: artifact.signaturePath,
+      keyPath: artifact.keyPath,
       signatureRunner: io.spawnSync,
       env: installEnv,
       workDir,
@@ -769,6 +771,7 @@ async function resolveDownloadedUpgradeArtifact(
   archivePath: string;
   checksumPath: string;
   signaturePath?: string;
+  keyPath?: string;
 }> {
   const requestedVersion = parsed.values.get("--version");
   let version = requestedVersion;
