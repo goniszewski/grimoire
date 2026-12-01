@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdtempSync,
@@ -28,10 +29,19 @@ export type InstallerRunner = (
   error?: Error;
 };
 
+/**
+ * Pinned primary-key fingerprint of the Grimoire release signing key. Used when
+ * LITTLEIMP_UPGRADE_SIGNING_KEY_FINGERPRINTS is not set; matches install.sh.
+ */
+export const RELEASE_SIGNING_KEY_FINGERPRINT = "DB04AD8F2F2CB7753F0DFA3FED72EFB58D928945";
+const RELEASE_KEY_NAME = "grimoire-release-key.asc";
+
 export type DownloadedUpgradeArtifact = {
   archivePath: string;
   checksumPath: string;
   signaturePath?: string;
+  /** Published release signing key, imported into an isolated keyring to verify the signature. */
+  keyPath?: string;
 };
 
 export type VerifiedUpgradeArtifact = {
@@ -102,6 +112,10 @@ export async function downloadUpgradeArtifact(options: {
   await downloadRequired(fetchImpl, `${baseUrl}/${archiveName}`, archivePath, archiveName);
   await downloadRequired(fetchImpl, `${baseUrl}/${archiveName}.sha256`, checksumPath, `${archiveName}.sha256`);
   const hasSignature = await downloadOptional(fetchImpl, `${baseUrl}/${archiveName}.asc`, signaturePath);
+  const keyPath = join(options.workDir, RELEASE_KEY_NAME);
+  if (hasSignature) {
+    await downloadRequired(fetchImpl, `${baseUrl}/${RELEASE_KEY_NAME}`, keyPath, RELEASE_KEY_NAME);
+  }
 
   if (requireSignature && !hasSignature) {
     throw new UpgradeError(
@@ -114,6 +128,7 @@ export async function downloadUpgradeArtifact(options: {
     archivePath,
     checksumPath,
     signaturePath: hasSignature ? signaturePath : undefined,
+    keyPath: hasSignature ? keyPath : undefined,
   };
 }
 
@@ -121,6 +136,8 @@ export function verifyAndExtractUpgradeArtifact(options: {
   archivePath: string;
   checksumPath: string;
   signaturePath?: string;
+  /** Published release key; when set, the signature is verified in an isolated keyring. */
+  keyPath?: string;
   signatureRunner?: InstallerRunner;
   env?: Record<string, string | undefined>;
   workDir: string;
@@ -141,7 +158,8 @@ export function verifyAndExtractUpgradeArtifact(options: {
     archivePath,
     options.signaturePath,
     options.signatureRunner,
-    options.env
+    options.env,
+    options.keyPath
   );
 
   if (requireSignature && !signatureVerified) {
@@ -327,42 +345,72 @@ function verifySignatureIfPresent(
   archivePath: string,
   signaturePath?: string,
   runner?: InstallerRunner,
-  env?: Record<string, string | undefined>
+  env?: Record<string, string | undefined>,
+  keyPath?: string
 ): boolean {
   const resolvedSignaturePath = signaturePath ? resolve(signaturePath) : `${archivePath}.asc`;
   if (!existsSync(resolvedSignaturePath)) return false;
   const run = runner ?? defaultInstallerRunner;
-  const result = run("gpg", ["--batch", "--status-fd", "1", "--verify", resolvedSignaturePath, archivePath], {
-    encoding: "utf8",
-    env: sanitizedEnv(env),
-  });
 
-  if (result.error) {
-    throw new UpgradeError("A detached signature was provided, but gpg is not installed. Install gpg and retry.");
-  }
-  if (result.status !== 0) {
-    throw new UpgradeError(`Signature verification failed for ${basename(archivePath)}. Refusing to upgrade.`);
-  }
+  // With a published key, verify in a throwaway keyring so the result does not
+  // depend on, or change, the user's own GnuPG state. Without one (offline
+  // --archive installs) fall back to the user's keyring; the fingerprint pin
+  // below still applies.
+  const gnupgHome = keyPath ? mkdtempSync(join(tmpdir(), "grimoire-upgrade-gnupg-")) : undefined;
+  const gpgEnv = sanitizedEnv(gnupgHome ? { ...env, GNUPGHOME: gnupgHome } : env);
 
-  const allowedFingerprints = configuredSigningFingerprints(env);
-  if (allowedFingerprints.length > 0) {
+  try {
+    if (keyPath && gnupgHome) {
+      chmodSync(gnupgHome, 0o700);
+      const imported = run("gpg", ["--batch", "--quiet", "--import", resolve(keyPath)], {
+        encoding: "utf8",
+        env: gpgEnv,
+      });
+      if (imported.error) {
+        throw new UpgradeError("A detached signature was provided, but gpg is not installed. Install gpg and retry.");
+      }
+      if (imported.status !== 0) {
+        throw new UpgradeError("Could not import the release signing key. Refusing to upgrade.");
+      }
+    }
+
+    const result = run("gpg", ["--batch", "--status-fd", "1", "--verify", resolvedSignaturePath, archivePath], {
+      encoding: "utf8",
+      env: gpgEnv,
+    });
+
+    if (result.error) {
+      throw new UpgradeError("A detached signature was provided, but gpg is not installed. Install gpg and retry.");
+    }
+    if (result.status !== 0) {
+      throw new UpgradeError(`Signature verification failed for ${basename(archivePath)}. Refusing to upgrade.`);
+    }
+
+    const configured = configuredSigningFingerprints(env);
+    const allowedFingerprints = configured.length > 0 ? configured : [RELEASE_SIGNING_KEY_FINGERPRINT];
     // GPG's human-readable output includes signer UIDs and primary-key
     // summaries, so it must not be used for key pinning. `VALIDSIG` is the
-    // machine-readable record for the key that produced the signature.
+    // machine-readable record: its first field is the signing (sub)key and its
+    // last field is the signer's primary key; either may be pinned.
     const found = outputToString(result.stdout)
       .split(/\r?\n/)
-      .map((line) => line.match(/^\[GNUPG:\]\s+VALIDSIG\s+([A-F0-9]{40}|[A-F0-9]{64})(?:\s|$)/i)?.[1])
-      .filter((fingerprint): fingerprint is string => Boolean(fingerprint))
+      .flatMap((line) => {
+        const fields = line.trim().split(/\s+/);
+        if (fields[0] !== "[GNUPG:]" || fields[1] !== "VALIDSIG") return [];
+        return [fields[2], fields.at(-1)];
+      })
+      .filter((fingerprint): fingerprint is string => /^([A-F0-9]{40}|[A-F0-9]{64})$/i.test(fingerprint ?? ""))
       .map((fingerprint) => fingerprint.toUpperCase());
-    const matched = found.some((fp) => allowedFingerprints.includes(fp));
-    if (!matched) {
+    if (!found.some((fp) => allowedFingerprints.includes(fp))) {
       throw new UpgradeError(
-        `Signature key fingerprint is not in LITTLEIMP_UPGRADE_SIGNING_KEY_FINGERPRINTS. Refusing to upgrade.`
+        "Signature was not made by the pinned Grimoire release key (or a key in LITTLEIMP_UPGRADE_SIGNING_KEY_FINGERPRINTS). Refusing to upgrade."
       );
     }
-  }
 
-  return true;
+    return true;
+  } finally {
+    if (gnupgHome) rmSync(gnupgHome, { recursive: true, force: true });
+  }
 }
 
 function validateArchiveMembers(archivePath: string, archiveName: string): string {

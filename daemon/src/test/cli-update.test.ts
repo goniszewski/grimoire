@@ -6,7 +6,7 @@ import { dirname, join } from "path";
 import { spawnSync } from "child_process";
 import { runLittleImpCli } from "../cli.js";
 import { version as PACKAGE_VERSION } from "../../package.json";
-import { releaseArchiveName } from "../update/upgrade.js";
+import { releaseArchiveName, verifyAndExtractUpgradeArtifact } from "../update/upgrade.js";
 import { NEWER_VERSION, expectedNewerRelease, newerReleaseFixtures } from "./helpers/release-fixtures.js";
 
 type FetchCall = {
@@ -434,7 +434,7 @@ describe("littleimp update CLI", () => {
       fixture.signaturePath,
       fixture.archivePath,
     ]);
-    expect(harness.stderr.join("\n")).toContain("Signature key fingerprint is not in");
+    expect(harness.stderr.join("\n")).toContain("not made by the pinned Grimoire release key");
   });
 
   it("downloads a selected release artifact before running the packaged upgrade", async () => {
@@ -456,6 +456,9 @@ describe("littleimp update CLI", () => {
       if (rawUrl.endsWith(`${fixture.archiveName}.asc`)) {
         return new Response(Bun.file(fixture.signaturePath));
       }
+      if (rawUrl.endsWith("grimoire-release-key.asc")) {
+        return new Response("public key\n");
+      }
       if (rawUrl === "http://127.0.0.1:3210/health") {
         return new Response(JSON.stringify({ status: "ok", version: fixture.version }), {
           status: 200,
@@ -472,7 +475,7 @@ describe("littleimp update CLI", () => {
         output: ["", "", ""],
         pid: 123,
         stdout: command === "gpg"
-          ? "[GNUPG:] VALIDSIG AAAABBBBCCCCDDDDEEEEFFFF0000111122223333 20260812T000000Z 0 0 1 10 00 AAAABBBBCCCCDDDDEEEEFFFF0000111122223333"
+          ? "[GNUPG:] VALIDSIG DB04AD8F2F2CB7753F0DFA3FED72EFB58D928945 20260812T000000Z 0 0 1 10 00 DB04AD8F2F2CB7753F0DFA3FED72EFB58D928945"
           : "",
         stderr: command === "gpg" ? "gpg: Good signature from Test Key" : "",
       };
@@ -500,6 +503,7 @@ describe("littleimp update CLI", () => {
       `${baseUrl}/${fixture.archiveName}`,
       `${baseUrl}/${fixture.archiveName}.sha256`,
       `${baseUrl}/${fixture.archiveName}.asc`,
+      `${baseUrl}/grimoire-release-key.asc`,
       "http://127.0.0.1:3210/health",
     ]);
     expect(spawnCalls.some((call) => call.command === "gpg")).toBe(true);
@@ -578,6 +582,9 @@ describe("littleimp update CLI", () => {
       if (rawUrl.endsWith(`${fixture.archiveName}.asc`)) {
         return new Response(Bun.file(fixture.signaturePath));
       }
+      if (rawUrl.endsWith("grimoire-release-key.asc")) {
+        return new Response("public key\n");
+      }
       if (rawUrl === "http://127.0.0.1:3210/health") {
         return new Response(JSON.stringify({ status: "ok", version: fixture.version }), {
           status: 200,
@@ -594,7 +601,7 @@ describe("littleimp update CLI", () => {
         output: ["", "", ""],
         pid: 123,
         stdout: command === "gpg"
-          ? "[GNUPG:] VALIDSIG AAAABBBBCCCCDDDDEEEEFFFF0000111122223333 20260812T000000Z 0 0 1 10 00 AAAABBBBCCCCDDDDEEEEFFFF0000111122223333"
+          ? "[GNUPG:] VALIDSIG DB04AD8F2F2CB7753F0DFA3FED72EFB58D928945 20260812T000000Z 0 0 1 10 00 DB04AD8F2F2CB7753F0DFA3FED72EFB58D928945"
           : "",
         stderr: command === "gpg" ? "gpg: Good signature" : "",
       };
@@ -621,6 +628,7 @@ describe("littleimp update CLI", () => {
       `${baseUrl}/${fixture.archiveName}`,
       `${baseUrl}/${fixture.archiveName}.sha256`,
       `${baseUrl}/${fixture.archiveName}.asc`,
+      `${baseUrl}/grimoire-release-key.asc`,
       "http://127.0.0.1:3210/health",
     ]);
     expect(spawnCalls.some((call) => call.command === "gpg")).toBe(true);
@@ -629,5 +637,59 @@ describe("littleimp update CLI", () => {
       signature_verified: true,
       restart_status: "healthy",
     });
+  });
+});
+
+describe("upgrade signature verification with the published release key", () => {
+  const gpgAvailable = spawnSync("gpg", ["--version"]).status === 0;
+  const run = gpgAvailable ? it : it.skip;
+
+  /** Re-signs the fixture archive with a throwaway key and writes the matching public key. */
+  function signWithThrowawayKey(fixture: ReturnType<typeof createUpgradeArchiveFixture>) {
+    const home = mkdtempSync(join(tmpdir(), "little-imp-upgrade-gpg-"));
+    chmodSync(home, 0o700);
+    const env = { ...process.env, GNUPGHOME: home };
+    const gpg = (args: string[]) => spawnSync("gpg", ["--batch", "--yes", ...args], { env, encoding: "utf8" });
+    const generated = gpg(["--passphrase", "", "--quick-generate-key", "Test Signer <test@example.invalid>", "ed25519", "sign", "1d"]);
+    if (generated.status !== 0) throw new Error(generated.stderr);
+    const listing = gpg(["--with-colons", "--fingerprint", "--list-secret-keys"]).stdout;
+    const fingerprint = /^fpr:+([A-F0-9]{40}):/m.exec(listing)?.[1] ?? "";
+    const signed = gpg(["--detach-sign", "--output", fixture.signaturePath, fixture.archivePath]);
+    if (signed.status !== 0) throw new Error(signed.stderr);
+    const keyPath = join(dirname(fixture.archivePath), "grimoire-release-key.asc");
+    writeFileSync(keyPath, gpg(["--armor", "--export", fingerprint]).stdout);
+    return { fingerprint, keyPath };
+  }
+
+  run("verifies in an isolated keyring when the signer matches the pinned fingerprint", () => {
+    const fixture = createUpgradeArchiveFixture({ signature: true });
+    const { fingerprint, keyPath } = signWithThrowawayKey(fixture);
+
+    const verified = verifyAndExtractUpgradeArtifact({
+      archivePath: fixture.archivePath,
+      checksumPath: fixture.checksumPath,
+      signaturePath: fixture.signaturePath,
+      keyPath,
+      env: { LITTLEIMP_UPGRADE_SIGNING_KEY_FINGERPRINTS: fingerprint },
+      workDir: mkdtempSync(join(tmpdir(), "little-imp-upgrade-work-")),
+    });
+
+    expect(verified.signatureVerified).toBe(true);
+  });
+
+  run("refuses a valid signature from a key other than the pinned release key by default", () => {
+    const fixture = createUpgradeArchiveFixture({ signature: true });
+    const { keyPath } = signWithThrowawayKey(fixture);
+
+    expect(() =>
+      verifyAndExtractUpgradeArtifact({
+        archivePath: fixture.archivePath,
+        checksumPath: fixture.checksumPath,
+        signaturePath: fixture.signaturePath,
+        keyPath,
+        env: {},
+        workDir: mkdtempSync(join(tmpdir(), "little-imp-upgrade-work-")),
+      })
+    ).toThrow("not made by the pinned Grimoire release key");
   });
 });
