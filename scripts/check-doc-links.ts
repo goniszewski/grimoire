@@ -47,9 +47,11 @@ export function headingSlugs(markdown: string): Set<string> {
   for (const line of markdown.split("\n")) {
     if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
     if (inFence) continue;
-    const m = /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
+    const m = /^#{1,6}\s+(\S.*)$/.exec(line);
     if (!m) continue;
-    const base = slugify(m[1].replace(/\[([^\]]*)\]\([^)]*\)/g, "$1"));
+    // Drop link targets and a closing-hash run; slugify removes the leftover brackets.
+    const text = m[1].replace(/\]\([^)]*\)/g, "").replace(/\s+#+\s*$/, "");
+    const base = slugify(text);
     const n = counts.get(base) ?? 0;
     counts.set(base, n + 1);
     slugs.add(n === 0 ? base : `${base}-${n}`);

@@ -63,15 +63,14 @@ const TASK_ID = /^(TASK-\d+)/;
 const STATUS_HEADER = /^\*\*Status:\*\*\s*(\S+)/im;
 const INDEX_ROW = /^\|\s*(TASK-\d+)\s*\|\s*\[[^\]]*\]\(([^)]+)\)\s*\|.*\|\s*([\w-]+)\s*\|\s*$/;
 
-/** Task-state drift: header vs directory, and README index vs the filesystem. */
-export function findStateDrift(files: StateFile[], readme: string | null): string[] {
+/** Header-vs-directory drift; also builds the id → file map used by the index check. */
+function findHeaderDrift(files: StateFile[], byId: Map<string, StateFile>): string[] {
   const problems: string[] = [];
-  const byId = new Map<string, StateFile>();
-
   for (const file of files) {
     const id = TASK_ID.exec(file.name)?.[1];
     if (!id) continue;
-    if (byId.has(id)) problems.push(`${id}: present in both ${byId.get(id)!.state}/ and ${file.state}/`);
+    const previous = byId.get(id);
+    if (previous) problems.push(`${id}: present in both ${previous.state}/ and ${file.state}/`);
     byId.set(id, file);
     const header = STATUS_HEADER.exec(file.content)?.[1];
     if (!header) problems.push(`${file.state}/${file.name}: missing **Status:** header`);
@@ -79,23 +78,37 @@ export function findStateDrift(files: StateFile[], readme: string | null): strin
       problems.push(`${file.state}/${file.name}: **Status:** says "${header}" but the file is in ${file.state}/`);
     }
   }
+  return problems;
+}
 
+function findIndexRowDrift(
+  row: { id: string; link: string; status: string },
+  file: StateFile | undefined
+): string[] {
+  if (!file) return [`README: ${row.id} links ${row.link} but no such task file exists`];
+  const problems: string[] = [];
+  const expected = `${file.state}/${file.name}`;
+  if (row.link !== expected) problems.push(`README: ${row.id} links ${row.link} but the file is ${expected}`);
+  if (row.status !== file.state) {
+    problems.push(`README: ${row.id} status "${row.status}" but the file is in ${file.state}/`);
+  }
+  return problems;
+}
+
+/** Task-state drift: header vs directory, and README index vs the filesystem. */
+export function findStateDrift(files: StateFile[], readme: string | null): string[] {
+  const byId = new Map<string, StateFile>();
+  const problems = findHeaderDrift(files, byId);
   if (readme === null) return problems;
+
   const indexed = new Set<string>();
   for (const line of readme.split("\n")) {
-    const row = INDEX_ROW.exec(line);
-    if (!row) continue;
-    const [, id, link, status] = row;
+    const match = INDEX_ROW.exec(line);
+    if (!match) continue;
+    const [, id, link, status] = match;
     if (indexed.has(id)) problems.push(`README: ${id} is indexed more than once`);
     indexed.add(id);
-    const file = byId.get(id);
-    if (!file) {
-      problems.push(`README: ${id} links ${link} but no such task file exists`);
-      continue;
-    }
-    const expected = `${file.state}/${file.name}`;
-    if (link !== expected) problems.push(`README: ${id} links ${link} but the file is ${expected}`);
-    if (status !== file.state) problems.push(`README: ${id} status "${status}" but the file is in ${file.state}/`);
+    problems.push(...findIndexRowDrift({ id, link, status }, byId.get(id)));
   }
   for (const id of byId.keys()) {
     if (!indexed.has(id)) problems.push(`README: ${id} has a task file but no index row`);

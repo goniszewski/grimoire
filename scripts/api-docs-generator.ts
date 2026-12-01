@@ -292,16 +292,14 @@ function extractStatusCodes(body: string): Set<number> {
   const patterns: Array<{ regex: RegExp; group: number }> = [
     { regex: /problem\s*\(\s*c\s*,\s*(\d{3})\s*,/g, group: 1 },
     { regex: /ok\s*\(\s*c\s*,\s*[^,)]+,\s*(\d{3})\s*\)/g, group: 1 },
-    { regex: /c\s*\.\s*json\s*\([^)]*,\s*(\d{3})\s*\)/g, group: 1 },
     { regex: /c\s*\.\s*body\s*\(\s*null\s*,\s*(\d{3})\s*\)/g, group: 1 },
   ];
 
   for (const { regex, group } of patterns) {
     // c.json(...) is handled by the balanced-paren scanner below.
-    if (regex.source.startsWith("c\\s*\\.\\s*json")) continue;
     let m: RegExpExecArray | null;
     while ((m = regex.exec(body)) !== null) {
-      codes.add(parseInt(m[group], 10));
+      codes.add(Number.parseInt(m[group], 10));
     }
   }
 
@@ -322,27 +320,33 @@ function extractStatusCodes(body: string): Set<number> {
   return codes;
 }
 
+/** Index just past the string literal that opens at `start`, honouring backslash escapes. */
+function skipStringLiteral(body: string, start: number): number {
+  const quote = body[start];
+  let i = start + 1;
+  while (i < body.length && body[i] !== quote) i += body[i] === "\\" ? 2 : 1;
+  return i + 1;
+}
+
 /** Returns the trailing numeric 3-digit argument of a call whose "(" was just consumed. */
 function lastTopLevelArgStatus(body: string, start: number): number | null {
   let depth = 1;
   let lastComma = -1;
   let i = start;
-  let quote: string | null = null;
-  for (; i < body.length && depth > 0; i++) {
+  while (i < body.length && depth > 0) {
     const ch = body[i];
-    if (quote) {
-      if (ch === "\\") i++;
-      else if (ch === quote) quote = null;
+    if (ch === '"' || ch === "'" || ch === "`") {
+      i = skipStringLiteral(body, i);
       continue;
     }
-    if (ch === '"' || ch === "'" || ch === "`") quote = ch;
-    else if (ch === "(" || ch === "{" || ch === "[") depth++;
-    else if (ch === ")" || ch === "}" || ch === "]") depth--;
+    if ("({[".includes(ch)) depth++;
+    else if (")}]".includes(ch)) depth--;
     else if (ch === "," && depth === 1) lastComma = i;
+    i++;
   }
   if (depth !== 0 || lastComma < 0) return null;
   const arg = body.slice(lastComma + 1, i - 1).trim();
-  return /^\d{3}$/.test(arg) ? parseInt(arg, 10) : null;
+  return /^\d{3}$/.test(arg) ? Number.parseInt(arg, 10) : null;
 }
 
 /**
