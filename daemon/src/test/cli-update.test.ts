@@ -62,6 +62,40 @@ function sha256(path: string): string {
   return hash.digest("hex");
 }
 
+/** Serves the release archive, checksum, signature, signing key, and daemon health for a fixture. */
+function releaseArtifactResponse(
+  rawUrl: string,
+  fixture: ReturnType<typeof createUpgradeArchiveFixture>
+): Response {
+  if (rawUrl.endsWith(fixture.archiveName)) return new Response(Bun.file(fixture.archivePath));
+  if (rawUrl.endsWith(`${fixture.archiveName}.sha256`)) return new Response(Bun.file(fixture.checksumPath));
+  if (rawUrl.endsWith(`${fixture.archiveName}.asc`)) return new Response(Bun.file(fixture.signaturePath));
+  if (rawUrl.endsWith("grimoire-release-key.asc")) return new Response("public key\n");
+  if (rawUrl === "http://127.0.0.1:3210/health") {
+    return new Response(JSON.stringify({ status: "ok", version: fixture.version }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
+  return new Response("unexpected", { status: 500 });
+}
+
+/** spawnSync mock whose gpg reports a good signature from the pinned release key. */
+function goodSignatureSpawn(spawnCalls: SpawnCall[]) {
+  const pinned = "DB04AD8F2F2CB7753F0DFA3FED72EFB58D928945";
+  return (command: string, args: string[]) => {
+    spawnCalls.push({ command, args });
+    return {
+      status: 0,
+      signal: null,
+      output: ["", "", ""],
+      pid: 123,
+      stdout: command === "gpg" ? `[GNUPG:] VALIDSIG ${pinned} 20260812T000000Z 0 0 1 10 00 ${pinned}` : "",
+      stderr: command === "gpg" ? "gpg: Good signature" : "",
+    };
+  };
+}
+
 function platformName(): "macos" | "linux" {
   return process.platform === "darwin" ? "macos" : "linux";
 }
@@ -447,39 +481,9 @@ describe("littleimp update CLI", () => {
     const fetchImpl = async (url: string | URL | Request, init?: RequestInit) => {
       const rawUrl = String(url);
       fetchCalls.push({ url: rawUrl, init });
-      if (rawUrl.endsWith(fixture.archiveName)) {
-        return new Response(Bun.file(fixture.archivePath));
-      }
-      if (rawUrl.endsWith(`${fixture.archiveName}.sha256`)) {
-        return new Response(Bun.file(fixture.checksumPath));
-      }
-      if (rawUrl.endsWith(`${fixture.archiveName}.asc`)) {
-        return new Response(Bun.file(fixture.signaturePath));
-      }
-      if (rawUrl.endsWith("grimoire-release-key.asc")) {
-        return new Response("public key\n");
-      }
-      if (rawUrl === "http://127.0.0.1:3210/health") {
-        return new Response(JSON.stringify({ status: "ok", version: fixture.version }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
-      }
-      return new Response("unexpected", { status: 500 });
+      return releaseArtifactResponse(rawUrl, fixture);
     };
-    const spawnImpl = (command: string, args: string[]) => {
-      spawnCalls.push({ command, args });
-      return {
-        status: 0,
-        signal: null,
-        output: ["", "", ""],
-        pid: 123,
-        stdout: command === "gpg"
-          ? "[GNUPG:] VALIDSIG DB04AD8F2F2CB7753F0DFA3FED72EFB58D928945 20260812T000000Z 0 0 1 10 00 DB04AD8F2F2CB7753F0DFA3FED72EFB58D928945"
-          : "",
-        stderr: command === "gpg" ? "gpg: Good signature from Test Key" : "",
-      };
-    };
+    const spawnImpl = goodSignatureSpawn(spawnCalls);
 
     const code = await runLittleImpCli([
       "update",
@@ -573,39 +577,9 @@ describe("littleimp update CLI", () => {
           headers: { "content-type": "application/json" },
         });
       }
-      if (rawUrl.endsWith(fixture.archiveName)) {
-        return new Response(Bun.file(fixture.archivePath));
-      }
-      if (rawUrl.endsWith(`${fixture.archiveName}.sha256`)) {
-        return new Response(Bun.file(fixture.checksumPath));
-      }
-      if (rawUrl.endsWith(`${fixture.archiveName}.asc`)) {
-        return new Response(Bun.file(fixture.signaturePath));
-      }
-      if (rawUrl.endsWith("grimoire-release-key.asc")) {
-        return new Response("public key\n");
-      }
-      if (rawUrl === "http://127.0.0.1:3210/health") {
-        return new Response(JSON.stringify({ status: "ok", version: fixture.version }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
-      }
-      return new Response("unexpected", { status: 500 });
+      return releaseArtifactResponse(rawUrl, fixture);
     };
-    const spawnImpl = (command: string, args: string[]) => {
-      spawnCalls.push({ command, args });
-      return {
-        status: 0,
-        signal: null,
-        output: ["", "", ""],
-        pid: 123,
-        stdout: command === "gpg"
-          ? "[GNUPG:] VALIDSIG DB04AD8F2F2CB7753F0DFA3FED72EFB58D928945 20260812T000000Z 0 0 1 10 00 DB04AD8F2F2CB7753F0DFA3FED72EFB58D928945"
-          : "",
-        stderr: command === "gpg" ? "gpg: Good signature" : "",
-      };
-    };
+    const spawnImpl = goodSignatureSpawn(spawnCalls);
 
     const code = await runLittleImpCli([
       "update",
