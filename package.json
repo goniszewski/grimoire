@@ -145,6 +145,9 @@
     "@typescript-eslint/typescript-estree": {
       "minimatch": "^11.0.1"
     },
+    "glob": {
+      "minimatch": "^11.0.1"
+    },
     "lodash": "^4.18.1",
     "cross-spawn": "^7.1.0"
   }
