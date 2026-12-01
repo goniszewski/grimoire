@@ -23,6 +23,10 @@ describe("doc link check", () => {
     expect([...headingSlugs("# Hello, World!\n## Hello, World!\n")]).toEqual(["hello-world", "hello-world-1"]);
   });
 
+  it("strips ATX closing hashes but keeps hashes inside titles", () => {
+    expect([...headingSlugs("## Title ##\n## C#\n")]).toEqual(["title", "c"]);
+  });
+
   it("reports missing files and missing anchors", () => {
     const root = fixture({
       "README.md": "[ok](docs/a.md#intro) [bad](docs/missing.md) [anchor](docs/a.md#nope)",

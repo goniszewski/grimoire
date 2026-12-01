@@ -40,6 +40,15 @@ export function slugify(heading: string): string {
     .replace(/\s/g, "-");
 }
 
+/** Removes an ATX closing-hash run ("## Title ##") without a backtracking regex. */
+function stripClosingHashes(text: string): string {
+  const trimmed = text.trimEnd();
+  let end = trimmed.length;
+  while (end > 0 && trimmed[end - 1] === "#") end--;
+  const hasSpaceBefore = end > 0 && end < trimmed.length && /\s/.test(trimmed[end - 1]);
+  return hasSpaceBefore ? trimmed.slice(0, end).trimEnd() : trimmed;
+}
+
 export function headingSlugs(markdown: string): Set<string> {
   const slugs = new Set<string>();
   const counts = new Map<string, number>();
@@ -50,8 +59,7 @@ export function headingSlugs(markdown: string): Set<string> {
     const m = /^#{1,6}\s+(\S.*)$/.exec(line);
     if (!m) continue;
     // Drop link targets and a closing-hash run; slugify removes the leftover brackets.
-    const text = m[1].replace(/\]\([^)]*\)/g, "").replace(/\s+#+\s*$/, "");
-    const base = slugify(text);
+    const base = slugify(stripClosingHashes(m[1].replace(/\]\([^)]*\)/g, "")));
     const n = counts.get(base) ?? 0;
     counts.set(base, n + 1);
     slugs.add(n === 0 ? base : `${base}-${n}`);
