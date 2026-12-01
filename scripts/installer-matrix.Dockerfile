@@ -11,6 +11,7 @@ RUN apt-get update \
     curl \
     dbus \
     dbus-user-session \
+    gnupg \
     procps \
     rsync \
     sudo \
