@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkReleaseMetadata, prepareHomebrewFormula } from "./release-metadata";
+import { checkReleaseMetadata, findStaleReleasePins, prepareHomebrewFormula } from "./release-metadata";
 
 const projectRoot = process.cwd();
 
@@ -68,5 +68,31 @@ describe("release metadata", () => {
       ...manifest,
       artifacts: [{ ...manifest.artifacts[0], archive: "little-imp-1.3.1-macos.tar.gz" }, manifest.artifacts[1]],
     })).toThrow("Wrong macos archive name");
+  });
+});
+
+describe("stale release pins in public docs", () => {
+  const file = (content: string) => [{ name: "docs/x.md", content }];
+
+  it("accepts pins that match the published release and ignores history", () => {
+    const content = [
+      "image: goniszewski/grimoire:1.4.0",
+      "GRIMOIRE_VERSION:-1.4.0",
+      "HOMEBREW_TEST_EXPECTED_VERSION=1.4.0",
+      "Single-user for `1.4.0`; a `v1.4.0` tag.",
+      "Archives after v1.3.0 use a new name; see /path/v1.2.0/grimoire.rb",
+    ].join("\n");
+    expect(findStaleReleasePins(file(content), "1.4.0")).toEqual([]);
+  });
+
+  it("flags each kind of stale current-release pin", () => {
+    const content = [
+      "image: goniszewski/grimoire:1.3.1",
+      "GRIMOIRE_VERSION:-1.3.1",
+      "HOMEBREW_TEST_EXPECTED_VERSION=1.3.1",
+      "Not supported in `1.3.1`.",
+      "The published v1.3.1 Homebrew formula",
+    ].join("\n");
+    expect(findStaleReleasePins(file(content), "1.4.0")).toHaveLength(5);
   });
 });

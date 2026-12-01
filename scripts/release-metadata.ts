@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { releaseArchiveFileName } from "../daemon/src/update/release-names";
@@ -58,6 +58,45 @@ export function prepareHomebrewFormula(formula: string, manifest: Manifest): str
   return prepared;
 }
 
+/**
+ * Patterns that name "the current published release" in public documentation.
+ * Historical mentions (for example "archives after v1.3.0") are deliberately not
+ * matched: only pins that must move with every release are checked.
+ */
+const CURRENT_RELEASE_PINS: Array<{ label: string; pattern: RegExp }> = [
+  { label: "GRIMOIRE_VERSION default", pattern: /GRIMOIRE_VERSION:-(\d+\.\d+\.\d+)/g },
+  { label: "Docker image tag", pattern: /goniszewski\/grimoire:(\d+\.\d+\.\d+)/g },
+  { label: "HOMEBREW_TEST_EXPECTED_VERSION", pattern: /HOMEBREW_TEST_EXPECTED_VERSION=(\d+\.\d+\.\d+)/g },
+  { label: "version code span", pattern: /`v?(\d+\.\d+\.\d+)`/g },
+  { label: "published release statement", pattern: /published v(\d+\.\d+\.\d+) Homebrew/g },
+];
+
+/** Public files whose current-release pins must match the published release. */
+export function findStaleReleasePins(files: Array<{ name: string; content: string }>, published: string): string[] {
+  const problems: string[] = [];
+  for (const file of files) {
+    for (const { label, pattern } of CURRENT_RELEASE_PINS) {
+      for (const match of file.content.matchAll(pattern)) {
+        if (match[1] !== published) {
+          problems.push(`${file.name}: ${label} ${match[1]} differs from published release ${published}`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+function publicReleaseDocs(root: string): Array<{ name: string; content: string }> {
+  const names = ["README.md", "CONTRIBUTING.md", "docker-compose.yml"];
+  const docsDir = join(root, "docs");
+  if (existsSync(docsDir)) {
+    for (const entry of readdirSync(docsDir)) if (entry.endsWith(".md")) names.push(`docs/${entry}`);
+  }
+  return names
+    .filter((name) => existsSync(join(root, name)))
+    .map((name) => ({ name, content: readFileSync(join(root, name), "utf8") }));
+}
+
 export function checkReleaseMetadata(root: string): string[] {
   const errors: string[] = [];
   const packageVersion = readJson<{ version: string }>(join(root, "package.json")).version;
@@ -101,6 +140,7 @@ export function checkReleaseMetadata(root: string): string[] {
   if (!readme.includes(`Grimoire v${published.version} is available through Homebrew`)) {
     errors.push("README Homebrew version differs from published release");
   }
+  errors.push(...findStaleReleasePins(publicReleaseDocs(root), published.version));
   return errors;
 }
 
