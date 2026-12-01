@@ -107,7 +107,7 @@
     "react-hook-form": "^7.61.1",
     "react-markdown": "^10.1.0",
     "react-resizable-panels": "^2.1.9",
-    "react-router-dom": "^7.18.3",
+    "react-router-dom": "^7.18.5",
     "recharts": "^2.15.4",
     "sonner": "^1.7.4",
     "tailwind-merge": "^2.6.0",
@@ -144,6 +144,7 @@
     "@typescript-eslint/typescript-estree": {
       "minimatch": "^11.0.1"
     },
-    "lodash": "^4.18.1"
+    "lodash": "^4.18.1",
+    "cross-spawn": "^7.1.0"
   }
 }
