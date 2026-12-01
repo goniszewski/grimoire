@@ -7,6 +7,7 @@ Native install on macOS or Linux. There is no native Windows installer; use Dock
 - [Bun](https://bun.sh/docs/installation) 1.x
 - A git clone of this repository (or an unpacked release that includes the frontend build sources)
 - macOS or Linux
+- `curl`, `tar`, and `gpg` for the one-command release installer. Minimal Ubuntu and Debian installs may not include GnuPG: `sudo apt install gnupg`
 
 The installer installs production dependencies, builds the frontend when possible, and registers a user service. It installs the `grimoire` CLI under `~/.local/bin` and keeps `littleimp` as a compatibility alias. You do not need to run `npm install` first.
 
