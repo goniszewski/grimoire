@@ -40,11 +40,13 @@ describe("API documentation generator", () => {
       });
     }
 
-    // Known limitation: the test does not assert zero mismatches because
-    // regex-based extraction cannot detect computed status codes (e.g.
-    // `problem(c, status, ...)`) or codes inside nested parentheses.
-    // The drift report is a warning in the check pipeline rather than a
-    // hard failure, and mismatches should be reviewed during contract updates.
+    // High-confidence drift (handler returns a status the contract omits) must
+    // be zero. "Contract declares but daemon missing" is informational only
+    // because regex extraction cannot see computed or helper-returned statuses.
+    const undocumented = drift.mismatches
+      .filter((m) => m.missingFromContract.length > 0)
+      .map((m) => `${m.route}: ${m.missingFromContract.join(",")}`);
+    expect(undocumented).toEqual([]);
   });
 
   it("generates docs from the contract instead of stale route prose", () => {

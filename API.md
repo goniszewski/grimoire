@@ -308,6 +308,7 @@ Responses:
 | Status | Content type | Schema | Description |
 |---|---|---|---|
 | `200` | application/json | `BookmarkListResponse` | Bookmark page |
+| `422` | application/problem+json | `ProblemDetails` | Invalid filter or sort parameter |
 
 Examples:
 
@@ -2505,6 +2506,7 @@ Responses:
 | `409` | application/problem+json | `ProblemDetails` | URL already exists in trash or archive |
 | `413` | application/json | `LegacyError` | Request body exceeds local JSON limit |
 | `422` | application/problem+json | `ProblemDetails` | Invalid capture request |
+| `500` | application/problem+json | `ProblemDetails` | Capture could not be persisted |
 
 Examples:
 

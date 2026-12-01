@@ -499,6 +499,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Invalid filter or sort parameter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         },
         "x-grimoire-source-method": "GET"
@@ -4088,6 +4098,16 @@
           },
           "422": {
             "description": "Invalid capture request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Capture could not be persisted",
             "content": {
               "application/problem+json": {
                 "schema": {

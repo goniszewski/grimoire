@@ -6656,6 +6656,13 @@
           "schema": {
             "ref": "BookmarkListResponse"
           }
+        },
+        "422": {
+          "description": "Invalid filter or sort parameter",
+          "contentType": "application/problem+json",
+          "schema": {
+            "ref": "ProblemDetails"
+          }
         }
       },
       "examples": [
@@ -9904,6 +9911,13 @@
         },
         "422": {
           "description": "Invalid capture request",
+          "contentType": "application/problem+json",
+          "schema": {
+            "ref": "ProblemDetails"
+          }
+        },
+        "500": {
+          "description": "Capture could not be persisted",
           "contentType": "application/problem+json",
           "schema": {
             "ref": "ProblemDetails"

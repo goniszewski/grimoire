@@ -296,28 +296,22 @@ function extractStatusCodes(body: string): Set<number> {
     { regex: /c\s*\.\s*body\s*\(\s*null\s*,\s*(\d{3})\s*\)/g, group: 1 },
   ];
 
-  const explicitJsonStatusPattern = /c\s*\.\s*json\s*\([^)]*,\s*(\d{3})\s*\)/g;
-  let explicitJsonCount = 0;
   for (const { regex, group } of patterns) {
+    // c.json(...) is handled by the balanced-paren scanner below.
+    if (regex.source.startsWith("c\\s*\\.\\s*json")) continue;
     let m: RegExpExecArray | null;
     while ((m = regex.exec(body)) !== null) {
       codes.add(parseInt(m[group], 10));
     }
   }
-  // Count c.json(..., NNN) matches separately
-  {
-    const re = new RegExp(explicitJsonStatusPattern.source, "g");
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(body)) !== null) {
-      explicitJsonCount++;
-    }
-  }
 
-  // Detect c.json() calls without explicit status → implies 200.
-  // Count all c.json( occurrences and compare with explicit-status count.
-  const allJsonCalls = (body.match(/c\s*\.\s*json\s*\(/g) ?? []).length;
-  if (allJsonCalls > explicitJsonCount) {
-    codes.add(200);
+  // c.json(data, NNN) → NNN; c.json(data) → implicit 200. Arguments are split at
+  // top level so nested calls such as `(err as Error).message` do not hide the status.
+  const jsonCall = /c\s*\.\s*json\s*\(/g;
+  let call: RegExpExecArray | null;
+  while ((call = jsonCall.exec(body)) !== null) {
+    const status = lastTopLevelArgStatus(body, call.index + call[0].length);
+    codes.add(status ?? 200);
   }
 
   // Fallback: if no status codes detected at all, assume 200
@@ -326,6 +320,29 @@ function extractStatusCodes(body: string): Set<number> {
   }
 
   return codes;
+}
+
+/** Returns the trailing numeric 3-digit argument of a call whose "(" was just consumed. */
+function lastTopLevelArgStatus(body: string, start: number): number | null {
+  let depth = 1;
+  let lastComma = -1;
+  let i = start;
+  let quote: string | null = null;
+  for (; i < body.length && depth > 0; i++) {
+    const ch = body[i];
+    if (quote) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+    else if (ch === "(" || ch === "{" || ch === "[") depth++;
+    else if (ch === ")" || ch === "}" || ch === "]") depth--;
+    else if (ch === "," && depth === 1) lastComma = i;
+  }
+  if (depth !== 0 || lastComma < 0) return null;
+  const arg = body.slice(lastComma + 1, i - 1).trim();
+  return /^\d{3}$/.test(arg) ? parseInt(arg, 10) : null;
 }
 
 /**
