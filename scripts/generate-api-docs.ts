@@ -38,23 +38,23 @@ if (routeDrift.missingFromContract.length > 0 || routeDrift.extraInContract.leng
 }
 
 const statusDrift = findRouteStatusCodeDrift(apiContract, routesDir);
-if (statusDrift.mismatches.length > 0) {
-  console.error("API contract status code drift detected (warning — static analysis limitations apply):");
-  for (const m of statusDrift.mismatches) {
-    console.error(`  ${m.route} (${m.file}):`);
-    if (m.missingFromContract.length > 0) {
-      console.error(
-        `    Daemon returns but contract missing: ${m.missingFromContract.join(", ")}`
-      );
-    }
-    if (m.missingFromDaemon.length > 0) {
-      console.error(
-        `    Contract declares but daemon missing: ${m.missingFromDaemon.join(", ")}`
-      );
-    }
+// High confidence: the handler explicitly returns a status the contract omits.
+// Fails the check. "Contract declares but daemon missing" is low confidence
+// (regex extraction cannot see computed or helper-returned statuses), so it is
+// summarised in a single line instead of a per-route warning wall.
+const undocumented = statusDrift.mismatches.filter((m) => m.missingFromContract.length > 0);
+if (undocumented.length > 0) {
+  console.error("API contract status code drift: handlers return statuses the contract omits.");
+  for (const m of undocumented) {
+    console.error(`  ${m.route} (${m.file}): ${m.missingFromContract.join(", ")}`);
   }
-  console.error(
-    "  Note: regex-based extraction cannot detect computed status codes or codes inside nested parentheses."
+  console.error("Update daemon/src/api/contract.ts, then run `npm run docs:api`.");
+  process.exit(1);
+}
+const unverifiable = statusDrift.mismatches.filter((m) => m.missingFromDaemon.length > 0).length;
+if (unverifiable > 0) {
+  console.log(
+    `Note: ${unverifiable} routes declare statuses that static analysis cannot confirm (informational).`
   );
 }
 

@@ -2151,7 +2151,7 @@ export const apiContract = {
           archived: stringSchema("When true, return archived bookmarks", { enum: ["true", "false"] }),
         }),
       },
-      responses: { "200": jsonResponse("Bookmark page", ref("BookmarkListResponse")) },
+      responses: { "200": jsonResponse("Bookmark page", ref("BookmarkListResponse")), "422": problemResponse("Invalid filter or sort parameter") },
       examples: [
         {
           title: "List filtered bookmarks",
@@ -3405,6 +3405,7 @@ export const apiContract = {
         "409": problemResponse("URL already exists in trash or archive"),
         "413": legacyErrorResponse("Request body exceeds local JSON limit"),
         "422": problemResponse("Invalid capture request"),
+        "500": problemResponse("Capture could not be persisted"),
       },
       examples: [
         {
