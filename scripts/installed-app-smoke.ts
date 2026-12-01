@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
+  chmodSync,
   closeSync,
   existsSync,
   lstatSync,
@@ -111,6 +112,10 @@ export function detectReleasePlatform(nodePlatform = process.platform): ReleaseP
   if (nodePlatform === "linux") return "linux";
   throw new Error(`Unsupported installed-app smoke platform: ${nodePlatform}`);
 }
+
+/** Pinned primary-key fingerprint of the Grimoire release signing key (matches install.sh). */
+export const RELEASE_SIGNING_KEY_FINGERPRINT = "DB04AD8F2F2CB7753F0DFA3FED72EFB58D928945";
+const RELEASE_KEY_NAME = "grimoire-release-key.asc";
 
 export function releaseArchiveName(version: string, platform: ReleasePlatform): string {
   assertSafeReleaseVersion(version);
@@ -415,6 +420,8 @@ export async function downloadPublishedReleaseArtifact(options: {
   fetchImpl?: typeof fetch;
   signatureRunner?: SignatureRunner;
   requireSignature?: boolean;
+  /** Expected signer primary-key fingerprint; defaults to the pinned release key. */
+  signingKeyFingerprint?: string;
 }): Promise<PublishedReleaseArtifact> {
   const archiveName = releaseArchiveName(options.version, options.platform);
   const baseUrl = options.releaseBaseUrl.replace(/\/+$/, "");
@@ -435,7 +442,18 @@ export async function downloadPublishedReleaseArtifact(options: {
 
   if (hasSignature) {
     logStep(`Verifying published detached signature: ${archiveName}.asc`);
-    verifyPublishedSignature(archivePath, signaturePath, options.signatureRunner);
+    const keyPath = join(options.downloadDir, RELEASE_KEY_NAME);
+    await downloadRequiredArtifact(fetchImpl, `${baseUrl}/${RELEASE_KEY_NAME}`, keyPath, RELEASE_KEY_NAME);
+    verifyPublishedSignature({
+      archivePath,
+      signaturePath,
+      keyPath,
+      expectedFingerprint:
+        options.signingKeyFingerprint ??
+        process.env.LITTLEIMP_RELEASE_SIGNING_KEY_FINGERPRINT ??
+        RELEASE_SIGNING_KEY_FINGERPRINT,
+      runner: options.signatureRunner,
+    });
   } else if (options.requireSignature) {
     throw new Error(`Missing detached signature: ${archiveName}.asc`);
   } else {
@@ -499,22 +517,63 @@ function expectedPublishedChecksum(checksumPath: string, archiveName: string): s
   return match[1].toLowerCase();
 }
 
-function verifyPublishedSignature(
-  archivePath: string,
-  signaturePath: string,
-  runner = defaultSignatureRunner
-): void {
-  const result = runner("gpg", ["--verify", signaturePath, archivePath], {
-    encoding: "utf8",
-    env: process.env,
-  });
+/**
+ * Verifies the detached signature against the published release key in an
+ * isolated keyring and requires the signer's primary key to match the pinned
+ * fingerprint, so the result never depends on the user's own GnuPG state.
+ */
+function verifyPublishedSignature(options: {
+  archivePath: string;
+  signaturePath: string;
+  keyPath: string;
+  expectedFingerprint: string;
+  runner?: SignatureRunner;
+}): void {
+  const runner = options.runner ?? defaultSignatureRunner;
+  const gnupgHome = mkdtempSync(join(tmpdir(), "grimoire-smoke-gnupg-"));
+  chmodSync(gnupgHome, 0o700);
+  const env = { ...process.env, GNUPGHOME: gnupgHome };
 
-  if (result.error) {
-    throw new Error("A detached signature was published, but gpg is not installed. Install gpg and retry.");
+  try {
+    const imported = runner("gpg", ["--batch", "--quiet", "--import", options.keyPath], { encoding: "utf8", env });
+    if (imported.error) {
+      throw new Error("A detached signature was published, but gpg is not installed. Install gpg and retry.");
+    }
+    if (imported.status !== 0) {
+      throw new Error("Could not import the published release signing key.");
+    }
+
+    const verified = runner(
+      "gpg",
+      ["--batch", "--status-fd", "1", "--verify", options.signaturePath, options.archivePath],
+      { encoding: "utf8", env }
+    );
+    if (verified.error) {
+      throw new Error("A detached signature was published, but gpg is not installed. Install gpg and retry.");
+    }
+    if (verified.status !== 0) {
+      throw new Error(`Signature verification failed for ${basename(options.archivePath)}`);
+    }
+
+    const signer = signerPrimaryFingerprint(String(verified.stdout ?? ""));
+    const expected = options.expectedFingerprint.replace(/\s+/g, "").toUpperCase();
+    if (signer !== expected) {
+      throw new Error(
+        `Signature for ${basename(options.archivePath)} was not made by the pinned release key (${expected})`
+      );
+    }
+  } finally {
+    rmSync(gnupgHome, { recursive: true, force: true });
   }
-  if (result.status !== 0) {
-    throw new Error(`Signature verification failed for ${basename(archivePath)}`);
+}
+
+/** The last VALIDSIG field is the fingerprint of the signer's primary key. */
+function signerPrimaryFingerprint(statusOutput: string): string | undefined {
+  for (const line of statusOutput.split(/\r?\n/)) {
+    const fields = line.trim().split(/\s+/);
+    if (fields[0] === "[GNUPG:]" && fields[1] === "VALIDSIG") return fields.at(-1)?.toUpperCase();
   }
+  return undefined;
 }
 
 function defaultSignatureRunner(

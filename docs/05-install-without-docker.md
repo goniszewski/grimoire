@@ -31,6 +31,23 @@ Open [http://127.0.0.1:3210](http://127.0.0.1:3210) when health succeeds.
 
 If the checkout has no frontend build output and cannot build one, the installer can leave the API running **without a UI**. Prefer a full source clone for first installs.
 
+## Release signatures
+
+The one-command installer (`install.sh` at the repository root) verifies each
+release archive's SHA-256 checksum and, when a detached `.asc` signature is
+published, its GPG signature. It needs `gpg` installed but not preconfigured:
+it imports the `grimoire-release-key.asc` published with the release into a
+temporary keyring and accepts only signatures made by the Grimoire release
+key, whose primary-key fingerprint is:
+
+```text
+DB04 AD8F 2F2C B775 3F0D  FA3F ED72 EFB5 8D92 8945
+```
+
+Your own GnuPG keyring is neither read nor changed. To verify an archive by
+hand, import `grimoire-release-key.asc`, confirm the fingerprint above, and run
+`gpg --verify <archive>.asc <archive>`.
+
 ## Data locations
 
 | Path | Contents |
