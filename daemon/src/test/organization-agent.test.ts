@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BookmarkRepository } from "../db/bookmark-repository.js";
 import { EmbeddingRepository } from "../db/embedding-repository.js";
+import { SuggestionRepository } from "../db/suggestion-repository.js";
 import { makeTestDb } from "./helpers/db.js";
 import type { Settings } from "../settings.js";
 
@@ -69,9 +70,83 @@ describe("OrganizationAgent", () => {
         "SELECT id, is_trashed FROM bookmarks WHERE id IN (?, ?) ORDER BY id"
       )
       .all(duplicateA.id, duplicateB.id);
-    expect(duplicateRows.some((row) => row.is_trashed === 1)).toBe(true);
+    expect(duplicateRows.every((row) => row.is_trashed === 0)).toBe(true);
+    expect(duplicateSuggestions(db)).toHaveLength(1);
+  });
+
+  it("suggests identical-looking bookmarks for review without trashing either", async () => {
+    const { db, older, newer, agent } = await seedDuplicatePair();
+
+    await agent.run();
+
+    const bookmarks = new BookmarkRepository(db);
+    expect(bookmarks.findById(older.id)).not.toBeNull();
+    expect(bookmarks.findById(newer.id)).not.toBeNull();
+
+    const [suggestion, ...rest] = duplicateSuggestions(db);
+    expect(rest).toHaveLength(0);
+    expect(suggestion.status).toBe("pending");
+    // Accepting trashes B, so B must be the newer bookmark and the text must say which is which.
+    expect(suggestion.metadata).toMatchObject({ bookmarkIdA: older.id, bookmarkIdB: newer.id });
+    expect(suggestion.value).toContain(`keeps ${older.url}`);
+    expect(suggestion.value).toContain(`moves ${newer.url} to Trash`);
+
+    const removals = db
+      .query("SELECT id FROM timeline_events WHERE event_type = 'duplicate_removed'")
+      .all();
+    expect(removals).toHaveLength(0);
+  });
+
+  it("does not suggest a pair again once it was reviewed, in either order", async () => {
+    const { db, older, newer, agent } = await seedDuplicatePair();
+    const suggestions = new SuggestionRepository(db);
+
+    await agent.run();
+    suggestions.reject(duplicateSuggestions(db)[0].id);
+    await agent.run();
+    expect(duplicateSuggestions(db)).toHaveLength(1);
+
+    db.run("UPDATE agent_suggestions SET metadata = ?", [
+      JSON.stringify({ bookmarkIdA: newer.id, bookmarkIdB: older.id }),
+    ]);
+    await agent.run();
+    expect(duplicateSuggestions(db)).toHaveLength(1);
   });
 });
+
+async function seedDuplicatePair() {
+  const { settingsManager } = await import("../settings.js");
+  const { OrganizationAgent } = await import("../ai/organization-agent.js");
+  settingsManager.write({
+    ai: { embeddings: { provider: "ollama", model: "test-model" } },
+  } as Partial<Settings>);
+
+  const db = makeTestDb();
+  const bookmarks = new BookmarkRepository(db);
+  const embeddings = new EmbeddingRepository(db);
+  // Create the newer bookmark first so the assertion cannot pass on insertion order.
+  const newer = bookmarks.create("https://duplicates.example.com/newer", "Same title");
+  const older = bookmarks.create("https://duplicates.example.com/older", "Same title");
+  db.run("UPDATE bookmarks SET created_at = '2026-01-01T00:00:00Z' WHERE id = ?", [older.id]);
+  embeddings.upsert(newer.id, "test-model", duplicateVector());
+  embeddings.upsert(older.id, "test-model", duplicateVector());
+
+  for (let index = 0; index < 20; index += 1) {
+    const filler = bookmarks.create(`https://filler-${index}.example.com/r`, `Filler ${index}`);
+    embeddings.upsert(filler.id, "test-model", fillerVector(index));
+  }
+
+  return { db, older, newer, agent: new OrganizationAgent(db) };
+}
+
+function duplicateSuggestions(db: ReturnType<typeof makeTestDb>) {
+  return db
+    .query<{ id: string; value: string; status: string; metadata: string }, []>(
+      "SELECT id, value, status, metadata FROM agent_suggestions WHERE type = 'duplicate_bookmark'"
+    )
+    .all()
+    .map((row) => ({ ...row, metadata: JSON.parse(row.metadata) as Record<string, unknown> }));
+}
 
 function duplicateVector(): number[] {
   return [1, ...new Array<number>(63).fill(0)];

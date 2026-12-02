@@ -52,7 +52,7 @@ offers **Remove from Later** without marking an unread bookmark read, plus **Mov
 to Trash** using the ordinary recoverable trash. **Undo** reverses the last round
 decision and returns to that card.
 
-Optional AI can suggest summary, tags, and a broad category during ingest. When an **embedding** provider is configured, an organization agent may propose duplicates or similar categories; review them in **Review Queue**.
+Optional AI can suggest summary, tags, and a broad category during ingest. When an **embedding** provider is configured, an organization agent may propose duplicates or similar categories; review them in **Review Queue**. Suspected duplicates are never moved to Trash unless you accept the suggestion.
 
 ## Search
 

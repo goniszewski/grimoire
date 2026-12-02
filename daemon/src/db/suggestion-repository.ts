@@ -121,6 +121,24 @@ export class SuggestionRepository {
     return this.findById(id);
   }
 
+  /** Whether this bookmark pair was ever suggested as a duplicate, in any status. */
+  hasDuplicatePair(idA: string, idB: string): boolean {
+    const row = this.db
+      .query<{ found: number }, [string, string, string, string]>(
+        `SELECT 1 AS found
+         FROM (
+           SELECT CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END AS meta
+           FROM agent_suggestions
+           WHERE type = 'duplicate_bookmark'
+         )
+         WHERE (json_extract(meta, '$.bookmarkIdA') = ? AND json_extract(meta, '$.bookmarkIdB') = ?)
+            OR (json_extract(meta, '$.bookmarkIdA') = ? AND json_extract(meta, '$.bookmarkIdB') = ?)
+         LIMIT 1`
+      )
+      .get(idA, idB, idB, idA);
+    return !!row;
+  }
+
   /**
    * Check whether an equivalent pending suggestion already exists.
    * Prevents the agent from flooding the queue with duplicates across runs.

@@ -4,6 +4,17 @@ All notable changes to Grimoire will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+- The organization agent no longer moves suspected duplicate bookmarks to Trash
+  on its own. It adds a suggestion to the Review Queue that names the URL to be
+  kept and the one to be trashed, and does not ask again about a reviewed pair.
+  If you use embeddings, check the Timeline for "Auto-removed duplicate" entries
+  and restore any wrong ones from Trash (purged after 30 days).
+- Accepting a duplicate suggestion is refused when the bookmark to be kept is
+  already gone.
+
 ## [1.4.0] - 2026-11-18
 
 ### Added

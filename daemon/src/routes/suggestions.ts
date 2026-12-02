@@ -213,6 +213,16 @@ function applyAction(
         throw new SuggestionActionError(422, "Unprocessable Entity", "Suggestion metadata is malformed or incomplete");
       }
 
+      // Trashing B is only safe while the bookmark being kept (A) still exists;
+      // overlapping suggestions could otherwise remove every copy.
+      if (!bookmarkRepo.findById(bookmarkIdA)) {
+        throw new SuggestionActionError(
+          422,
+          "Unprocessable Entity",
+          "The bookmark to keep no longer exists; suggestion may be stale"
+        );
+      }
+
       // Trash the newer bookmark (B), keep the older (A) as canonical
       const trashed = bookmarkRepo.softDelete(bookmarkIdB);
       if (!trashed) {
