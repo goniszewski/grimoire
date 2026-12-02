@@ -6546,11 +6546,11 @@
             },
             "category_id": {
               "type": "string",
-              "description": "Filter by exact category ID; takes precedence over category"
+              "description": "Filter by category ID, including its subcategories; takes precedence over category"
             },
             "category": {
               "type": "string",
-              "description": "Filter by category name"
+              "description": "Filter by category name, including its subcategories"
             },
             "date_from": {
               "type": "string",
@@ -6740,11 +6740,11 @@
             },
             "category_id": {
               "type": "string",
-              "description": "Filter by exact category ID; takes precedence over category"
+              "description": "Filter by category ID, including its subcategories; takes precedence over category"
             },
             "category": {
               "type": "string",
-              "description": "Filter by category name"
+              "description": "Filter by category name, including its subcategories"
             },
             "date_from": {
               "type": "string",
@@ -7573,11 +7573,11 @@
             },
             "category_id": {
               "type": "string",
-              "description": "Filter by exact category ID; takes precedence over category"
+              "description": "Filter by category ID, including its subcategories; takes precedence over category"
             },
             "category": {
               "type": "string",
-              "description": "Filter by category name"
+              "description": "Filter by category name, including its subcategories"
             },
             "date_from": {
               "type": "string",
@@ -9712,11 +9712,11 @@
             },
             "category_id": {
               "type": "string",
-              "description": "Filter by exact category ID; takes precedence over category"
+              "description": "Filter by category ID, including its subcategories; takes precedence over category"
             },
             "category": {
               "type": "string",
-              "description": "Filter by category name"
+              "description": "Filter by category name, including its subcategories"
             },
             "date_from": {
               "type": "string",

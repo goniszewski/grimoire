@@ -254,6 +254,7 @@ The daemon reads install-time defaults from `~/.local/share/littleimp/.env`.
 | `PORT` | `3210` | Daemon HTTP port. |
 | `DATA_DIR` | `~/.local/share/littleimp` | Database, backups, and logs. |
 | `CORS_ORIGINS` | local development origins | Comma-separated exact browser origins trusted for writes. Required for an authenticated reverse proxy or a non-default browser-facing port, for example `https://grimoire.example.com`. Paths, credentials, and wildcards are not accepted. |
+| `ALLOWED_HOSTS` | none | Comma-separated extra hostnames accepted in the `Host` header. `localhost`, IP addresses, and the hostnames in `CORS_ORIGINS` are always accepted. |
 | `NODE_ENV` | `production` | Use `development` for local development logging. |
 | `LOG_FORMAT` | `json` | `json` or `pretty`. |
 

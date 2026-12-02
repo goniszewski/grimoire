@@ -109,7 +109,7 @@ export function AIPalette({ open, onOpenChange, onSelectBookmark, onAddBookmark 
   };
 
   return (
-    <CommandDialog open={open} onOpenChange={onOpenChange}>
+    <CommandDialog open={open} onOpenChange={onOpenChange} shouldFilter={false}>
       <CommandInput
         placeholder="Search bookmarks…"
         value={query}

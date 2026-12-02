@@ -6,7 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- The daemon now rejects requests whose `Host` header is an unknown domain name,
+  which blocks DNS rebinding. `localhost`, IP addresses and hostnames in
+  `CORS_ORIGINS` keep working. If you reach Grimoire by another name (for
+  example a Tailscale Serve URL or `host.docker.internal`), add it to
+  `CORS_ORIGINS` or the new `ALLOWED_HOSTS` variable.
+- Filtering by a category now includes the bookmarks in its subcategories, in
+  the library, search, export, the API and MCP.
+
 ### Fixed
+- The Cmd+K command palette no longer hides search results returned by the
+  daemon.
+- Keyword search weights title, summary, tags and content as intended, and
+  highlights the matching text even when it is not in the title.
+- The MCP `list_bookmarks` category filter now works with category IDs.
+- MCP requests no longer fail with "Parse error: Invalid JSON" (a regression
+  from the request body limit, never released).
 - The organization agent no longer moves suspected duplicate bookmarks to Trash
   on its own. It adds a suggestion to the Review Queue that names the URL to be
   kept and the one to be trashed, and does not ask again about a reviewed pair.

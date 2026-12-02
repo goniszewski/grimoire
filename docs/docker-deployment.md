@@ -76,6 +76,7 @@ The Docker image sets these runtime defaults:
 | `XDG_CONFIG_HOME` | `/data/config` | Persisted settings directory inside the data volume. |
 | `HOME` | `/data` | Writable home directory for the non-root container user. |
 | `CORS_ORIGINS` | built-in loopback development origins | Comma-separated exact browser origins trusted for writes through an authenticated reverse proxy or non-default browser-facing port. |
+| `ALLOWED_HOSTS` | none | Comma-separated extra hostnames accepted in the `Host` header, for example `host.docker.internal`. `localhost`, IP addresses, and `CORS_ORIGINS` hostnames are always accepted. |
 | `NODE_ENV` | `production` | Production error responses and logging defaults. |
 | `LOG_FORMAT` | `json` | Structured container logs. |
 

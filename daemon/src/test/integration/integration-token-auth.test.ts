@@ -1,3 +1,5 @@
+import { BookmarkRepository } from "../../db/bookmark-repository.js";
+import { CategoryRepository } from "../../db/category-repository.js";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { createApp } from "../../server.js";
@@ -70,6 +72,32 @@ describe("integration token authentication", () => {
     const json = (await res.json()) as IntegrationTokenCreateResponse;
     return json.data;
   }
+
+  it("filters MCP list_bookmarks by category ID", async () => {
+    const category = new CategoryRepository(db).create("Engineering", null);
+    const bookmark = new BookmarkRepository(db).create("https://example.com/filed", "Filed bookmark");
+    db.run("UPDATE bookmarks SET category_id = ? WHERE id = ?", [category.id, bookmark.id]);
+    const token = await createToken();
+
+    const res = await app.request("/mcp", {
+      method: "POST",
+      headers: {
+        ...bearer(token.token),
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "list_bookmarks", arguments: { category_id: category.id } },
+      }),
+    });
+
+    const text = await res.text();
+    expect(res.status).toBe(200);
+    expect(text).toContain("Filed bookmark");
+  });
 
   async function callMcp(headers: HeadersInit = {}): Promise<Response> {
     return await app.request("/mcp", {

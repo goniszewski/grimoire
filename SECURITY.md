@@ -63,6 +63,9 @@ explicit authentication, origin, secrets, and network-exposure controls.
 
 - Localhost-only native binding.
 - Loopback-only Docker port publishing.
+- Requests with an untrusted `Host` header are rejected (DNS rebinding
+  protection): only `localhost`, IP addresses, and hostnames from
+  `CORS_ORIGINS` or `ALLOWED_HOSTS` are accepted.
 - Unsafe browser requests are accepted only from default loopback origins or
   exact origins explicitly configured with `CORS_ORIGINS`.
 - Explicit non-loopback origins are intended only for authenticated reverse
