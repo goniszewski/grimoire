@@ -5,7 +5,7 @@
  * literals are accepted because rebinding needs a domain name.
  */
 
-import { isIP } from "net";
+import { isIP } from "node:net";
 
 function bareHostname(hostname: string): string {
   return hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();

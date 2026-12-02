@@ -315,7 +315,7 @@ async function enforceRequestBodyLimits(c: Context, next: Next): Promise<Respons
     }
     // Handlers that read the raw Request (the MCP transport) need a fresh body,
     // because the original stream is now consumed.
-    c.req.raw = new Request(c.req.raw, { body: bytes });
+    c.req.raw = new Request(c.req.raw, { method: c.req.raw.method, body: bytes });
     // Hono stores promises in bodyCache at runtime (its Partial<Body> type lies), so cast.
     c.req.bodyCache.arrayBuffer = Promise.resolve(
       bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer

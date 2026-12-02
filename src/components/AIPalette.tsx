@@ -3,7 +3,6 @@ import {
   CommandDialog,
   CommandInput,
   CommandList,
-  CommandEmpty,
   CommandGroup,
   CommandItem,
   CommandSeparator,
@@ -122,8 +121,9 @@ export function AIPalette({ open, onOpenChange, onSelectBookmark, onAddBookmark 
             Searching…
           </div>
         )}
+        {/* Not CommandEmpty: that stays hidden while the "Add bookmark" action is listed. */}
         {!loading && query.trim() && results.length === 0 && (
-          <CommandEmpty>No bookmarks found for &ldquo;{query}&rdquo;</CommandEmpty>
+          <div className="py-6 text-center text-sm">No bookmarks found for &ldquo;{query}&rdquo;</div>
         )}
         {!loading && results.length > 0 && (
           <CommandGroup heading="Bookmarks">
