@@ -286,8 +286,8 @@ Query parameters:
 | `tag` | string | no | Filter by tag name. Repeat the parameter (tag=a&tag=b) to filter by several tags; see tag_match. Names match case-insensitively. At most 25 distinct tags. |
 | `tag_match` | "all" \| "any" | no | How repeated tag filters combine: all (default) requires every tag, any requires at least one |
 | `domain` | string | no | Filter by exact domain |
-| `category_id` | string | no | Filter by exact category ID; takes precedence over category |
-| `category` | string | no | Filter by category name |
+| `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
+| `category` | string | no | Filter by category name, including its subcategories |
 | `date_from` | string | no | Inclusive ISO date or date-time lower bound |
 | `date_to` | string | no | Inclusive ISO date or date-time upper bound |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |
@@ -377,8 +377,8 @@ Query parameters:
 | `tag` | string | no | Filter by tag name. Repeat the parameter (tag=a&tag=b) to filter by several tags; see tag_match. Names match case-insensitively. At most 25 distinct tags. |
 | `tag_match` | "all" \| "any" | no | How repeated tag filters combine: all (default) requires every tag, any requires at least one |
 | `domain` | string | no | Filter by exact domain |
-| `category_id` | string | no | Filter by exact category ID; takes precedence over category |
-| `category` | string | no | Filter by category name |
+| `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
+| `category` | string | no | Filter by category name, including its subcategories |
 | `date_from` | string | no | Inclusive ISO date or date-time lower bound |
 | `date_to` | string | no | Inclusive ISO date or date-time upper bound |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |
@@ -880,8 +880,8 @@ Query parameters:
 | `tag` | string | no | Filter by tag name. Repeat the parameter (tag=a&tag=b) to filter by several tags; see tag_match. Names match case-insensitively. At most 25 distinct tags. |
 | `tag_match` | "all" \| "any" | no | How repeated tag filters combine: all (default) requires every tag, any requires at least one |
 | `domain` | string | no | Filter by exact domain |
-| `category_id` | string | no | Filter by exact category ID; takes precedence over category |
-| `category` | string | no | Filter by category name |
+| `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
+| `category` | string | no | Filter by category name, including its subcategories |
 | `date_from` | string | no | Inclusive ISO date or date-time lower bound |
 | `date_to` | string | no | Inclusive ISO date or date-time upper bound |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |
@@ -2379,8 +2379,8 @@ Query parameters:
 | `tag` | string | no | Filter by tag name. Repeat the parameter (tag=a&tag=b) to filter by several tags; see tag_match. Names match case-insensitively. At most 25 distinct tags. |
 | `tag_match` | "all" \| "any" | no | How repeated tag filters combine: all (default) requires every tag, any requires at least one |
 | `domain` | string | no | Filter by exact domain |
-| `category_id` | string | no | Filter by exact category ID; takes precedence over category |
-| `category` | string | no | Filter by category name |
+| `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
+| `category` | string | no | Filter by category name, including its subcategories |
 | `date_from` | string | no | Inclusive ISO date or date-time lower bound |
 | `date_to` | string | no | Inclusive ISO date or date-time upper bound |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |

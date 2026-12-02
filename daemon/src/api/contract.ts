@@ -126,8 +126,8 @@ const bookmarkFilters = {
     { enum: ["all", "any"] }
   ),
   domain: stringSchema("Filter by exact domain"),
-  category_id: stringSchema("Filter by exact category ID; takes precedence over category"),
-  category: stringSchema("Filter by category name"),
+  category_id: stringSchema("Filter by category ID, including its subcategories; takes precedence over category"),
+  category: stringSchema("Filter by category name, including its subcategories"),
   date_from: stringSchema("Inclusive ISO date or date-time lower bound"),
   date_to: stringSchema("Inclusive ISO date or date-time upper bound"),
   read_later: stringSchema("Filter by read-later state; accepts boolean strings or numeric flags", {

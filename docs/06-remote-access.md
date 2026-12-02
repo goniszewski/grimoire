@@ -27,6 +27,10 @@ tailscale serve --bg 3210
 
 Use the Serve URL Tailscale prints. Prefer this over opening firewall ports. Details: [Tailscale Serve](https://tailscale.com/kb/1242/tailscale-serve).
 
+Serve forwards its own hostname, so the daemon must trust the Serve URL: set
+`CORS_ORIGINS=https://<machine>.<tailnet>.ts.net` for it (see
+[Accepted hostnames](#accepted-hostnames)).
+
 ## What not to do
 
 - Do not change Docker publish to `0.0.0.0:3210:3210` for convenience
@@ -46,5 +50,14 @@ Include the scheme and any non-default port. Use commas for more than one exact
 origin. Paths, credentials, and wildcards are rejected. `CORS_ORIGINS` only
 controls the browser origin check; it does not authenticate users, so keep
 authentication at the proxy or VPN.
+
+## Accepted hostnames
+
+To block DNS rebinding, the daemon answers only requests whose `Host` header is
+`localhost`, an IP address, a hostname listed in `CORS_ORIGINS`, or a hostname
+listed in `ALLOWED_HOSTS`. Anything else gets `403`. A reverse proxy or tunnel
+that forwards a public name needs that origin in `CORS_ORIGINS`. Non-browser
+clients that use another name, such as a container reaching
+`host.docker.internal`, need it in `ALLOWED_HOSTS` (comma-separated names).
 
 Threat model: [SECURITY.md](../SECURITY.md). Docker notes: [docker-deployment.md](./docker-deployment.md).

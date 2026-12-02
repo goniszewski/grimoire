@@ -5,6 +5,7 @@ import { EmbeddingRepository } from "./embedding-repository.js";
 import { getEmbedding, EmbeddingConfig } from "../ai/embeddings.js";
 import {
   appendBookmarkParityFilterConditions,
+  appendCategoryFilterCondition,
   appendTagFilterCondition,
   buildBookmarkOrderBy,
   compareBookmarksBySort,
@@ -118,15 +119,7 @@ export class SearchRepository {
       conditions.push("b.domain = ?");
       filterParams.push(domain);
     }
-    if (category_id) {
-      conditions.push("b.category_id = ?");
-      filterParams.push(category_id);
-    } else if (category) {
-      conditions.push(
-        "b.category_id = (SELECT id FROM categories WHERE name = ? COLLATE NOCASE LIMIT 1)"
-      );
-      filterParams.push(category);
-    }
+    appendCategoryFilterCondition(conditions, filterParams, { category_id, category });
     if (date_from) {
       conditions.push("b.created_at >= ?");
       filterParams.push(date_from);
@@ -168,8 +161,9 @@ export class SearchRepository {
     }
 
     // ── FTS5 query ────────────────────────────────────────────────────────────
-    // FTS5 snippet() args: table, column_index (1=title), highlight start/end, ellipsis, num_tokens
-    // column weights: title=10, summary=5, tags=5, content=1 (via bm25() column weights)
+    // snippet() column -1 picks the column that best matches the query.
+    // bm25() takes one weight per column, including the unindexed bookmark_id:
+    // bookmark_id=0, title=10, summary=5, tags=5, content=1.
     const ftsQuery = sanitizeFtsQuery(q!);
     const searchOrderBy = buildBookmarkOrderBy(
       opts,
@@ -197,8 +191,8 @@ export class SearchRepository {
     const rows = this.db
       .query<FtsRow, (string | number)[]>(
         `SELECT b.*,
-                snippet(bookmarks_fts, 1, '[[HL]]', '[[/HL]]', '…', 16) AS snippet,
-                bm25(bookmarks_fts, 10, 5, 5, 1) AS rank
+                snippet(bookmarks_fts, -1, '[[HL]]', '[[/HL]]', '…', 16) AS snippet,
+                bm25(bookmarks_fts, 0, 10, 5, 5, 1) AS rank
          FROM bookmarks_fts fts
          JOIN bookmarks b ON b.id = fts.bookmark_id
          ${where}
@@ -454,13 +448,7 @@ export class SearchRepository {
 
     appendTagFilterCondition(conditions, params, opts);
     if (opts.domain) { conditions.push("b.domain = ?"); params.push(opts.domain); }
-    if (opts.category_id) {
-      conditions.push("b.category_id = ?");
-      params.push(opts.category_id);
-    } else if (opts.category) {
-      conditions.push("b.category_id = (SELECT id FROM categories WHERE name = ? COLLATE NOCASE LIMIT 1)");
-      params.push(opts.category);
-    }
+    appendCategoryFilterCondition(conditions, params, opts);
     if (opts.date_from) { conditions.push("b.created_at >= ?"); params.push(opts.date_from); }
     if (opts.date_to)   { conditions.push("b.created_at <= ?"); params.push(normalizeDateUpperBound(opts.date_to)); }
     if (opts.read_later !== undefined) { conditions.push("b.read_later = ?"); params.push(opts.read_later); }

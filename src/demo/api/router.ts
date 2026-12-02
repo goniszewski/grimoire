@@ -74,6 +74,17 @@ function parseFlag(value: string | null): 0 | 1 | null {
   return null;
 }
 
+/** The given category IDs plus every descendant, matching the daemon's category filter. */
+function categorySubtreeIds(state: DemoState, rootIds: string[]): Set<string> {
+  const categories = flattenCategories(state.categories);
+  const ids = new Set(rootIds);
+  // Iterating a Set also visits entries added during the loop.
+  for (const id of ids) {
+    categories.filter((category) => category.parent_id === id).forEach((category) => ids.add(category.id));
+  }
+  return ids;
+}
+
 function applyBookmarkFilters(state: DemoState, source: DemoState["bookmarks"], url: URL) {
   let rows = [...source];
   const readLater = parseFlag(url.searchParams.get("read_later"));
@@ -89,15 +100,14 @@ function applyBookmarkFilters(state: DemoState, source: DemoState["bookmarks"], 
 
   const categoryId = url.searchParams.get("category_id");
   if (categoryId) {
-    const categoryIds = new Set([categoryId]);
-    const descendants = flattenCategories(state.categories).filter((category) => category.parent_id === categoryId);
-    descendants.forEach((category) => categoryIds.add(category.id));
+    const categoryIds = categorySubtreeIds(state, [categoryId]);
     rows = rows.filter((bookmark) => bookmark.category_id !== null && categoryIds.has(bookmark.category_id));
   }
 
   const categoryName = url.searchParams.get("category")?.toLowerCase();
   if (categoryName) {
-    const matchingIds = new Set(
+    const matchingIds = categorySubtreeIds(
+      state,
       flattenCategories(state.categories)
         .filter((category) => category.name.toLowerCase() === categoryName)
         .map((category) => category.id)

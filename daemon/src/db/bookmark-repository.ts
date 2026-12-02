@@ -3,6 +3,7 @@ import { BookmarkRow, BookmarkContentRow, TagRow, JobRow } from "./types.js";
 import { deleteBookmarkMediaCacheSync } from "../media/bookmark-media.js";
 import {
   appendBookmarkParityFilterConditions,
+  appendCategoryFilterCondition,
   appendTagFilterCondition,
   buildBookmarkOrderBy,
   normalizeDateUpperBound,
@@ -657,15 +658,7 @@ export class BookmarkRepository {
       conditions.push("b.domain = ?");
       params.push(filters.domain);
     }
-    if (filters.category_id) {
-      conditions.push("b.category_id = ?");
-      params.push(filters.category_id);
-    } else if (filters.category) {
-      conditions.push(
-        "b.category_id = (SELECT id FROM categories WHERE name = ? COLLATE NOCASE LIMIT 1)"
-      );
-      params.push(filters.category);
-    }
+    appendCategoryFilterCondition(conditions, params, filters);
     if (filters.date_from) {
       conditions.push("b.created_at >= ?");
       params.push(filters.date_from);

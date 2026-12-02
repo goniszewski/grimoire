@@ -356,7 +356,7 @@ const CategoryDetail = () => {
               <FolderOpen className="h-3.5 w-3.5" />
               Bookmarks
             </div>
-            <p className="mt-2 text-sm font-semibold">{bookmarkLabel(category.bookmark_count)}</p>
+            <p className="mt-2 text-sm font-semibold">{bookmarkLabel(total)}</p>
           </div>
           <div className="rounded-lg border bg-card px-4 py-3">
             <div className="flex items-center gap-2 text-xs text-muted-foreground">

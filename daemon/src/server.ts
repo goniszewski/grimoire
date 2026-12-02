@@ -32,6 +32,7 @@ import { createDemoRoute } from "./routes/demo.js";
 import { createBrowserIntegrationRoute } from "./routes/browser-integration.js";
 import { createRevisitRoute } from "./routes/revisit.js";
 import { validatePresentedIntegrationToken } from "./lib/integration-auth.js";
+import { isAllowedHostHeader } from "./lib/host-policy.js";
 import { join } from "path";
 import { existsSync } from "fs";
 
@@ -51,6 +52,9 @@ const CAPTURE_JSON_BODY_MAX_BYTES = 256 * 1024;
 const DEFAULT_JSON_BODY_MAX_BYTES = 256 * 1024;
 const ORIGIN_REJECTED_MESSAGE =
   "Origin is not allowed for this local daemon. Add the exact trusted browser origin to CORS_ORIGINS.";
+
+const HOST_REJECTED_MESSAGE =
+  "Host is not allowed for this local daemon. Add the hostname to ALLOWED_HOSTS, or the browser origin to CORS_ORIGINS.";
 
 const LOCAL_JSON_BODY_LIMIT_PATHS = new Set([
   "/backup",
@@ -224,6 +228,17 @@ async function applySecurityHeaders(c: Context, next: Next): Promise<void> {
   }
 }
 
+async function enforceAllowedHost(c: Context, next: Next): Promise<Response | void> {
+  // Browsers always send Host; only a present, untrusted value is rejected.
+  const host = c.req.header("host");
+  const trusted = { corsOrigins: Config.CORS_ORIGINS, allowedHosts: Config.ALLOWED_HOSTS };
+  if (host !== undefined && !isAllowedHostHeader(host, trusted)) {
+    log.warn("Rejected request with untrusted Host header", { host });
+    return c.json({ error: HOST_REJECTED_MESSAGE }, 403);
+  }
+  await next();
+}
+
 async function enforceLocalOrigin(c: Context, next: Next): Promise<Response | void> {
   const origin = c.req.header("origin");
   const method = c.req.method;
@@ -298,6 +313,9 @@ async function enforceRequestBodyLimits(c: Context, next: Next): Promise<Respons
       bytes.set(chunk, offset);
       offset += chunk.byteLength;
     }
+    // Handlers that read the raw Request (the MCP transport) need a fresh body,
+    // because the original stream is now consumed.
+    c.req.raw = new Request(c.req.raw, { method: c.req.raw.method, body: bytes });
     // Hono stores promises in bodyCache at runtime (its Partial<Body> type lies), so cast.
     c.req.bodyCache.arrayBuffer = Promise.resolve(
       bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
@@ -335,6 +353,7 @@ export function createApp(deps: AppDeps): Hono {
 
   // Middleware
   app.use("*", applySecurityHeaders);
+  app.use("*", enforceAllowedHost);
   app.use("*", applyBrowserExtensionCors);
   app.use("*", enforceLocalOrigin);
   app.use("*", enforceRequestBodyLimits);

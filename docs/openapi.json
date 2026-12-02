@@ -296,20 +296,20 @@
             "name": "category_id",
             "in": "query",
             "required": false,
-            "description": "Filter by exact category ID; takes precedence over category",
+            "description": "Filter by category ID, including its subcategories; takes precedence over category",
             "schema": {
               "type": "string",
-              "description": "Filter by exact category ID; takes precedence over category"
+              "description": "Filter by category ID, including its subcategories; takes precedence over category"
             }
           },
           {
             "name": "category",
             "in": "query",
             "required": false,
-            "description": "Filter by category name",
+            "description": "Filter by category name, including its subcategories",
             "schema": {
               "type": "string",
-              "description": "Filter by category name"
+              "description": "Filter by category name, including its subcategories"
             }
           },
           {
@@ -727,20 +727,20 @@
             "name": "category_id",
             "in": "query",
             "required": false,
-            "description": "Filter by exact category ID; takes precedence over category",
+            "description": "Filter by category ID, including its subcategories; takes precedence over category",
             "schema": {
               "type": "string",
-              "description": "Filter by exact category ID; takes precedence over category"
+              "description": "Filter by category ID, including its subcategories; takes precedence over category"
             }
           },
           {
             "name": "category",
             "in": "query",
             "required": false,
-            "description": "Filter by category name",
+            "description": "Filter by category name, including its subcategories",
             "schema": {
               "type": "string",
-              "description": "Filter by category name"
+              "description": "Filter by category name, including its subcategories"
             }
           },
           {
@@ -1617,20 +1617,20 @@
             "name": "category_id",
             "in": "query",
             "required": false,
-            "description": "Filter by exact category ID; takes precedence over category",
+            "description": "Filter by category ID, including its subcategories; takes precedence over category",
             "schema": {
               "type": "string",
-              "description": "Filter by exact category ID; takes precedence over category"
+              "description": "Filter by category ID, including its subcategories; takes precedence over category"
             }
           },
           {
             "name": "category",
             "in": "query",
             "required": false,
-            "description": "Filter by category name",
+            "description": "Filter by category name, including its subcategories",
             "schema": {
               "type": "string",
-              "description": "Filter by category name"
+              "description": "Filter by category name, including its subcategories"
             }
           },
           {
@@ -3849,20 +3849,20 @@
             "name": "category_id",
             "in": "query",
             "required": false,
-            "description": "Filter by exact category ID; takes precedence over category",
+            "description": "Filter by category ID, including its subcategories; takes precedence over category",
             "schema": {
               "type": "string",
-              "description": "Filter by exact category ID; takes precedence over category"
+              "description": "Filter by category ID, including its subcategories; takes precedence over category"
             }
           },
           {
             "name": "category",
             "in": "query",
             "required": false,
-            "description": "Filter by category name",
+            "description": "Filter by category name, including its subcategories",
             "schema": {
               "type": "string",
-              "description": "Filter by category name"
+              "description": "Filter by category name, including its subcategories"
             }
           },
           {
