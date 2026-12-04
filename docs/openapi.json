@@ -8213,6 +8213,7 @@
               "openai_compatible",
               "deepseek",
               "cheaperinference",
+              "worldrouter",
               "litellm",
               "none"
             ]
@@ -8360,6 +8361,7 @@
                   "openai_compatible",
                   "deepseek",
                   "cheaperinference",
+                  "worldrouter",
                   "litellm",
                   "none"
                 ]
@@ -8521,6 +8523,30 @@
                 ],
                 "additionalProperties": false
               },
+              "worldrouter": {
+                "type": "object",
+                "properties": {
+                  "api_key": {
+                    "type": "string",
+                    "description": "Redacted WorldRouter API key. Empty string means unset"
+                  },
+                  "base_url": {
+                    "type": "string",
+                    "description": "WorldRouter OpenAI-compatible base URL",
+                    "format": "uri"
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "WorldRouter chat model"
+                  }
+                },
+                "required": [
+                  "api_key",
+                  "base_url",
+                  "model"
+                ],
+                "additionalProperties": false
+              },
               "litellm": {
                 "type": "object",
                 "properties": {
@@ -8603,6 +8629,7 @@
               "openai_compatible",
               "deepseek",
               "cheaperinference",
+              "worldrouter",
               "litellm",
               "embeddings"
             ],
@@ -8745,6 +8772,7 @@
                   "openai_compatible",
                   "deepseek",
                   "cheaperinference",
+                  "worldrouter",
                   "litellm",
                   "none"
                 ]
@@ -8869,6 +8897,25 @@
                   "model": {
                     "type": "string",
                     "description": "Cheaper Inference chat model"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "worldrouter": {
+                "type": "object",
+                "properties": {
+                  "api_key": {
+                    "type": "string",
+                    "description": "WorldRouter API key, empty string clears it"
+                  },
+                  "base_url": {
+                    "type": "string",
+                    "description": "WorldRouter OpenAI-compatible base URL",
+                    "format": "uri"
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "WorldRouter chat model"
                   }
                 },
                 "additionalProperties": false

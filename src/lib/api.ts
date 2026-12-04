@@ -392,6 +392,11 @@ export interface ApiSettings {
       base_url: SettingsDto["ai"]["cheaperinference"]["base_url"];
       model: SettingsDto["ai"]["cheaperinference"]["model"];
     };
+    worldrouter: {
+      api_key: SettingsDto["ai"]["worldrouter"]["api_key"];
+      base_url: SettingsDto["ai"]["worldrouter"]["base_url"];
+      model: SettingsDto["ai"]["worldrouter"]["model"];
+    };
     litellm: {
       api_key: SettingsDto["ai"]["litellm"]["api_key"];
       base_url: SettingsDto["ai"]["litellm"]["base_url"];

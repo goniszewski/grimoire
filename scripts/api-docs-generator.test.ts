@@ -99,6 +99,7 @@ describe("API documentation generator", () => {
       "openai_compatible",
       "deepseek",
       "cheaperinference",
+      "worldrouter",
       "litellm",
       "none",
     ]);

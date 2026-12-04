@@ -1807,7 +1807,7 @@ Request body:
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `ai` | object | no |  |
-| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | no | LLM provider |
+| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "worldrouter" \| "litellm" \| "none" | no | LLM provider |
 | `ai.openai` | object | no |  |
 | `ai.openai.api_key` | string | no | OpenAI API key, empty string clears it |
 | `ai.openai.model` | string | no | OpenAI chat model |
@@ -1834,6 +1834,10 @@ Request body:
 | `ai.cheaperinference.api_key` | string | no | Cheaper Inference API key, empty string clears it |
 | `ai.cheaperinference.base_url` | string | no | Cheaper Inference OpenAI-compatible base URL |
 | `ai.cheaperinference.model` | string | no | Cheaper Inference chat model |
+| `ai.worldrouter` | object | no |  |
+| `ai.worldrouter.api_key` | string | no | WorldRouter API key, empty string clears it |
+| `ai.worldrouter.base_url` | string | no | WorldRouter OpenAI-compatible base URL |
+| `ai.worldrouter.model` | string | no | WorldRouter chat model |
 | `ai.litellm` | object | no |  |
 | `ai.litellm.api_key` | string | no | LiteLLM proxy virtual key, empty string clears it |
 | `ai.litellm.base_url` | string | no | LiteLLM proxy base URL |
@@ -4306,7 +4310,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `enabled` | boolean | yes | Whether this runtime feature is usable |
-| `provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | yes | Resolved provider |
+| `provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "worldrouter" \| "litellm" \| "none" | yes | Resolved provider |
 | `model` | string \| null | yes | Resolved model |
 | `base_url` | string \| null | yes | Resolved base URL |
 
@@ -4325,7 +4329,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 |---|---|---:|---|
 | `llm` | RuntimeLlmCapability | yes |  |
 | `llm.enabled` | boolean | yes | Whether this runtime feature is usable |
-| `llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | yes | Resolved provider |
+| `llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "worldrouter" \| "litellm" \| "none" | yes | Resolved provider |
 | `llm.model` | string \| null | yes | Resolved model |
 | `llm.base_url` | string \| null | yes | Resolved base URL |
 | `embeddings` | RuntimeEmbeddingCapability | yes |  |
@@ -4352,7 +4356,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `ai` | object | yes |  |
-| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | yes | LLM provider |
+| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "worldrouter" \| "litellm" \| "none" | yes | LLM provider |
 | `ai.openai` | object | yes |  |
 | `ai.openai.api_key` | string | yes | Redacted OpenAI API key. Empty string means unset |
 | `ai.openai.model` | string | yes | OpenAI chat model |
@@ -4379,6 +4383,10 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | `ai.cheaperinference.api_key` | string | yes | Redacted Cheaper Inference API key. Empty string means unset |
 | `ai.cheaperinference.base_url` | string | yes | Cheaper Inference OpenAI-compatible base URL |
 | `ai.cheaperinference.model` | string | yes | Cheaper Inference chat model |
+| `ai.worldrouter` | object | yes |  |
+| `ai.worldrouter.api_key` | string | yes | Redacted WorldRouter API key. Empty string means unset |
+| `ai.worldrouter.base_url` | string | yes | WorldRouter OpenAI-compatible base URL |
+| `ai.worldrouter.model` | string | yes | WorldRouter chat model |
 | `ai.litellm` | object | yes |  |
 | `ai.litellm.api_key` | string | yes | Redacted LiteLLM proxy virtual key. Empty string means unset |
 | `ai.litellm.base_url` | string | yes | LiteLLM proxy base URL |
@@ -4413,7 +4421,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | `runtime` | RuntimeCapabilities | yes |  |
 | `runtime.llm` | RuntimeLlmCapability | yes |  |
 | `runtime.llm.enabled` | boolean | yes | Whether this runtime feature is usable |
-| `runtime.llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | yes | Resolved provider |
+| `runtime.llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "worldrouter" \| "litellm" \| "none" | yes | Resolved provider |
 | `runtime.llm.model` | string \| null | yes | Resolved model |
 | `runtime.llm.base_url` | string \| null | yes | Resolved base URL |
 | `runtime.embeddings` | RuntimeEmbeddingCapability | yes |  |
@@ -4432,7 +4440,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `ai` | object | no |  |
-| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | no | LLM provider |
+| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "worldrouter" \| "litellm" \| "none" | no | LLM provider |
 | `ai.openai` | object | no |  |
 | `ai.openai.api_key` | string | no | OpenAI API key, empty string clears it |
 | `ai.openai.model` | string | no | OpenAI chat model |
@@ -4459,6 +4467,10 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | `ai.cheaperinference.api_key` | string | no | Cheaper Inference API key, empty string clears it |
 | `ai.cheaperinference.base_url` | string | no | Cheaper Inference OpenAI-compatible base URL |
 | `ai.cheaperinference.model` | string | no | Cheaper Inference chat model |
+| `ai.worldrouter` | object | no |  |
+| `ai.worldrouter.api_key` | string | no | WorldRouter API key, empty string clears it |
+| `ai.worldrouter.base_url` | string | no | WorldRouter OpenAI-compatible base URL |
+| `ai.worldrouter.model` | string | no | WorldRouter chat model |
 | `ai.litellm` | object | no |  |
 | `ai.litellm.api_key` | string | no | LiteLLM proxy virtual key, empty string clears it |
 | `ai.litellm.base_url` | string | no | LiteLLM proxy base URL |
@@ -4499,7 +4511,7 @@ Response data
 |---|---|---:|---|
 | `data` | Settings | yes |  |
 | `data.ai` | object | yes |  |
-| `data.ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | yes | LLM provider |
+| `data.ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "worldrouter" \| "litellm" \| "none" | yes | LLM provider |
 | `data.ai.openai` | object | yes |  |
 | `data.ai.openai.api_key` | string | yes | Redacted OpenAI API key. Empty string means unset |
 | `data.ai.openai.model` | string | yes | OpenAI chat model |
@@ -4526,6 +4538,10 @@ Response data
 | `data.ai.cheaperinference.api_key` | string | yes | Redacted Cheaper Inference API key. Empty string means unset |
 | `data.ai.cheaperinference.base_url` | string | yes | Cheaper Inference OpenAI-compatible base URL |
 | `data.ai.cheaperinference.model` | string | yes | Cheaper Inference chat model |
+| `data.ai.worldrouter` | object | yes |  |
+| `data.ai.worldrouter.api_key` | string | yes | Redacted WorldRouter API key. Empty string means unset |
+| `data.ai.worldrouter.base_url` | string | yes | WorldRouter OpenAI-compatible base URL |
+| `data.ai.worldrouter.model` | string | yes | WorldRouter chat model |
 | `data.ai.litellm` | object | yes |  |
 | `data.ai.litellm.api_key` | string | yes | Redacted LiteLLM proxy virtual key. Empty string means unset |
 | `data.ai.litellm.base_url` | string | yes | LiteLLM proxy base URL |
@@ -4560,7 +4576,7 @@ Response data
 | `data.runtime` | RuntimeCapabilities | yes |  |
 | `data.runtime.llm` | RuntimeLlmCapability | yes |  |
 | `data.runtime.llm.enabled` | boolean | yes | Whether this runtime feature is usable |
-| `data.runtime.llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | yes | Resolved provider |
+| `data.runtime.llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "worldrouter" \| "litellm" \| "none" | yes | Resolved provider |
 | `data.runtime.llm.model` | string \| null | yes | Resolved model |
 | `data.runtime.llm.base_url` | string \| null | yes | Resolved base URL |
 | `data.runtime.embeddings` | RuntimeEmbeddingCapability | yes |  |

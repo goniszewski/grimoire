@@ -806,6 +806,20 @@ describe("settings-driven AI runtime configuration", () => {
         expectedOpenRouterTitle: null,
       },
       {
+        provider: "worldrouter",
+        patch: {
+          worldrouter: {
+            api_key: "worldrouter-key",
+            base_url: "https://inference-api.worldrouter.ai/v1",
+            model: "gpt-6.1-sol:value-lite",
+          },
+        },
+        expectedUrl: "https://inference-api.worldrouter.ai/v1/chat/completions",
+        expectedAuth: "Bearer worldrouter-key",
+        expectedModel: "gpt-6.1-sol:value-lite",
+        expectedOpenRouterTitle: null,
+      },
+      {
         provider: "litellm",
         patch: {
           litellm: {
