@@ -32,6 +32,7 @@ function settingsResponse(runtimeEnrichment: boolean) {
         openai_compatible: { api_key: "", base_url: "http://localhost:8000/v1", model: "custom-chat-model" },
         deepseek: { api_key: "", base_url: "https://api.deepseek.com", model: "deepseek-v4-flash" },
         cheaperinference: { api_key: "", base_url: "https://api.cheaperinference.com/v1", model: "gpt-5.4-mini" },
+        worldrouter: { api_key: "", base_url: "https://inference-api.worldrouter.ai/v1", model: "gpt-6.1-sol:value-lite" },
         litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
         embeddings: {
           provider: "openai" as const,

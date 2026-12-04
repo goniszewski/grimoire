@@ -45,6 +45,7 @@ export const LITELLM_BASE_URL = "http://localhost:4000";
 const KEYED_OPENAI_COMPATIBLE_BASE_URLS = {
   deepseek: "https://api.deepseek.com",
   cheaperinference: "https://api.cheaperinference.com/v1",
+  worldrouter: "https://inference-api.worldrouter.ai/v1",
 } as const;
 type KeyedOpenAiCompatibleProvider = keyof typeof KEYED_OPENAI_COMPATIBLE_BASE_URLS;
 
@@ -61,6 +62,7 @@ const AI_PROVIDERS = new Set<AiProvider>([
   "openai_compatible",
   "deepseek",
   "cheaperinference",
+  "worldrouter",
   "litellm",
   "none",
 ]);

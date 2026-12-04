@@ -474,6 +474,7 @@ export const DEMO_SETTINGS: SettingsDto = {
     openai_compatible: { api_key: "", base_url: "https://example.invalid/ai", model: "custom-chat-model" },
     deepseek: { api_key: "", base_url: "https://example.invalid/deepseek", model: "deepseek-chat" },
     cheaperinference: { api_key: "", base_url: "https://example.invalid/cheaperinference", model: "gpt-5.4-mini" },
+    worldrouter: { api_key: "", base_url: "https://example.invalid/worldrouter", model: "gpt-6.1-sol:value-lite" },
     litellm: { api_key: "", base_url: "https://example.invalid/litellm", model: "gpt-4o-mini" },
     embeddings: {
       provider: "openai",
