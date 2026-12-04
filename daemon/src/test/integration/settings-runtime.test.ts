@@ -806,6 +806,20 @@ describe("settings-driven AI runtime configuration", () => {
         expectedOpenRouterTitle: null,
       },
       {
+        provider: "requesty",
+        patch: {
+          requesty: {
+            api_key: "requesty-key",
+            base_url: "https://router.requesty.ai/v1",
+            model: "openai/gpt-4o-mini",
+          },
+        },
+        expectedUrl: "https://router.requesty.ai/v1/chat/completions",
+        expectedAuth: "Bearer requesty-key",
+        expectedModel: "openai/gpt-4o-mini",
+        expectedOpenRouterTitle: null,
+      },
+      {
         provider: "litellm",
         patch: {
           litellm: {
