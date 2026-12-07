@@ -11,6 +11,7 @@
  * produce a cleaner summary on top of this raw content.
  */
 
+import { parseHTML } from "linkpeek";
 import { ExtractionResult } from "./types.js";
 
 // ─── Simple HTML helpers (no external deps) ──────────────────────────────────
@@ -90,12 +91,6 @@ function metaContent(html: string, ...names: string[]): string | null {
   return null;
 }
 
-/** Extract <title> text. */
-function extractTitle(html: string): string | null {
-  const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  return m ? stripAllTags(m[1]) : null;
-}
-
 // ─── Main export ──────────────────────────────────────────────────────────────
 
 export function extractWithReadability(html: string, rawHtml: string): ExtractionResult {
@@ -128,15 +123,13 @@ export function extractWithReadability(html: string, rawHtml: string): Extractio
   // 3. Convert to Markdown
   const markdown = htmlToMarkdown(mainBlock);
 
-  // 4. Metadata
-  const title =
-    metaContent(html, "og:title", "twitter:title") ?? extractTitle(html) ?? null;
-  const author =
-    metaContent(html, "author", "article:author", "og:author") ?? null;
+  // 4. Metadata. Only text fields are read, so any base URL will do.
+  const meta = parseHTML(html, "https://example.invalid/");
+  const title = meta.title;
+  const author = meta.author ?? metaContent(html, "og:author");
   const publishedAt =
-    metaContent(html, "article:published_time", "og:article:published_time", "date") ??
-    null;
-  const lang = html.match(/\blang=["']([a-z]{2,})/i)?.[1] ?? null;
+    meta.publishedDate ?? metaContent(html, "og:article:published_time", "date");
+  const lang = meta.lang?.match(/^[a-z]{2,}/i)?.[0] ?? null;
 
   return {
     title,

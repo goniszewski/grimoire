@@ -30,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and restore any wrong ones from Trash (purged after 30 days).
 - Accepting a duplicate suggestion is refused when the bookmark to be kept is
   already gone.
+- Saved page titles and authors no longer stop at an apostrophe ("Don't Panic"
+  became "Don") or keep HTML entities such as `&#039;` and `&amp;`.
 
 ## [1.4.0] - 2026-11-18
 
