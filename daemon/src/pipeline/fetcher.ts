@@ -113,6 +113,31 @@ export async function fetchPage(url: string): Promise<FetchResult> {
     return { html: "", finalUrl, contentType, bytes: rawBytes };
   }
 
-  const html = new TextDecoder().decode(rawBytes);
+  const html = decodeHtml(rawBytes, contentType);
   return { html, finalUrl, contentType };
+}
+
+/**
+ * Decodes like a browser: a UTF-8 BOM wins, then the Content-Type charset, then
+ * a <meta charset> in the first 1 KB, then UTF-8.
+ */
+function decodeHtml(bytes: Uint8Array, contentType: string): string {
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return new TextDecoder().decode(bytes);
+  }
+  const prescan = new TextDecoder("latin1").decode(bytes.subarray(0, 1024));
+  const headerEncoding = encodingFor(contentType.match(/charset=["']?([^"'\s;]+)/i)?.[1]);
+  let metaEncoding = encodingFor(prescan.match(/<meta\b[^>]*charset=["']?([^"'\s;/>]+)/i)?.[1]);
+  // An ASCII-compatible document cannot switch itself to UTF-16.
+  if (metaEncoding?.startsWith("utf-16")) metaEncoding = "utf-8";
+  return new TextDecoder(headerEncoding ?? metaEncoding ?? "utf-8").decode(bytes);
+}
+
+function encodingFor(label: string | undefined): string | null {
+  if (!label) return null;
+  try {
+    return new TextDecoder(label).encoding;
+  } catch {
+    return null;
+  }
 }
