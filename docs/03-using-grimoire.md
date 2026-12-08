@@ -154,8 +154,8 @@ Shortcut”. Treat the file like a password and revoke the token under
 
 1. Open Grimoire in Chrome on the phone using an **HTTPS** address.
 2. Choose **Install app** from the Chrome menu.
-3. In any browser, tap **Share → Grimoire**. The link is saved and a
-   confirmation page appears.
+3. In any browser, tap **Share → Grimoire**. Check the URL and tap
+   **Save bookmark**. Grimoire confirms when the link is saved.
 
 Android only lists installed web apps in the Share menu, which is why HTTPS is
 required. Shared links go through the same access as the web UI; no token is
