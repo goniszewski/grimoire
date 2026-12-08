@@ -103,7 +103,7 @@ import { settingsKeys } from "@/lib/settings-keys";
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 type Provider = ApiAiProvider;
-type ApiKeyProvider = "anthropic" | "openrouter" | "openai_compatible" | "deepseek" | "cheaperinference" | "litellm";
+type ApiKeyProvider = "anthropic" | "openrouter" | "openai_compatible" | "deepseek" | "cheaperinference" | "worldrouter" | "litellm";
 
 interface ApiKeyProviderFormState {
   api_key: string;
@@ -120,6 +120,7 @@ interface AiFormState {
   openai_compatible: ApiKeyProviderFormState;
   deepseek: ApiKeyProviderFormState;
   cheaperinference: ApiKeyProviderFormState;
+  worldrouter: ApiKeyProviderFormState;
   litellm: ApiKeyProviderFormState;
 }
 
@@ -204,6 +205,11 @@ const apiKeyProviderMeta: Record<ApiKeyProvider, {
     baseUrlPlaceholder: "https://api.cheaperinference.com/v1",
     modelPlaceholder: "gpt-5.4-mini",
   },
+  worldrouter: {
+    apiKeyPlaceholder: "sk-...",
+    baseUrlPlaceholder: "https://inference-api.worldrouter.ai/v1",
+    modelPlaceholder: "gpt-6.1-sol:value-lite",
+  },
   litellm: {
     apiKeyPlaceholder: "optional virtual key (sk-...)",
     baseUrlPlaceholder: "http://localhost:4000",
@@ -240,6 +246,11 @@ function defaultAiFormState(): AiFormState {
       api_key: "",
       base_url: "https://api.cheaperinference.com/v1",
       model: "gpt-5.4-mini",
+    },
+    worldrouter: {
+      api_key: "",
+      base_url: "https://inference-api.worldrouter.ai/v1",
+      model: "gpt-6.1-sol:value-lite",
     },
     litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
   };
@@ -281,6 +292,7 @@ function aiFormStateFromSettings(settings: Partial<ApiSettings["ai"]> | undefine
     openai_compatible: mergeApiKeyProvider(defaults.openai_compatible, settings?.openai_compatible),
     deepseek: mergeApiKeyProvider(defaults.deepseek, settings?.deepseek),
     cheaperinference: mergeApiKeyProvider(defaults.cheaperinference, settings?.cheaperinference),
+    worldrouter: mergeApiKeyProvider(defaults.worldrouter, settings?.worldrouter),
     litellm: mergeApiKeyProvider(defaults.litellm, settings?.litellm),
   };
 }
@@ -764,6 +776,7 @@ const LocalSettings = () => {
         openai_compatible: secretProviderPatch(ai.openai_compatible),
         deepseek: secretProviderPatch(ai.deepseek),
         cheaperinference: secretProviderPatch(ai.cheaperinference),
+        worldrouter: secretProviderPatch(ai.worldrouter),
         litellm: secretProviderPatch(ai.litellm),
         embeddings: {
           provider: embeddings.provider,
@@ -1114,6 +1127,7 @@ const LocalSettings = () => {
                       <SelectItem value="openai_compatible">OpenAI compatible</SelectItem>
                       <SelectItem value="deepseek">DeepSeek</SelectItem>
                       <SelectItem value="cheaperinference">Cheaper Inference</SelectItem>
+                      <SelectItem value="worldrouter">WorldRouter</SelectItem>
                       <SelectItem value="litellm">LiteLLM</SelectItem>
                       <SelectItem value="none">None</SelectItem>
                     </SelectContent>
@@ -1200,6 +1214,7 @@ const LocalSettings = () => {
                 {ai.provider === "openai_compatible" && renderApiKeyProviderFields("openai_compatible")}
                 {ai.provider === "deepseek" && renderApiKeyProviderFields("deepseek")}
                 {ai.provider === "cheaperinference" && renderApiKeyProviderFields("cheaperinference")}
+                {ai.provider === "worldrouter" && renderApiKeyProviderFields("worldrouter")}
                 {ai.provider === "litellm" && (
                   <>
                     {renderApiKeyFields("litellm")}
