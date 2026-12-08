@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Save a page from the Share menu with an Apple Shortcut or the installed
+  Android web app. On Android, review the shared URL and choose **Save bookmark**.
+
 ### Changed
 - The daemon now rejects requests whose `Host` header is an unknown domain name,
   which blocks DNS rebinding. `localhost`, IP addresses and hostnames in
@@ -16,6 +20,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the library, search, export, the API and MCP.
 
 ### Fixed
+- The one-command installer and CLI updater can verify signed releases with
+  the published signing key in a temporary keyring. The installer also fixes
+  plain installations on macOS Bash 3.2. If the v1.4.0 CLI cannot verify an
+  upgrade, use the updated `install.sh --upgrade` or import the official
+  `grimoire-release-key.asc` into your GnuPG keyring before retrying.
 - The Cmd+K command palette no longer hides search results returned by the
   daemon.
 - Keyword search weights title, summary, tags and content as intended, and
