@@ -126,8 +126,8 @@ const bookmarkFilters = {
     { enum: ["all", "any"] }
   ),
   domain: stringSchema("Filter by exact domain"),
-  category_id: stringSchema("Filter by exact category ID; takes precedence over category"),
-  category: stringSchema("Filter by category name"),
+  category_id: stringSchema("Filter by category ID, including its subcategories; takes precedence over category"),
+  category: stringSchema("Filter by category name, including its subcategories"),
   date_from: stringSchema("Inclusive ISO date or date-time lower bound"),
   date_to: stringSchema("Inclusive ISO date or date-time upper bound"),
   read_later: stringSchema("Filter by read-later state; accepts boolean strings or numeric flags", {
@@ -1835,6 +1835,18 @@ const schemas = {
   ),
   IntegrationTokenCreateResponse: envelope(ref("IntegrationTokenCreateResult"), "Integration token creation response"),
   IntegrationTokenListResponse: envelope(arrayOf(ref("IntegrationTokenRecord"), "Integration token records")),
+  AppleShortcutRequest: objectSchema(
+    {
+      server_url: stringSchema("Origin of the Grimoire server as reachable from the device that runs the shortcut", {
+        format: "uri",
+        maxLength: 2000,
+      }),
+      name: stringSchema("Name for the integration token created for this shortcut", { maxLength: 120 }),
+      category: stringSchema("Optional root category name new bookmarks are filed under", { maxLength: 100 }),
+    },
+    ["server_url"],
+    "Request to generate a Share Sheet shortcut for Apple Shortcuts"
+  ),
   McpErrorResponse: objectSchema({ error: stringSchema("MCP failure message") }, ["error"]),
   DemoLoadResult: envelope(
     objectSchema(
@@ -2139,7 +2151,7 @@ export const apiContract = {
           archived: stringSchema("When true, return archived bookmarks", { enum: ["true", "false"] }),
         }),
       },
-      responses: { "200": jsonResponse("Bookmark page", ref("BookmarkListResponse")) },
+      responses: { "200": jsonResponse("Bookmark page", ref("BookmarkListResponse")), "422": problemResponse("Invalid filter or sort parameter") },
       examples: [
         {
           title: "List filtered bookmarks",
@@ -3393,6 +3405,7 @@ export const apiContract = {
         "409": problemResponse("URL already exists in trash or archive"),
         "413": legacyErrorResponse("Request body exceeds local JSON limit"),
         "422": problemResponse("Invalid capture request"),
+        "500": problemResponse("Capture could not be persisted"),
       },
       examples: [
         {
@@ -3513,6 +3526,33 @@ export const apiContract = {
               },
             },
           },
+        },
+      ],
+    },
+    {
+      method: "POST",
+      path: "/integrations/apple-shortcut",
+      tag: "Integrations",
+      summary: "Generate a Share Sheet shortcut that saves pages to Grimoire.",
+      description:
+        "Creates a new managed integration token and embeds it in a `SendToGrimoire.shortcut` file that posts shared URLs to `POST /capture` on the given server. On macOS hosts the file is signed with `shortcuts sign --mode anyone`, which contacts Apple's signing service; elsewhere an unsigned file is returned and `X-Grimoire-Shortcut-Signed` is `false`. iOS and macOS only import signed shortcuts, so an unsigned file must be signed on a Mac first. The token is embedded in the file and never returned separately; revoke it from the integration token list.",
+      request: { body: { contentType: "application/json", schema: ref("AppleShortcutRequest") } },
+      responses: {
+        "200": {
+          description:
+            "Shortcut file attachment. The X-Grimoire-Shortcut-Signed header reports whether the file is signed.",
+          contentType: "application/octet-stream",
+        },
+        "400": problemResponse("Malformed JSON"),
+        "415": problemResponse("Request body is not application/json"),
+        "422": problemResponse("Invalid server URL, token name, or category"),
+        "503": problemResponse("Signing was attempted on this host but Apple's signing service was unreachable; no token is kept"),
+      },
+      examples: [
+        {
+          title: "Generate a shortcut for a Tailscale URL",
+          request:
+            'curl -X POST http://127.0.0.1:3210/integrations/apple-shortcut \\\n  -H "Content-Type: application/json" \\\n  -d \'{"server_url":"https://grimoire.example.ts.net","category":"Safari inbox"}\' \\\n  -o SendToGrimoire.shortcut',
         },
       ],
     },

@@ -178,7 +178,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       title: "List Bookmarks",
       description: "List recent bookmarks, newest first, with optional category filter.",
       inputSchema: z.object({
-        category_id: z.string().optional().describe("Filter by category ID (from list_categories)"),
+        category_id: z.string().optional().describe("Filter by category ID (from list_categories), including its subcategories"),
         limit: z
           .number()
           .int()
@@ -200,7 +200,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       const result = bookmarkRepo.list({
         limit,
         offset,
-        category: category_id,
+        category_id,
       });
 
       if (result.items.length === 0) {

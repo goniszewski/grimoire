@@ -35,6 +35,8 @@ function fetchFromReleaseDir(releaseDir: string): typeof fetch {
   };
 }
 
+const PINNED = "DB04AD8F2F2CB7753F0DFA3FED72EFB58D928945";
+
 describe("installed-app smoke suite", () => {
   it("exposes a repeatable installed-artifact smoke command", () => {
     expect(packageJson.scripts?.["test:e2e:installed"]).toBe(
@@ -71,13 +73,17 @@ describe("installed-app smoke suite", () => {
     const signatureCalls: string[][] = [];
     const signatureRunner: SignatureRunner = (command, args) => {
       signatureCalls.push([command, ...args]);
-      return { status: 0, stdout: "", stderr: "" };
+      const stdout = args.includes("--verify")
+        ? `[GNUPG:] VALIDSIG ${"A".repeat(40)} 2026-11-18 1 0 4 0 22 10 00 ${PINNED}\n`
+        : "";
+      return { status: 0, stdout, stderr: "" };
     };
 
     mkdirSync(releaseDir, { recursive: true });
     writeFileSync(archivePath, "published archive bytes\n");
     writeFileSync(join(releaseDir, `${archiveName}.sha256`), `${sha256(archivePath)}  ${archiveName}\n`);
     writeFileSync(join(releaseDir, `${archiveName}.asc`), "signature\n");
+    writeFileSync(join(releaseDir, "grimoire-release-key.asc"), "public key\n");
 
     const result = await downloadPublishedReleaseArtifact({
       version,
@@ -86,6 +92,7 @@ describe("installed-app smoke suite", () => {
       downloadDir,
       fetchImpl: fetchFromReleaseDir(releaseDir),
       signatureRunner,
+      signingKeyFingerprint: PINNED,
     });
 
     const downloadedArchivePath = join(downloadDir, archiveName);
@@ -94,7 +101,41 @@ describe("installed-app smoke suite", () => {
     expect(result.signaturePath).toBe(`${downloadedArchivePath}.asc`);
     expect(result.checksumVerified).toBe(true);
     expect(result.signatureVerified).toBe(true);
-    expect(signatureCalls).toEqual([["gpg", "--verify", `${downloadedArchivePath}.asc`, downloadedArchivePath]]);
+    expect(signatureCalls).toEqual([
+      ["gpg", "--batch", "--quiet", "--import", join(downloadDir, "grimoire-release-key.asc")],
+      ["gpg", "--batch", "--status-fd", "1", "--verify", `${downloadedArchivePath}.asc`, downloadedArchivePath],
+    ]);
+  });
+
+  async function publishSigned(signerFingerprint: string, includeKey = true) {
+    const version = "1.3.1";
+    const archiveName = releaseArchiveName(version, "linux");
+    const releaseDir = mkdtempSync(join(tmpdir(), "little-imp-published-release-"));
+    const downloadDir = mkdtempSync(join(tmpdir(), "little-imp-published-download-"));
+    writeFileSync(join(releaseDir, archiveName), "published archive bytes\n");
+    writeFileSync(join(releaseDir, `${archiveName}.sha256`), `${sha256(join(releaseDir, archiveName))}  ${archiveName}\n`);
+    writeFileSync(join(releaseDir, `${archiveName}.asc`), "signature\n");
+    if (includeKey) writeFileSync(join(releaseDir, "grimoire-release-key.asc"), "public key\n");
+    return downloadPublishedReleaseArtifact({
+      version,
+      platform: "linux",
+      releaseBaseUrl: "https://downloads.example.test/releases/v1.3.1",
+      downloadDir,
+      fetchImpl: fetchFromReleaseDir(releaseDir),
+      signingKeyFingerprint: PINNED,
+      signatureRunner: (_command, args) => ({
+        status: 0,
+        stdout: args.includes("--verify") ? `[GNUPG:] VALIDSIG ${"B".repeat(40)} x x x x x x x x ${signerFingerprint}\n` : "",
+      }),
+    });
+  }
+
+  it("rejects a valid signature made by a key other than the pinned release key", async () => {
+    await expect(publishSigned("C".repeat(40))).rejects.toThrow("not made by the pinned release key");
+  });
+
+  it("rejects a signed release that does not publish the release key", async () => {
+    await expect(publishSigned(PINNED, false)).rejects.toThrow("grimoire-release-key.asc");
   });
 
   it("rejects published release artifacts when the checksum does not match", async () => {

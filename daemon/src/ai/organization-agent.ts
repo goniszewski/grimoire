@@ -8,9 +8,10 @@
  *   3. New subcategory suggestions — via LLM, when a cluster of uncategorized
  *      bookmarks has no existing matching category
  *
- * Low-confidence outcomes are written to the `agent_suggestions` table for
- * human review. High-confidence outcomes (≥ AUTO_APPLY_THRESHOLD) are
- * auto-applied directly: duplicates are trashed, similar categories are merged.
+ * Outcomes are written to the `agent_suggestions` table for human review.
+ * Duplicates are never trashed automatically: similar embeddings do not prove
+ * two pages are the same. High-confidence category merges
+ * (≥ AUTO_APPLY_THRESHOLD) are still applied directly.
  */
 
 import { Database } from "bun:sqlite";
@@ -31,7 +32,7 @@ const DUPLICATE_THRESHOLD = 0.97;
 /** Cosine similarity above which two categories warrant a merge suggestion. */
 const CATEGORY_MERGE_THRESHOLD = 0.88;
 
-/** Confidence at or above which a suggestion is auto-applied without review. */
+/** Confidence at or above which a category merge is applied without review. */
 const AUTO_APPLY_THRESHOLD = 0.9;
 
 /** Minimum library size before any analysis runs (cold-start guard). */
@@ -123,7 +124,9 @@ export class OrganizationAgent {
 
         for (const candidate of nearest) {
           if (candidate.score < DUPLICATE_THRESHOLD) continue;
-          const pairKey = [embedding.bookmarkId, candidate.bookmarkId].sort().join(":");
+          const pairKey = [embedding.bookmarkId, candidate.bookmarkId]
+            .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+            .join(":");
           if (seenPairs.has(pairKey)) continue;
           seenPairs.add(pairKey);
 
@@ -170,58 +173,27 @@ export class OrganizationAgent {
   }
 
   private handleDuplicateCandidate(idA: string, idB: string, sim: number): boolean {
-    const bmA = this.bookmarkRepo.findById(idA);
-    const bmB = this.bookmarkRepo.findById(idB);
-    if (!bmA || !bmB) return false;
-
-    const value = `Possible duplicate: "${bmA.title ?? bmA.url}" and "${bmB.title ?? bmB.url}"`;
+    const first = this.bookmarkRepo.findById(idA);
+    const second = this.bookmarkRepo.findById(idB);
+    if (!first || !second) return false;
 
     // Skip if identical URLs (not a duplicate by content, just same page)
-    if (bmA.url === bmB.url) return false;
+    if (first.url === second.url) return false;
 
-    // Skip if already suggested (match by structured IDs, not human-readable value)
-    if (this.suggRepo.hasPending("duplicate_bookmark", value, { bookmarkIdA: idA, bookmarkIdB: idB })) {
-      return false;
-    }
+    // A pair is suggested once: accepted and rejected reviews are final.
+    if (this.suggRepo.hasDuplicatePair(idA, idB)) return false;
 
-    const confidence = Math.min(sim, 1.0);
+    // Accepting the suggestion trashes B, so B is the newer bookmark.
+    const [keep, drop] =
+      first.created_at <= second.created_at ? [first, second] : [second, first];
 
-    if (confidence >= AUTO_APPLY_THRESHOLD) {
-      // High-confidence: auto-trash the duplicate (idB) and record to timeline atomically.
-      let trashed = false;
-      this.db.transaction(() => {
-        trashed = this.bookmarkRepo.softDelete(idB);
-        if (trashed) {
-          this.timelineRepo.insert(
-            "duplicate_removed",
-            `Auto-removed duplicate: "${bmB.title ?? bmB.url}" (kept "${bmA.title ?? bmA.url}")`,
-            { canonicalBookmarkId: idA, trashedBookmarkId: idB, similarity: sim },
-            "agent",
-            idB
-          );
-        } else {
-          this.timelineRepo.insert(
-            "duplicate_flagged",
-            value,
-            { bookmarkIdA: idA, bookmarkIdB: idB, similarity: sim },
-            "agent"
-          );
-        }
-      })();
-      if (trashed) {
-        log.info("OrganizationAgent: auto-removed duplicate", { canonical: idA, trashed: idB, sim });
-      } else {
-        log.info("OrganizationAgent: auto-flagged duplicate (already trashed?)", { idA, idB, sim });
-      }
-    } else {
-      this.suggRepo.insert(
-        "duplicate_bookmark",
-        value,
-        { bookmarkIdA: idA, bookmarkIdB: idB, similarity: sim },
-        confidence,
-        idA
-      );
-    }
+    this.suggRepo.insert(
+      "duplicate_bookmark",
+      `Possible duplicate: accepting keeps ${keep.url} and moves ${drop.url} to Trash`,
+      { bookmarkIdA: keep.id, bookmarkIdB: drop.id, similarity: sim },
+      Math.min(sim, 1.0),
+      keep.id
+    );
 
     return true;
   }

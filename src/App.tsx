@@ -5,20 +5,31 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { lazy, Suspense } from "react";
 import Index from "./pages/Index";
-import Domains from "./pages/Domains";
-import Timeline from "./pages/Timeline";
-import ReviewQueue from "./pages/ReviewQueue";
-import Archive from "./pages/Archive";
-import Trash from "./pages/Trash";
-import Settings from "./pages/Settings";
-import CategoryDetail from "./pages/CategoryDetail";
-import Tags from "./pages/Tags";
-import TagDetail from "./pages/TagDetail";
-import NotFound from "./pages/NotFound";
-import Revisit from "./pages/Revisit";
 import { demoRouterBasename, isDemoMode } from "@/demo/enabled";
 import { DemoModeBanner } from "@/components/DemoModeBanner";
+
+// Index is the core route and stays in the initial bundle; every other route is
+// split into its own chunk and fetched on first navigation.
+const Domains = lazy(() => import("./pages/Domains"));
+const Timeline = lazy(() => import("./pages/Timeline"));
+const ReviewQueue = lazy(() => import("./pages/ReviewQueue"));
+const Archive = lazy(() => import("./pages/Archive"));
+const Trash = lazy(() => import("./pages/Trash"));
+const Settings = lazy(() => import("./pages/Settings"));
+const CategoryDetail = lazy(() => import("./pages/CategoryDetail"));
+const Tags = lazy(() => import("./pages/Tags"));
+const TagDetail = lazy(() => import("./pages/TagDetail"));
+const NotFound = lazy(() => import("./pages/NotFound"));
+const Revisit = lazy(() => import("./pages/Revisit"));
+const Share = lazy(() => import("./pages/Share"));
+
+const RouteFallback = () => (
+  <div role="status" aria-live="polite" className="p-6 text-sm text-muted-foreground">
+    Loading…
+  </div>
+);
 
 const queryClient = new QueryClient();
 
@@ -31,22 +42,25 @@ const App = () => (
         <BrowserRouter basename={demoRouterBasename}>
           {isDemoMode && <DemoModeBanner />}
           <ErrorBoundary>
-            <Routes>
-              <Route path="/" element={<Index />} />
-              <Route path="/add" element={<Index />} />
-              <Route path="/domains" element={<Domains />} />
-              <Route path="/timeline" element={<Timeline />} />
-              <Route path="/review-queue" element={<ReviewQueue />} />
-              <Route path="/later" element={<Revisit />} />
-              <Route path="/archive" element={<Archive />} />
-              <Route path="/trash" element={<Trash />} />
-              <Route path="/settings" element={<Settings />} />
-              <Route path="/categories/:id" element={<CategoryDetail />} />
-              <Route path="/tags" element={<Tags />} />
-              <Route path="/tags/:tag" element={<TagDetail />} />
-              {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
-              <Route path="*" element={<NotFound />} />
-            </Routes>
+            <Suspense fallback={<RouteFallback />}>
+              <Routes>
+                <Route path="/" element={<Index />} />
+                <Route path="/add" element={<Index />} />
+                <Route path="/domains" element={<Domains />} />
+                <Route path="/timeline" element={<Timeline />} />
+                <Route path="/review-queue" element={<ReviewQueue />} />
+                <Route path="/later" element={<Revisit />} />
+                <Route path="/archive" element={<Archive />} />
+                <Route path="/trash" element={<Trash />} />
+                <Route path="/settings" element={<Settings />} />
+                <Route path="/categories/:id" element={<CategoryDetail />} />
+                <Route path="/tags" element={<Tags />} />
+                <Route path="/tags/:tag" element={<TagDetail />} />
+                <Route path="/share" element={<Share />} />
+                {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+            </Suspense>
           </ErrorBoundary>
         </BrowserRouter>
       </TooltipProvider>

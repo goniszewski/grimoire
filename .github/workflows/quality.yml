@@ -46,6 +46,32 @@ jobs:
       - name: Run canonical quality gate
         run: npm run check
 
+  dependency-audit:
+    name: Production dependency audit with reviewed exceptions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Install frontend dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install daemon dependencies
+        working-directory: daemon
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Run production dependency audit
+        run: npm run audit:production
+
   demo:
     name: Build and smoke-test static demo
     runs-on: ubuntu-latest
@@ -82,6 +108,72 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  e2e-real-daemon:
+    name: Real-daemon core journey e2e (TASK-140)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Install frontend dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install daemon dependencies
+        working-directory: daemon
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Install Chromium
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Run real-daemon core journey e2e
+        run: npm run test:e2e:real
+
+      - name: Upload e2e artifacts on failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: grimoire-e2e-real-daemon-artifacts
+          path: test-results/
+          if-no-files-found: warn
+
+  e2e-mocked:
+    name: Browser e2e, mocked daemon flows (TASK-136)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install Chromium
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Run mocked-flow e2e (Vite dev server auto-starts)
+        run: ./node_modules/.bin/playwright test --project=chromium
+
+      - name: Upload e2e artifacts on failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: grimoire-e2e-mocked-artifacts
+          path: test-results/
+          if-no-files-found: warn
   # macOS minutes bill at about 10x Linux, so the Homebrew smoke test runs only
   # when it can fail: on pushes to main, on manual runs, and on pull requests
   # that touch packaging inputs. The cheap Linux job below decides which.

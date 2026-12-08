@@ -25,6 +25,36 @@ describe("Security hardening", () => {
     db.close();
   });
 
+  it("rejects requests whose Host header is an untrusted domain name", async () => {
+    const app = createApp({ db, queue, startTime: new Date(), version: "0.0.0-test", staticDir: false });
+    const status = async (host: string, path = "/export") =>
+      (await app.request(path, { headers: { Host: host } })).status;
+
+    for (const host of ["evil.example.com", "evil.example.com:3210", "127.0.0.1.evil.example.com", "localhost.evil.example.com", "user@localhost"]) {
+      expect([host, await status(host)]).toEqual([host, 403]);
+    }
+    for (const host of ["127.0.0.1:3210", "localhost:3211", "LOCALHOST.", "[::1]:3210", "192.168.1.20:3210"]) {
+      expect([host, await status(host, "/health")]).toEqual([host, 200]);
+    }
+  });
+
+  it("accepts hostnames from CORS_ORIGINS and ALLOWED_HOSTS", async () => {
+    const config = Config as unknown as { CORS_ORIGINS: string[]; ALLOWED_HOSTS: string[] };
+    const original = { cors: config.CORS_ORIGINS, hosts: config.ALLOWED_HOSTS };
+    config.CORS_ORIGINS = ["https://grimoire.example.com"];
+    config.ALLOWED_HOSTS = ["host.docker.internal"];
+    try {
+      const app = createApp({ db, queue, startTime: new Date(), version: "0.0.0-test", staticDir: false });
+      for (const host of ["grimoire.example.com", "host.docker.internal:3210"]) {
+        const res = await app.request("/health", { headers: { Host: host } });
+        expect([host, res.status]).toEqual([host, 200]);
+      }
+    } finally {
+      config.CORS_ORIGINS = original.cors;
+      config.ALLOWED_HOSTS = original.hosts;
+    }
+  });
+
   it("adds browser security headers to static frontend responses", async () => {
     const staticDir = await mkdtemp(join(tmpdir(), "little-imp-security-static-"));
     await mkdir(join(staticDir, "assets"), { recursive: true });
@@ -270,6 +300,53 @@ describe("Security hardening", () => {
       body: "{}",
     });
     expect(captureRes.status).toBe(413);
+  });
+
+  it("rejects oversized chunked bodies with no Content-Length header", async () => {
+    const app = createApp({ db, queue, startTime: new Date(), version: "0.0.0-test", staticDir: false });
+
+    const oversized = new Uint8Array(256 * 1024 + 1);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(oversized);
+        controller.close();
+      },
+    });
+    const res = await app.request("/capture", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: stream,
+    });
+    expect(res.status).toBe(413);
+  });
+
+  it("rejects bodies that exceed their declared Content-Length", async () => {
+    const app = createApp({ db, queue, startTime: new Date(), version: "0.0.0-test", staticDir: false });
+
+    const res = await app.request("/capture", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Content-Length": "2" },
+      body: `{"url":"${"https://example.com/".padEnd(256 * 1024, "a")}"}`,
+    });
+    expect(res.status).toBe(413);
+  });
+
+  it("parses an in-limit body that has no Content-Length header", async () => {
+    const app = createApp({ db, queue, startTime: new Date(), version: "0.0.0-test", staticDir: false });
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{}"));
+        controller.close();
+      },
+    });
+    // Reaches the handler (422 on the empty payload), proving the capped body was replayed.
+    const res = await app.request("/backup/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: stream,
+    });
+    expect(res.status).toBe(422);
   });
 
   it("rejects invalid declared body lengths on guarded endpoints", async () => {

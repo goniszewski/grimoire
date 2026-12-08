@@ -4,6 +4,46 @@ All notable changes to Grimoire will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.5.0] - Unreleased
+
+### Added
+- Save a page from the Share menu with an Apple Shortcut or the installed
+  Android web app. On Android, review the shared URL and choose **Save bookmark**.
+
+### Changed
+- The daemon now rejects requests whose `Host` header is an unknown domain name,
+  which blocks DNS rebinding. `localhost`, IP addresses and hostnames in
+  `CORS_ORIGINS` keep working. If you reach Grimoire by another name (for
+  example a Tailscale Serve URL or `host.docker.internal`), add it to
+  `CORS_ORIGINS` or the new `ALLOWED_HOSTS` variable.
+- Filtering by a category now includes the bookmarks in its subcategories, in
+  the library, search, export, the API and MCP.
+
+### Fixed
+- The one-command installer and CLI updater can verify signed releases with
+  the published signing key in a temporary keyring. The installer also fixes
+  plain installations on macOS Bash 3.2. If the v1.4.0 CLI cannot verify an
+  upgrade, use the updated `install.sh --upgrade` or import the official
+  `grimoire-release-key.asc` into your GnuPG keyring before retrying.
+- The Cmd+K command palette no longer hides search results returned by the
+  daemon.
+- Keyword search weights title, summary, tags and content as intended, and
+  highlights the matching text even when it is not in the title.
+- The MCP `list_bookmarks` category filter now works with category IDs.
+- MCP requests no longer fail with "Parse error: Invalid JSON" (a regression
+  from the request body limit, never released).
+- The organization agent no longer moves suspected duplicate bookmarks to Trash
+  on its own. It adds a suggestion to the Review Queue that names the URL to be
+  kept and the one to be trashed, and does not ask again about a reviewed pair.
+  If you use embeddings, check the Timeline for "Auto-removed duplicate" entries
+  and restore any wrong ones from Trash (purged after 30 days).
+- Accepting a duplicate suggestion is refused when the bookmark to be kept is
+  already gone.
+- Saved page titles and authors no longer stop at an apostrophe ("Don't Panic"
+  became "Don") or keep HTML entities such as `&#039;` and `&amp;`.
+- Pages served in a non-UTF-8 encoding (for example ISO-8859-1 or Shift_JIS)
+  are decoded with their declared charset instead of showing garbled text.
+
 ## [1.4.0] - 2026-11-18
 
 ### Added

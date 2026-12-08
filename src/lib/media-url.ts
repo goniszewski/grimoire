@@ -7,12 +7,23 @@ export function normaliseDaemonMediaUrl(value: string | null | undefined): strin
 
   try {
     const parsed = new URL(value);
+    if (parsed.username || parsed.password) return null;
     if (parsed.origin === new URL(DAEMON_URL).origin) return value;
   } catch {
     return null;
   }
 
   return null;
+}
+
+/**
+ * Favicon to render for a bookmark: the daemon-cached media URL when it is a
+ * daemon URL or a data: image, otherwise the generated letter favicon (a
+ * data: SVG). External URLs (e.g. an auth-walled favicon that would render an
+ * HTML error page) are never used as img sources.
+ */
+export function bookmarkFavicon(faviconUrl: string | null | undefined, domain: string): string {
+  return normaliseDaemonMediaUrl(faviconUrl) ?? generatedFavicon(domain);
 }
 
 export function generatedFavicon(domain: string): string {

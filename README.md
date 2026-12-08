@@ -7,7 +7,7 @@
 <br>
 
 [![Quality Gates](https://github.com/goniszewski/grimoire/actions/workflows/quality.yml/badge.svg?branch=main)](https://github.com/goniszewski/grimoire/actions/workflows/quality.yml)
-![Release target](https://img.shields.io/badge/release-1.4.0-7c3aed)
+![Release target](https://img.shields.io/badge/release-1.5.0-7c3aed)
 ![Bun 1.x](https://img.shields.io/badge/Bun-1.x-black)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 
@@ -123,8 +123,8 @@ Open `http://127.0.0.1:3210`.
   category/tag management, import/export, backup/restore, diagnostics, and
   local update checks.
 - Runs without AI providers. Optional providers include OpenAI, Ollama,
-  Anthropic, OpenRouter, DeepSeek international, Cheaper Inference, and custom
-  OpenAI-compatible chat or embeddings endpoints.
+  Anthropic, OpenRouter, DeepSeek international, Cheaper Inference, a LiteLLM
+  proxy, and custom OpenAI-compatible chat or embeddings endpoints.
 
 ## How It Works
 
@@ -187,9 +187,11 @@ cd daemon
 
 ### Homebrew
 
-Grimoire v1.4.0 is available through Homebrew. The main Grimoire repository
-serves as the tap; the explicit URL avoids requiring a separate
-`homebrew-grimoire` repository. Install it with:
+Grimoire v1.4.0 is available through Homebrew. Homebrew is an **optional,
+secondary** install path: the one-command installer above is the primary,
+beta-validated path (macOS arm64 and Ubuntu/Debian), and Homebrew issues do not
+gate the beta. The main Grimoire repository serves as the tap; the explicit URL
+avoids requiring a separate `homebrew-grimoire` repository. Install it with:
 
 Current Homebrew releases require explicit trust for non-official taps, so
 trust only this formula:
@@ -252,6 +254,7 @@ The daemon reads install-time defaults from `~/.local/share/littleimp/.env`.
 | `PORT` | `3210` | Daemon HTTP port. |
 | `DATA_DIR` | `~/.local/share/littleimp` | Database, backups, and logs. |
 | `CORS_ORIGINS` | local development origins | Comma-separated exact browser origins trusted for writes. Required for an authenticated reverse proxy or a non-default browser-facing port, for example `https://grimoire.example.com`. Paths, credentials, and wildcards are not accepted. |
+| `ALLOWED_HOSTS` | none | Comma-separated extra hostnames accepted in the `Host` header. `localhost`, IP addresses, and the hostnames in `CORS_ORIGINS` are always accepted. |
 | `NODE_ENV` | `production` | Use `development` for local development logging. |
 | `LOG_FORMAT` | `json` | `json` or `pretty`. |
 

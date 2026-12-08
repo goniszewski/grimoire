@@ -76,6 +76,7 @@ The Docker image sets these runtime defaults:
 | `XDG_CONFIG_HOME` | `/data/config` | Persisted settings directory inside the data volume. |
 | `HOME` | `/data` | Writable home directory for the non-root container user. |
 | `CORS_ORIGINS` | built-in loopback development origins | Comma-separated exact browser origins trusted for writes through an authenticated reverse proxy or non-default browser-facing port. |
+| `ALLOWED_HOSTS` | none | Comma-separated extra hostnames accepted in the `Host` header, for example `host.docker.internal`. `localhost`, IP addresses, and `CORS_ORIGINS` hostnames are always accepted. |
 | `NODE_ENV` | `production` | Production error responses and logging defaults. |
 | `LOG_FORMAT` | `json` | Structured container logs. |
 
@@ -94,7 +95,8 @@ Environment variables are only first-start or unattended defaults.
 Additional LLM providers are configured through persisted Settings after
 startup: Anthropic, OpenRouter, custom OpenAI-compatible chat endpoints,
 DeepSeek international, and Cheaper Inference each have separate API key, base
-URL, and model fields.
+URL, and model fields. A LiteLLM proxy takes a base URL, a model chosen from the
+list the proxy serves, and an optional virtual key.
 Custom OpenAI-compatible embeddings use their own provider, API key, base URL,
 and model instead of sharing the selected LLM provider.
 

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getSettings } from "@/lib/api";
-import { settingsKeys } from "@/pages/Settings";
+import { settingsKeys } from "@/lib/settings-keys";
 
 export function useSettings() {
   const query = useQuery({

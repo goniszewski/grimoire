@@ -1,0 +1,31 @@
+{
+  "comment": "Reviewed exceptions for `npm run audit:production` (TASK-137). Every entry requires an owner, an applicability note, and a review date; expired review dates fail the check. All entries below are dev/build-tooling findings from the frontend bun.lock tree — none are reachable from the shipped browser bundle or the daemon runtime (npm audit --omit=dev and the daemon's bun audit are clean).",
+  "reviewDate": "2027-05-29",
+  "owner": "goniszewski",
+  "exceptions": [
+    { "package": "brace-expansion", "ghsa": "GHSA-3jxr-9vmj-r5cp", "severity": "high", "applicability": "Build-time only: tailwindcss > sucrase > glob > minimatch > brace-expansion. Never bundled or executed at runtime; DoS requires attacker-controlled input to the build, which the build does not receive." },
+    { "package": "brace-expansion", "ghsa": "GHSA-6j4f-fj2g-mc7p", "severity": "high", "applicability": "Build-time only: same tailwind/sucrase toolchain path as above; not shipped." },
+    { "package": "brace-expansion", "ghsa": "GHSA-f886-m6hf-6m8v", "severity": "moderate", "applicability": "Build-time only: same path; not shipped." },
+    { "package": "brace-expansion", "ghsa": "GHSA-mh99-v99m-4gvg", "severity": "high", "applicability": "Build-time only: same path; not shipped." },
+    { "package": "brace-expansion", "ghsa": "GHSA-q2hr-2g5m-vwhr", "severity": "moderate", "applicability": "Build-time only: same path; not shipped." },
+    { "package": "brace-expansion", "ghsa": "GHSA-qhr7-859c-m2p7", "severity": "high", "applicability": "Build-time only: same path; not shipped." },
+    { "package": "brace-expansion", "ghsa": "GHSA-rgw5-rvv9-x895", "severity": "high", "applicability": "Build-time only: same path; not shipped." },
+    { "package": "glob", "ghsa": "GHSA-3g3m-2fjr-6pw4", "severity": "moderate", "applicability": "Build-time only: tailwindcss > sucrase > glob. The CLI command-injection vector is never invoked; glob runs on project-controlled paths during the build." },
+    { "package": "glob", "ghsa": "GHSA-5j98-mcp5-4vw2", "severity": "high", "applicability": "Build-time only: glob CLI -c/--cmd is not used by the toolchain; not shipped." },
+    { "package": "minimatch", "ghsa": "GHSA-23c5-xmqv-rm74", "severity": "high", "applicability": "Build-time only: tailwind/sucrase glob matching on project-controlled patterns; not shipped." },
+    { "package": "minimatch", "ghsa": "GHSA-3ppc-4f35-3m26", "severity": "high", "applicability": "Build-time only: same path; not shipped." },
+    { "package": "minimatch", "ghsa": "GHSA-7r86-cg39-jmmj", "severity": "high", "applicability": "Build-time only: same path; not shipped." },
+    { "package": "minimatch", "ghsa": "GHSA-g3hv-75wg-m249", "severity": "moderate", "applicability": "Build-time only: same path; not shipped." },
+    { "package": "nanoid", "ghsa": "GHSA-28wg-ghj8-5hjv", "severity": "high", "applicability": "Build-time only: vite > postcss > nanoid generates build-time IDs; the shipped bundle contains already-built assets, not nanoid at runtime." },
+    { "package": "nanoid", "ghsa": "GHSA-2v37-7h3g-55p8", "severity": "high", "applicability": "Build-time only: same vite/postcss path; not shipped." },
+    { "package": "nanoid", "ghsa": "GHSA-xwg4-73v4-xw9w", "severity": "high", "applicability": "Build-time only: same path; not shipped." },
+    { "package": "picomatch", "ghsa": "GHSA-3v7f-55p6-f55p", "severity": "moderate", "applicability": "Lint-time only: typescript-eslint > fast-glob > micromatch > picomatch; never shipped or executed at runtime." },
+    { "package": "picomatch", "ghsa": "GHSA-c2c7-rcm5-vvqj", "severity": "high", "applicability": "Lint-time only: same path; not shipped." },
+    { "package": "postcss", "ghsa": "GHSA-6g55-p6wh-862q", "severity": "high", "applicability": "Build-time only: vite > postcss processes project-controlled CSS during bundling; sourceMappingURL input is not attacker-controlled in this repo's build." },
+    { "package": "postcss", "ghsa": "GHSA-fxqj-rqcc-2cmp", "severity": "moderate", "applicability": "Build-time only: same path; not shipped." },
+    { "package": "postcss", "ghsa": "GHSA-qx2v-qp2m-jg93", "severity": "moderate", "applicability": "Build-time only: CSS stringify output goes into the local build, not a hosted HTML page; not shipped as executable context." },
+    { "package": "postcss", "ghsa": "GHSA-r28c-9q8g-f849", "severity": "high", "applicability": "Build-time only: same path; the build reads only repo-local source maps." },
+    { "package": "source-map-js", "ghsa": "GHSA-68fv-2mgg-jv7q", "severity": "high", "applicability": "Build-time only: postcss > source-map-js processes repo-local source maps during bundling; not shipped." },
+    { "package": "yaml", "ghsa": "GHSA-48c2-rrv3-qjmp", "severity": "moderate", "applicability": "Build-time only: tailwindcss > postcss-load-config > yaml parses repo-local config files; not shipped." }
+  ]
+}

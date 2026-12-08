@@ -26,11 +26,13 @@ import { createUpdatesRoute } from "./routes/updates.js";
 import { createReprocessRoute } from "./routes/reprocess.js";
 import { createMediaRoute } from "./routes/media.js";
 import { createIntegrationTokensRoute } from "./routes/integration-tokens.js";
+import { createAppleShortcutRoute } from "./routes/apple-shortcut.js";
 import { createCaptureRoute } from "./routes/capture.js";
 import { createDemoRoute } from "./routes/demo.js";
 import { createBrowserIntegrationRoute } from "./routes/browser-integration.js";
 import { createRevisitRoute } from "./routes/revisit.js";
 import { validatePresentedIntegrationToken } from "./lib/integration-auth.js";
+import { isAllowedHostHeader } from "./lib/host-policy.js";
 import { join } from "path";
 import { existsSync } from "fs";
 
@@ -51,6 +53,9 @@ const DEFAULT_JSON_BODY_MAX_BYTES = 256 * 1024;
 const ORIGIN_REJECTED_MESSAGE =
   "Origin is not allowed for this local daemon. Add the exact trusted browser origin to CORS_ORIGINS.";
 
+const HOST_REJECTED_MESSAGE =
+  "Host is not allowed for this local daemon. Add the hostname to ALLOWED_HOSTS, or the browser origin to CORS_ORIGINS.";
+
 const LOCAL_JSON_BODY_LIMIT_PATHS = new Set([
   "/backup",
   "/backup/verify",
@@ -60,6 +65,7 @@ const LOCAL_JSON_BODY_LIMIT_PATHS = new Set([
   "/backup/schedule",
   "/bookmarks/reprocess",
   "/integration-tokens",
+  "/integrations/apple-shortcut",
   "/restore",
   "/settings/test-s3",
   "/demo/load",
@@ -222,6 +228,17 @@ async function applySecurityHeaders(c: Context, next: Next): Promise<void> {
   }
 }
 
+async function enforceAllowedHost(c: Context, next: Next): Promise<Response | void> {
+  // Browsers always send Host; only a present, untrusted value is rejected.
+  const host = c.req.header("host");
+  const trusted = { corsOrigins: Config.CORS_ORIGINS, allowedHosts: Config.ALLOWED_HOSTS };
+  if (host !== undefined && !isAllowedHostHeader(host, trusted)) {
+    log.warn("Rejected request with untrusted Host header", { host });
+    return c.json({ error: HOST_REJECTED_MESSAGE }, 403);
+  }
+  await next();
+}
+
 async function enforceLocalOrigin(c: Context, next: Next): Promise<Response | void> {
   const origin = c.req.header("origin");
   const method = c.req.method;
@@ -257,12 +274,52 @@ async function applyBrowserExtensionCors(c: Context, next: Next): Promise<void> 
 
 async function enforceRequestBodyLimits(c: Context, next: Next): Promise<Response | void> {
   const limit = bodyLimitFor(c.req.path, c.req.method);
+  if (limit === null) {
+    await next();
+    return;
+  }
   const contentLength = declaredContentLength(c);
-  if (limit !== null && contentLength === "invalid") {
+  if (contentLength === "invalid") {
     return c.json({ error: "Invalid Content-Length header" }, 400);
   }
-  if (limit !== null && typeof contentLength === "number" && contentLength > limit) {
+  if (typeof contentLength === "number" && contentLength > limit) {
     return c.json({ error: `Request body exceeds ${limit} byte limit` }, 413);
+  }
+  // Hard cap while reading: chunked bodies (no Content-Length) and bodies that
+  // exceed their declared length must not be parsed unbounded either. The
+  // capped bytes are replayed to route handlers through Hono's body cache.
+  const stream = c.req.raw.body;
+  if (stream) {
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        received += value.byteLength;
+        if (received > limit) {
+          await reader.cancel();
+          return c.json({ error: `Request body exceeds ${limit} byte limit` }, 413);
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const bytes = new Uint8Array(received);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    // Handlers that read the raw Request (the MCP transport) need a fresh body,
+    // because the original stream is now consumed.
+    c.req.raw = new Request(c.req.raw, { method: c.req.raw.method, body: bytes });
+    // Hono stores promises in bodyCache at runtime (its Partial<Body> type lies), so cast.
+    c.req.bodyCache.arrayBuffer = Promise.resolve(
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+    ) as unknown as ArrayBuffer;
   }
   await next();
 }
@@ -296,6 +353,7 @@ export function createApp(deps: AppDeps): Hono {
 
   // Middleware
   app.use("*", applySecurityHeaders);
+  app.use("*", enforceAllowedHost);
   app.use("*", applyBrowserExtensionCors);
   app.use("*", enforceLocalOrigin);
   app.use("*", enforceRequestBodyLimits);
@@ -356,6 +414,7 @@ export function createApp(deps: AppDeps): Hono {
   app.route("/", createUpdatesRoute());
   app.route("/", createReprocessRoute({ db: deps.db, queue: deps.queue }));
   app.route("/", createIntegrationTokensRoute({ db: deps.db }));
+  app.route("/", createAppleShortcutRoute({ db: deps.db }));
   app.route("/", createMcpRoute({ db: deps.db, queue: deps.queue, version: deps.version }));
   app.route("/", createDemoRoute({ db: deps.db }));
 

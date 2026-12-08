@@ -52,6 +52,7 @@ import {
   Globe,
 } from "lucide-react";
 import { generateBookmarkletUrl } from "@/lib/bookmarklet";
+import { PhoneShareSetup } from "@/components/PhoneShareSetup";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -97,6 +98,7 @@ import type {
 import { Switch } from "@/components/ui/switch";
 import { isDemoMode } from "@/demo/enabled";
 import DemoSettings from "@/pages/DemoSettings";
+import { settingsKeys } from "@/lib/settings-keys";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -126,15 +128,6 @@ interface EmbeddingsFormState {
   model: string;
   openai_compatible: ApiKeyProviderFormState;
 }
-
-// ─── Query key ────────────────────────────────────────────────────────────────
-
-export const settingsKeys = {
-  all: ["settings"] as const,
-  diagnostics: ["settings", "diagnostics"] as const,
-  aiModels: (free: boolean) => ["settings", "ai-models", "openrouter", free] as const,
-  liteLLMModels: ["settings", "ai-models", "litellm"] as const,
-} as const;
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -1490,6 +1483,11 @@ const LocalSettings = () => {
 
             {/* Browser Integration */}
             <BrowserIntegration />
+
+            <div className="border-t" />
+
+            {/* Phone share setup */}
+            <PhoneShareSetup />
 
             <div className="border-t" />
 

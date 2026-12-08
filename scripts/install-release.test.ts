@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -36,20 +36,13 @@ function commandPath(command: string): string {
 }
 
 function createFakeBin(
-  options: { gpgMarker?: string; signatureHttpStatus?: number; releaseDirForHttp?: string } = {}
+  options: { signatureHttpStatus?: number; releaseDirForHttp?: string } = {}
 ): string {
   const binDir = mkdtempSync(join(tmpdir(), "little-imp-install-bin-"));
   writeExecutable(
     join(binDir, "bun"),
     ["#!/usr/bin/env bash", "echo '1.1.0'", ""].join("\n")
   );
-
-  if (options.gpgMarker) {
-    writeExecutable(
-      join(binDir, "gpg"),
-      ["#!/usr/bin/env bash", `printf '%s\\n' "$*" > "${options.gpgMarker}"`, "exit 0", ""].join("\n")
-    );
-  }
 
   if (options.signatureHttpStatus) {
     const realCurl = commandPath("curl");
@@ -104,7 +97,7 @@ function createFakeBin(
   return binDir;
 }
 
-function createReleaseFixture(options: { signature?: boolean; version?: string } = {}) {
+function createReleaseFixture(options: { version?: string } = {}) {
   const releaseDir = mkdtempSync(join(tmpdir(), "little-imp-install-release-"));
   const payloadStage = join(releaseDir, "payload");
   const version = options.version ?? "1.2.3-beta";
@@ -135,9 +128,6 @@ function createReleaseFixture(options: { signature?: boolean; version?: string }
 
   const digest = sha256(archivePath);
   writeFileSync(join(releaseDir, `${archiveName}.sha256`), `${digest}  ${archiveName}\n`);
-  if (options.signature) {
-    writeFileSync(join(releaseDir, `${archiveName}.asc`), "signature\n");
-  }
 
   return {
     archiveName,
@@ -250,6 +240,16 @@ describe("one-command release installer", () => {
     expect(readFileSync(fixture.markerPath, "utf8").trim()).toBe("--upgrade");
   });
 
+  it("runs the native installer for a plain install with no mode arguments", () => {
+    const fixture = createReleaseFixture();
+
+    const result = runInstaller(fixture);
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).not.toContain("unbound variable");
+    expect(readFileSync(fixture.markerPath, "utf8").trim()).toBe("");
+  });
+
   it("downloads the platform archive, verifies its checksum, and runs the native installer", () => {
     const fixture = createReleaseFixture();
 
@@ -324,18 +324,76 @@ describe("one-command release installer", () => {
     expect(existsSync(fixture.markerPath)).toBe(false);
   });
 
-  it("verifies a detached signature when the release publishes one", () => {
-    const fixture = createReleaseFixture({ signature: true });
-    const gpgMarker = join(fixture.releaseDir, "gpg-called.txt");
-    const fakeBin = createFakeBin({ gpgMarker });
+  describe("detached signature verification", () => {
+    const gpgAvailable = spawnSync("gpg", ["--version"]).status === 0;
+    const run = gpgAvailable ? it : it.skip;
 
-    const result = runInstaller(fixture, [], {
-      PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
+    /** Signs the fixture archive with a throwaway key and publishes the public key beside it. */
+    function signFixture(fixture: ReturnType<typeof createReleaseFixture>) {
+      const home = mkdtempSync(join(tmpdir(), "little-imp-gpg-"));
+      chmodSync(home, 0o700);
+      const env = { ...process.env, GNUPGHOME: home };
+      const gpg = (args: string[]) => spawnSync("gpg", ["--batch", "--yes", ...args], { env, encoding: "utf8" });
+      const generated = gpg(["--passphrase", "", "--quick-generate-key", "Test Signer <test@example.invalid>", "ed25519", "sign", "1d"]);
+      if (generated.status !== 0) throw new Error(generated.stderr);
+      const listing = gpg(["--with-colons", "--fingerprint", "--list-secret-keys"]).stdout;
+      const fingerprint = /^fpr:+([A-F0-9]{40}):/m.exec(listing)?.[1] ?? "";
+      const archive = join(fixture.releaseDir, fixture.archiveName);
+      const signed = gpg(["--detach-sign", "--output", `${archive}.asc`, archive]);
+      if (signed.status !== 0) throw new Error(signed.stderr);
+      const exported = gpg(["--armor", "--export", fingerprint]);
+      writeFileSync(join(fixture.releaseDir, "grimoire-release-key.asc"), exported.stdout);
+      return fingerprint;
+    }
+
+    run("verifies against the published key in an isolated keyring and pins its fingerprint", () => {
+      const fixture = createReleaseFixture();
+      const fingerprint = signFixture(fixture);
+
+      const result = runInstaller(fixture, [], { LITTLEIMP_RELEASE_SIGNING_KEY_FINGERPRINT: fingerprint });
+
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain(`Signature verified: ${fixture.archiveName}.asc (key ${fingerprint})`);
+      expect(existsSync(fixture.markerPath)).toBe(true);
     });
 
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain(`Signature verified: ${fixture.archiveName}.asc`);
-    expect(readFileSync(gpgMarker, "utf8")).toContain("--verify");
-    expect(readFileSync(gpgMarker, "utf8")).toContain(`${fixture.archiveName}.asc`);
+    run("refuses a valid signature made by a key other than the pinned one", () => {
+      const fixture = createReleaseFixture();
+      signFixture(fixture);
+
+      const result = runInstaller(fixture, [], {
+        LITTLEIMP_RELEASE_SIGNING_KEY_FINGERPRINT: "DB04AD8F2F2CB7753F0DFA3FED72EFB58D928945",
+      });
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("not made by the pinned Grimoire release key");
+      expect(existsSync(fixture.markerPath)).toBe(false);
+    });
+
+    run("refuses a tampered archive", () => {
+      const fixture = createReleaseFixture();
+      const fingerprint = signFixture(fixture);
+      const archive = join(fixture.releaseDir, fixture.archiveName);
+      writeFileSync(archive, Buffer.concat([readFileSync(archive), Buffer.from("tamper")]));
+      writeFileSync(`${archive}.sha256`, `${sha256(archive)}  ${fixture.archiveName}\n`);
+
+      const result = runInstaller(fixture, [], { LITTLEIMP_RELEASE_SIGNING_KEY_FINGERPRINT: fingerprint });
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("Signature verification failed");
+      expect(existsSync(fixture.markerPath)).toBe(false);
+    });
+
+    run("refuses when a signature is published without the release key", () => {
+      const fixture = createReleaseFixture();
+      const fingerprint = signFixture(fixture);
+      rmSync(join(fixture.releaseDir, "grimoire-release-key.asc"));
+
+      const result = runInstaller(fixture, [], { LITTLEIMP_RELEASE_SIGNING_KEY_FINGERPRINT: fingerprint });
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("Could not download grimoire-release-key.asc");
+      expect(existsSync(fixture.markerPath)).toBe(false);
+    });
   });
 });

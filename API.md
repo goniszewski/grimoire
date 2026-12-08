@@ -286,8 +286,8 @@ Query parameters:
 | `tag` | string | no | Filter by tag name. Repeat the parameter (tag=a&tag=b) to filter by several tags; see tag_match. Names match case-insensitively. At most 25 distinct tags. |
 | `tag_match` | "all" \| "any" | no | How repeated tag filters combine: all (default) requires every tag, any requires at least one |
 | `domain` | string | no | Filter by exact domain |
-| `category_id` | string | no | Filter by exact category ID; takes precedence over category |
-| `category` | string | no | Filter by category name |
+| `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
+| `category` | string | no | Filter by category name, including its subcategories |
 | `date_from` | string | no | Inclusive ISO date or date-time lower bound |
 | `date_to` | string | no | Inclusive ISO date or date-time upper bound |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |
@@ -308,6 +308,7 @@ Responses:
 | Status | Content type | Schema | Description |
 |---|---|---|---|
 | `200` | application/json | `BookmarkListResponse` | Bookmark page |
+| `422` | application/problem+json | `ProblemDetails` | Invalid filter or sort parameter |
 
 Examples:
 
@@ -376,8 +377,8 @@ Query parameters:
 | `tag` | string | no | Filter by tag name. Repeat the parameter (tag=a&tag=b) to filter by several tags; see tag_match. Names match case-insensitively. At most 25 distinct tags. |
 | `tag_match` | "all" \| "any" | no | How repeated tag filters combine: all (default) requires every tag, any requires at least one |
 | `domain` | string | no | Filter by exact domain |
-| `category_id` | string | no | Filter by exact category ID; takes precedence over category |
-| `category` | string | no | Filter by category name |
+| `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
+| `category` | string | no | Filter by category name, including its subcategories |
 | `date_from` | string | no | Inclusive ISO date or date-time lower bound |
 | `date_to` | string | no | Inclusive ISO date or date-time upper bound |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |
@@ -879,8 +880,8 @@ Query parameters:
 | `tag` | string | no | Filter by tag name. Repeat the parameter (tag=a&tag=b) to filter by several tags; see tag_match. Names match case-insensitively. At most 25 distinct tags. |
 | `tag_match` | "all" \| "any" | no | How repeated tag filters combine: all (default) requires every tag, any requires at least one |
 | `domain` | string | no | Filter by exact domain |
-| `category_id` | string | no | Filter by exact category ID; takes precedence over category |
-| `category` | string | no | Filter by category name |
+| `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
+| `category` | string | no | Filter by category name, including its subcategories |
 | `date_from` | string | no | Inclusive ISO date or date-time lower bound |
 | `date_to` | string | no | Inclusive ISO date or date-time upper bound |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |
@@ -2378,8 +2379,8 @@ Query parameters:
 | `tag` | string | no | Filter by tag name. Repeat the parameter (tag=a&tag=b) to filter by several tags; see tag_match. Names match case-insensitively. At most 25 distinct tags. |
 | `tag_match` | "all" \| "any" | no | How repeated tag filters combine: all (default) requires every tag, any requires at least one |
 | `domain` | string | no | Filter by exact domain |
-| `category_id` | string | no | Filter by exact category ID; takes precedence over category |
-| `category` | string | no | Filter by category name |
+| `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
+| `category` | string | no | Filter by category name, including its subcategories |
 | `date_from` | string | no | Inclusive ISO date or date-time lower bound |
 | `date_to` | string | no | Inclusive ISO date or date-time upper bound |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |
@@ -2505,6 +2506,7 @@ Responses:
 | `409` | application/problem+json | `ProblemDetails` | URL already exists in trash or archive |
 | `413` | application/json | `LegacyError` | Request body exceeds local JSON limit |
 | `422` | application/problem+json | `ProblemDetails` | Invalid capture request |
+| `500` | application/problem+json | `ProblemDetails` | Capture could not be persisted |
 
 Examples:
 
@@ -2724,6 +2726,46 @@ Content-Type: application/json
     }
   }
 }
+```
+
+#### POST /integrations/apple-shortcut
+
+Generate a Share Sheet shortcut that saves pages to Grimoire.
+
+Creates a new managed integration token and embeds it in a `SendToGrimoire.shortcut` file that posts shared URLs to `POST /capture` on the given server. On macOS hosts the file is signed with `shortcuts sign --mode anyone`, which contacts Apple's signing service; elsewhere an unsigned file is returned and `X-Grimoire-Shortcut-Signed` is `false`. iOS and macOS only import signed shortcuts, so an unsigned file must be signed on a Mac first. The token is embedded in the file and never returned separately; revoke it from the integration token list.
+
+Request body:
+
+- Content type: `application/json`
+- Schema: `AppleShortcutRequest`
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `server_url` | string | yes | Origin of the Grimoire server as reachable from the device that runs the shortcut |
+| `name` | string | no | Name for the integration token created for this shortcut |
+| `category` | string | no | Optional root category name new bookmarks are filed under |
+
+Responses:
+
+| Status | Content type | Schema | Description |
+|---|---|---|---|
+| `200` | application/octet-stream | - | Shortcut file attachment. The X-Grimoire-Shortcut-Signed header reports whether the file is signed. |
+| `400` | application/problem+json | `ProblemDetails` | Malformed JSON |
+| `415` | application/problem+json | `ProblemDetails` | Request body is not application/json |
+| `422` | application/problem+json | `ProblemDetails` | Invalid server URL, token name, or category |
+| `503` | application/problem+json | `ProblemDetails` | Signing was attempted on this host but Apple's signing service was unreachable; no token is kept |
+
+Examples:
+
+**Generate a shortcut for a Tailscale URL**
+
+Request:
+
+```bash
+curl -X POST http://127.0.0.1:3210/integrations/apple-shortcut \
+  -H "Content-Type: application/json" \
+  -d '{"server_url":"https://grimoire.example.ts.net","category":"Safari inbox"}' \
+  -o SendToGrimoire.shortcut
 ```
 
 #### POST /integration-tokens/:id/rotate
@@ -5110,6 +5152,16 @@ Response data
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `data` | array<IntegrationTokenRecord> | yes | Integration token records |
+
+### AppleShortcutRequest
+
+Request to generate a Share Sheet shortcut for Apple Shortcuts
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `server_url` | string | yes | Origin of the Grimoire server as reachable from the device that runs the shortcut |
+| `name` | string | no | Name for the integration token created for this shortcut |
+| `category` | string | no | Optional root category name new bookmarks are filed under |
 
 ### McpErrorResponse
 

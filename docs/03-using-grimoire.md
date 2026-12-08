@@ -52,7 +52,7 @@ offers **Remove from Later** without marking an unread bookmark read, plus **Mov
 to Trash** using the ordinary recoverable trash. **Undo** reverses the last round
 decision and returns to that card.
 
-Optional AI can suggest summary, tags, and a broad category during ingest. When an **embedding** provider is configured, an organization agent may propose duplicates or similar categories; review them in **Review Queue**.
+Optional AI can suggest summary, tags, and a broad category during ingest. When an **embedding** provider is configured, an organization agent may propose duplicates or similar categories; review them in **Review Queue**. Suspected duplicates are never moved to Trash unless you accept the suggestion.
 
 ## Search
 
@@ -85,8 +85,13 @@ Through the API, repeat the parameter: `GET /bookmarks?tag=android&tag=app&tag_m
 
 ## Capture from the browser
 
-The rewritten Chrome/Firefox extension is still being prepared for publication.
-Until it is available in the existing store listings, use the built-in bookmarklet:
+### Grimoire Companion extension
+
+Install Companion from the [Chrome Web Store](https://chromewebstore.google.com/detail/grimoire-companion/mbciogjbnegofhhhlcbmlobjcgjdbgfh) or [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/grimoire-companion/). The Firefox listing also works in Firefox for Android 142 or newer. Create a token under **Settings → Browser Integration**, paste it into Companion, and save the current page or several open tabs at once, with category, tags, notes, Pin, and Read Later. See the [browser extension guide](https://goniszewski.com/grimoire/08-browser-extension) for setup details, including phones.
+
+### Bookmarklet
+
+For other browsers, or if you'd rather not install an extension, use the built-in bookmarklet:
 
 1. Open **Settings → Browser Integration**
 2. Create an integration token (the full secret is shown once — copy it if you need it elsewhere)
@@ -103,6 +108,58 @@ When clicked, the bookmarklet opens a short-lived local Grimoire capture window
 and reports success only after the daemon confirms the save. This avoids
 restrictive page CSPs such as GitHub's. Allow popups for the page if the browser
 blocks the capture window.
+
+### Save from your phone or Safari (Share menu)
+
+Send the page you are reading to Grimoire from the Share menu, then close the
+tab. Open **Settings → Save from your phone** for the same steps in the app.
+
+Your phone must be able to reach Grimoire. The daemon stays on loopback, so
+publish it privately first, for example with Tailscale Serve (see
+[Remote access](./06-remote-access.md)). `127.0.0.1` only works on the machine
+that runs Grimoire.
+
+**iPhone, iPad and Mac (Apple Shortcuts)**
+
+1. In **Settings → Save from your phone → iPhone & Mac**, enter the address your
+   device uses to reach Grimoire, optionally a category, and choose
+   **Generate SendToGrimoire.shortcut**.
+2. Open the downloaded file on the device (AirDrop or iCloud Drive for an
+   iPhone) and choose **Add Shortcut**.
+3. In Safari, tap **Share → SendToGrimoire**. The first time, Shortcuts asks
+   whether the shortcut may send data to your Grimoire address; choose
+   **Always Allow**. A “Saved to Grimoire” notification confirms the save.
+
+If the save fails, Shortcuts stops with an alert such as “no value was found
+for dictionary key ‘data’”. That means Grimoire rejected the request: check
+that the address is reachable from the device and that the token has not been
+revoked. A URL that is in your trash or archive is also rejected.
+
+Shortcuts only imports signed files. When Grimoire runs on macOS it signs the
+file for you with the system `shortcuts sign --mode anyone` command, which asks
+Apple's signing service to sign it, so this step needs internet access. If
+Grimoire runs on Linux or in Docker, the download is unsigned and the app shows
+a command to sign it on any Mac:
+
+```sh
+shortcuts sign --mode anyone -i SendToGrimoire.shortcut -o SendToGrimoire-signed.shortcut
+```
+
+Every generated file embeds its own new integration token named “Apple
+Shortcut”. Treat the file like a password and revoke the token under
+**Settings → Browser Integration** if you lose a device. The shortcut posts to
+`POST /capture`, so a URL that is already saved is not duplicated.
+
+**Android (installed web app)**
+
+1. Open Grimoire in Chrome on the phone using an **HTTPS** address.
+2. Choose **Install app** from the Chrome menu.
+3. In any browser, tap **Share → Grimoire**. Check the URL and tap
+   **Save bookmark**. Grimoire confirms when the link is saved.
+
+Android only lists installed web apps in the Share menu, which is why HTTPS is
+required. Shared links go through the same access as the web UI; no token is
+stored on the phone.
 
 You can also import a Netscape/HTML bookmark export from your browser, and export your library as JSON or CSV.
 

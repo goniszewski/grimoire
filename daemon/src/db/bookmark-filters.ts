@@ -233,3 +233,28 @@ export function compareBookmarksBySort(
   }
   return a.id.localeCompare(b.id);
 }
+
+/** Matches bookmarks filed in a category or any of its subcategories. ID wins over name. */
+export function appendCategoryFilterCondition(
+  conditions: string[],
+  params: (string | number)[],
+  filters: { category_id?: string; category?: string }
+): void {
+  const value = filters.category_id || filters.category;
+  if (!value) return;
+
+  const root = filters.category_id
+    ? "?"
+    : "(SELECT id FROM categories WHERE name = ? COLLATE NOCASE LIMIT 1)";
+  conditions.push(
+    `b.category_id IN (
+       WITH RECURSIVE subtree(id) AS (
+         SELECT id FROM categories WHERE id = ${root}
+         UNION
+         SELECT c.id FROM categories c JOIN subtree s ON c.parent_id = s.id
+       )
+       SELECT id FROM subtree
+     )`
+  );
+  params.push(value);
+}

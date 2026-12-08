@@ -2,20 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import {
-  ArrowLeft,
-  Check,
-  Calendar,
-  ChevronRight,
-  ExternalLink,
-  FolderOpen,
-  FolderTree,
-  Globe,
-  Loader2,
-  Palette,
-  Pencil,
-  X,
-} from "lucide-react";
+import { ArrowLeft, Check, Calendar, ChevronRight, ExternalLink, FolderOpen, FolderTree, Loader2, Palette, Pencil, X } from "lucide-react";
 import { listBookmarks, listCategories, updateCategory, type ApiBookmark, type ApiCategory } from "@/lib/api";
 import { bookmarkKeys } from "@/hooks/use-bookmarks";
 import { Badge } from "@/components/ui/badge";
@@ -27,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { openBookmarkExternal } from "@/lib/bookmark-open";
 import { isDemoMode } from "@/demo/enabled";
 import { DemoInstallPrompt } from "@/components/DemoInstallPrompt";
+import { BookmarkFavicon } from "@/components/BookmarkFavicon";
 
 const PAGE_SIZE = 20;
 
@@ -105,22 +93,10 @@ function CategoryBookmarkRow({
   categoryName: string;
 }) {
   const displayTitle = bookmark.title ?? bookmark.url;
-  const favicon = bookmark.favicon_url;
 
   return (
     <article className="group flex items-center gap-3 rounded-lg border bg-card px-4 py-3 transition-[border-color,box-shadow] duration-150 ease-out hover:border-primary/30 hover:shadow-sm">
-      {favicon ? (
-        <img
-          src={favicon}
-          alt=""
-          className="h-4 w-4 shrink-0 rounded-sm"
-          onError={(event) => {
-            (event.target as HTMLImageElement).style.display = "none";
-          }}
-        />
-      ) : (
-        <Globe className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      )}
+      <BookmarkFavicon faviconUrl={bookmark.favicon_url} domain={bookmark.domain} className="h-4 w-4 shrink-0 rounded-sm" />
       <div className="min-w-0 flex-1">
         <h2 className="truncate text-sm font-medium">{displayTitle}</h2>
         <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
@@ -380,7 +356,7 @@ const CategoryDetail = () => {
               <FolderOpen className="h-3.5 w-3.5" />
               Bookmarks
             </div>
-            <p className="mt-2 text-sm font-semibold">{bookmarkLabel(category.bookmark_count)}</p>
+            <p className="mt-2 text-sm font-semibold">{bookmarkLabel(total)}</p>
           </div>
           <div className="rounded-lg border bg-card px-4 py-3">
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
