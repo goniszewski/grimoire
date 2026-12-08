@@ -11,6 +11,7 @@
  * produce a cleaner summary on top of this raw content.
  */
 
+import { Parser } from "htmlparser2";
 import { parseHTML } from "linkpeek";
 import { ExtractionResult } from "./types.js";
 
@@ -72,23 +73,19 @@ function countWords(text: string): number {
   return text.split(/\s+/).filter(Boolean).length;
 }
 
-/** Extract <meta name="…"> or <meta property="…"> content. */
-function metaContent(html: string, ...names: string[]): string | null {
-  for (const name of names) {
-    const m = html.match(
-      new RegExp(
-        `<meta[^>]+(?:name|property)=["']${name}["'][^>]+content=["']([^"']+)["']`,
-        "i"
-      )
-    ) ?? html.match(
-      new RegExp(
-        `<meta[^>]+content=["']([^"']+)["'][^>]+(?:name|property)=["']${name}["']`,
-        "i"
-      )
-    );
-    if (m?.[1]) return m[1].trim();
-  }
-  return null;
+function readLegacyMetadata(html: string): Map<string, string> {
+  const metadata = new Map<string, string>();
+  const parser = new Parser({
+    onopentag(tag, attributes) {
+      if (tag !== "meta") return;
+      const key = (attributes.property || attributes.name || "").toLowerCase();
+      if (key !== "og:author" && key !== "og:article:published_time" && key !== "date") return;
+      const content = attributes.content?.trim();
+      if (content && !metadata.has(key)) metadata.set(key, content);
+    },
+  });
+  parser.end(html);
+  return metadata;
 }
 
 // ─── Main export ──────────────────────────────────────────────────────────────
@@ -125,10 +122,11 @@ export function extractWithReadability(html: string, rawHtml: string): Extractio
 
   // 4. Metadata. Only text fields are read, so any base URL will do.
   const meta = parseHTML(html, "https://example.invalid/");
+  const legacy = meta.author && meta.publishedDate ? null : readLegacyMetadata(html);
   const title = meta.title;
-  const author = meta.author ?? metaContent(html, "og:author");
+  const author = meta.author ?? legacy?.get("og:author") ?? null;
   const publishedAt =
-    meta.publishedDate ?? metaContent(html, "og:article:published_time", "date");
+    meta.publishedDate ?? legacy?.get("og:article:published_time") ?? legacy?.get("date") ?? null;
   const lang = meta.lang?.match(/^[a-z]{2,}/i)?.[0] ?? null;
 
   return {

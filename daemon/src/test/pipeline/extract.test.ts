@@ -129,6 +129,13 @@ describe("extractWithReadability", () => {
     expect(result.title).toBe("Tom & Jerry \u2013 The Movie");
   });
 
+  it("preserves apostrophes and decodes entities in the og:author fallback", () => {
+    const html = `<html><head>
+      <meta content="Conan O'Brien &amp; team" property="og:author">
+    </head><body><p>Content</p></body></html>`;
+    expect(extractWithReadability(html, html).author).toBe("Conan O'Brien & team");
+  });
+
   it("decodes numeric and named entities in <title>", () => {
     const html = `<html><head><title>It&#039;s here &ndash; Caf&eacute; &#x1F600;</title></head><body><p>Content</p></body></html>`;
     const result = extractWithReadability(html, html);

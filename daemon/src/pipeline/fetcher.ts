@@ -7,6 +7,7 @@
  * - Only accepts 2xx responses; throws on anything else.
  */
 
+import { Parser } from "htmlparser2";
 import { fetchFollowingSafeRedirects } from "../lib/safe-fetch.js";
 import { parsePublicHttpUrl } from "../lib/public-url.js";
 import { version as APP_VERSION } from "../../package.json";
@@ -125,12 +126,31 @@ function decodeHtml(bytes: Uint8Array, contentType: string): string {
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
     return new TextDecoder().decode(bytes);
   }
+  const encoding = contentTypeEncoding(contentType) ?? metaEncoding(bytes) ?? "utf-8";
+  return new TextDecoder(encoding).decode(bytes);
+}
+
+function contentTypeEncoding(contentType: string): string | null {
+  const match = contentType.match(/;\s*charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^;\s"']+))/i);
+  return encodingFor(match?.[1] ?? match?.[2] ?? match?.[3]);
+}
+
+function metaEncoding(bytes: Uint8Array): string | null {
   const prescan = new TextDecoder("latin1").decode(bytes.subarray(0, 1024));
-  const headerEncoding = encodingFor(contentType.match(/charset=["']?([^"'\s;]+)/i)?.[1]);
-  let metaEncoding = encodingFor(prescan.match(/<meta\b[^>]*charset=["']?([^"'\s;/>]+)/i)?.[1]);
-  // An ASCII-compatible document cannot switch itself to UTF-16.
-  if (metaEncoding?.startsWith("utf-16")) metaEncoding = "utf-8";
-  return new TextDecoder(headerEncoding ?? metaEncoding ?? "utf-8").decode(bytes);
+  let encoding: string | null = null;
+  const parser = new Parser({
+    onopentag(tag, attributes) {
+      if (tag !== "meta" || encoding) return;
+      encoding = encodingFor(attributes.charset);
+      if (!encoding && attributes["http-equiv"]?.toLowerCase() === "content-type") {
+        encoding = contentTypeEncoding(attributes.content ?? "");
+      }
+      // An ASCII-compatible document cannot switch itself to UTF-16.
+      if (encoding?.startsWith("utf-16")) encoding = "utf-8";
+    },
+  });
+  parser.end(prescan);
+  return encoding;
 }
 
 function encodingFor(label: string | undefined): string | null {

@@ -278,10 +278,14 @@ describe("fetchPage", () => {
     expect(result.html).toContain("<title>Caf\u00e9</title>");
   });
 
-  it("decodes the body with the charset from a <meta charset> tag", async () => {
+  it.each([
+    '<meta charset="Shift_JIS">',
+    '<meta charset = Shift_JIS>',
+    '<meta content="text/html; charset = Shift_JIS" http-equiv="Content-Type">',
+  ])("decodes the body with the charset from %s", async (declaration) => {
     // "日本" in Shift_JIS, declared only in the document.
     const bytes = new Uint8Array([
-      ...new TextEncoder().encode('<html><head><meta charset="Shift_JIS"><title>'),
+      ...new TextEncoder().encode(`<html><head>${declaration}<title>`),
       0x93, 0xfa, 0x96, 0x7b,
       ...new TextEncoder().encode("</title></head></html>"),
     ]);
