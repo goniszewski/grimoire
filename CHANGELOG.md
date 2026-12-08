@@ -4,7 +4,7 @@ All notable changes to Grimoire will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.5.0] - Unreleased
 
 ### Added
 - Save a page from the Share menu with an Apple Shortcut or the installed
@@ -39,6 +39,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and restore any wrong ones from Trash (purged after 30 days).
 - Accepting a duplicate suggestion is refused when the bookmark to be kept is
   already gone.
+- Saved page titles and authors no longer stop at an apostrophe ("Don't Panic"
+  became "Don") or keep HTML entities such as `&#039;` and `&amp;`.
+- Pages served in a non-UTF-8 encoding (for example ISO-8859-1 or Shift_JIS)
+  are decoded with their declared charset instead of showing garbled text.
 
 ## [1.4.0] - 2026-11-18
 

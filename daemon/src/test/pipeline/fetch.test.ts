@@ -258,6 +258,76 @@ describe("fetchPage", () => {
     await expect(fetchPage("https://example.com/api")).rejects.toThrow(/content-type/i);
   });
 
+  // ── Character encoding ──────────────────────────────────────────────────
+
+  it("decodes the body with the charset from the Content-Type header", async () => {
+    // "Café" in ISO-8859-1: é is the single byte 0xE9.
+    const bytes = new Uint8Array([
+      ...new TextEncoder().encode("<html><head><title>Caf"),
+      0xe9,
+      ...new TextEncoder().encode("</title></head></html>"),
+    ]);
+    globalThis.fetch = mockFetch(async () =>
+      withUrl(
+        makeResponse({ contentType: "text/html; charset=ISO-8859-1", bytes }),
+        "https://example.com/latin1"
+      )
+    );
+
+    const result = await fetchPage("https://example.com/latin1");
+    expect(result.html).toContain("<title>Caf\u00e9</title>");
+  });
+
+  it.each([
+    '<meta charset="Shift_JIS">',
+    '<meta charset = Shift_JIS>',
+    '<meta content="text/html; charset = Shift_JIS" http-equiv="Content-Type">',
+  ])("decodes the body with the charset from %s", async (declaration) => {
+    // "日本" in Shift_JIS, declared only in the document.
+    const bytes = new Uint8Array([
+      ...new TextEncoder().encode(`<html><head>${declaration}<title>`),
+      0x93, 0xfa, 0x96, 0x7b,
+      ...new TextEncoder().encode("</title></head></html>"),
+    ]);
+    globalThis.fetch = mockFetch(async () =>
+      withUrl(
+        makeResponse({ contentType: "text/html", bytes }),
+        "https://example.com/sjis"
+      )
+    );
+
+    const result = await fetchPage("https://example.com/sjis");
+    expect(result.html).toContain("<title>\u65e5\u672c</title>");
+  });
+
+  it("prefers a UTF-8 byte order mark over the header charset", async () => {
+    const bytes = new Uint8Array([
+      0xef, 0xbb, 0xbf,
+      ...new TextEncoder().encode("<p>Caf\u00e9</p>"),
+    ]);
+    globalThis.fetch = mockFetch(async () =>
+      withUrl(
+        makeResponse({ contentType: "text/html; charset=ISO-8859-1", bytes }),
+        "https://example.com/bom"
+      )
+    );
+
+    const result = await fetchPage("https://example.com/bom");
+    expect(result.html).toBe("<p>Caf\u00e9</p>");
+  });
+
+  it("falls back to UTF-8 for an unknown charset label", async () => {
+    globalThis.fetch = mockFetch(async () =>
+      withUrl(
+        makeResponse({ contentType: "text/html; charset=bogus", body: "<p>Caf\u00e9</p>" }),
+        "https://example.com/bogus"
+      )
+    );
+
+    const result = await fetchPage("https://example.com/bogus");
+    expect(result.html).toBe("<p>Caf\u00e9</p>");
+  });
+
   // ── PDF ─────────────────────────────────────────────────────────────────
 
   it("returns bytes for PDF content type", async () => {

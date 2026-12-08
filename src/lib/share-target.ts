@@ -6,15 +6,12 @@
  * on others. Accept either and keep only public http(s) links.
  */
 
-const URL_PATTERN = /https?:\/\/[^\s<>"']+/i;
-// Trailing punctuation that is usually part of the sentence, not the URL.
-const TRAILING_PUNCTUATION = /[.,;:!?)\]}]+$/;
+const URL_PATTERN = /https?:\/\/[^\s<>"]+/i;
 
 function asHttpUrl(candidate: string | null | undefined): string | null {
   if (!candidate) return null;
-  const trimmed = candidate.trim().replace(TRAILING_PUNCTUATION, "");
   try {
-    const parsed = new URL(trimmed);
+    const parsed = new URL(candidate.trim());
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
     return parsed.toString();
   } catch {

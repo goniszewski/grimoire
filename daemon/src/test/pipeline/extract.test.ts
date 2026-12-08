@@ -110,6 +110,37 @@ describe("extractWithReadability", () => {
     expect(result.markdown).not.toContain("Navigation stuff");
     expect(result.markdown).not.toContain("Footer content");
   });
+
+  it("keeps apostrophes inside double-quoted meta content", () => {
+    const html = `<html><head>
+      <meta property="og:title" content="Don't Panic: A Guide">
+      <meta name="author" content="Conan O'Brien">
+    </head><body><p>Content</p></body></html>`;
+    const result = extractWithReadability(html, html);
+    expect(result.title).toBe("Don't Panic: A Guide");
+    expect(result.author).toBe("Conan O'Brien");
+  });
+
+  it("decodes HTML entities in og:title", () => {
+    const html = `<html><head>
+      <meta property="og:title" content="Tom &amp; Jerry &#8211; The Movie">
+    </head><body><p>Content</p></body></html>`;
+    const result = extractWithReadability(html, html);
+    expect(result.title).toBe("Tom & Jerry \u2013 The Movie");
+  });
+
+  it("preserves apostrophes and decodes entities in the og:author fallback", () => {
+    const html = `<html><head>
+      <meta content="Conan O'Brien &amp; team" property="og:author">
+    </head><body><p>Content</p></body></html>`;
+    expect(extractWithReadability(html, html).author).toBe("Conan O'Brien & team");
+  });
+
+  it("decodes numeric and named entities in <title>", () => {
+    const html = `<html><head><title>It&#039;s here &ndash; Caf&eacute; &#x1F600;</title></head><body><p>Content</p></body></html>`;
+    const result = extractWithReadability(html, html);
+    expect(result.title).toBe("It's here \u2013 Caf\u00e9 \u{1F600}");
+  });
 });
 
 // ─── extractContent (strategy routing) ────────────────────────────────────────
