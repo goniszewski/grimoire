@@ -63,6 +63,10 @@ type BackupEntry = {
   bookmark_count: number;
   created_at: string;
   source: "local" | "remote";
+  // Absent on daemons older than device-scoped backups.
+  device_id?: string | null;
+  device_name?: string | null;
+  is_this_device?: boolean;
 };
 
 type DiagnosticsResponse = {
@@ -279,9 +283,26 @@ function printBackupList(io: Required<Pick<CliIO, "stdout">>, entries: BackupEnt
     io.stdout("No backups found.");
     return;
   }
-  for (const entry of entries) {
-    io.stdout(`${entry.created_at}  ${entry.source.padEnd(6)}  ${entry.name}  ${entry.path}`);
-  }
+  const devices = entries.map(backupDeviceLabel);
+  const width = Math.max(...devices.map((label) => label.length));
+  entries.forEach((entry, index) => {
+    io.stdout(
+      `${entry.created_at}  ${entry.source.padEnd(6)}  ${devices[index].padEnd(width)}  ${entry.name}  ${entry.path}`
+    );
+  });
+}
+
+/** "This device", the device label recorded in the snapshot, or "-" when unknown. */
+function backupDeviceLabel(entry: BackupEntry): string {
+  if (entry.is_this_device) return "This device";
+  // Labels are user-editable; keep one entry per line.
+  const name = Array.from(entry.device_name ?? "", (char) => {
+    const code = char.charCodeAt(0);
+    return code < 0x20 || code === 0x7f ? " " : char;
+  })
+    .join("")
+    .trim();
+  return name ? name : "-";
 }
 
 function printDiagnostics(io: Required<Pick<CliIO, "stdout">>, diagnostics: DiagnosticsResponse["data"]): void {

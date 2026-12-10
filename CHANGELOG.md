@@ -43,8 +43,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Each install now has a device ID in `<DATA_DIR>/device.json`, tied to the
   machine, so a copied data folder on new hardware gets its own ID. Snapshots
   record a device label instead of the host name ("macOS device a1b2c3" by
-  default). Rename it in Settings; the backup list shows which device made each
-  snapshot.
+  default). Rename it in Settings; the backup list in Settings and
+  `grimoire backup list` show which device made each snapshot.
 - Encrypted backup packages and S3 uploads leave out media above 512 MiB and
   show a warning (`media_omitted`). The database is always included.
 - Filtering by a category now includes the bookmarks in its subcategories, in

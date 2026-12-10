@@ -278,8 +278,10 @@ From Settings or the `grimoire` CLI you can create, list, verify, and restore lo
   only its own scheduled snapshots and works out when its next scheduled backup
   is due from its own snapshots. The backup list in Settings shows "This
   device" or the other device's name for each snapshot (`device_id`,
-  `device_name` and `is_this_device` in `GET /backup/list`); older snapshots
-  show "Unknown device". You can restore a snapshot made by any device.
+  `device_name` and `is_this_device` in `GET /backup/list`), and so does
+  `grimoire backup list`, which shows `-` for unknown devices; older snapshots
+  show "Unknown device" in Settings. You can restore a snapshot made by any
+  device.
   - **Device name.** Each device has a label, shown as "This device: …" above
     the backup list, where you can rename it (`GET`/`PUT /backup/device`). The
     default is the platform and the start of the device ID, for example
