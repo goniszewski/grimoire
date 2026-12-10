@@ -7,11 +7,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
-- The daemon now rejects requests whose `Host` header is an unknown domain name,
-  which blocks DNS rebinding. `localhost`, IP addresses and hostnames in
-  `CORS_ORIGINS` keep working. If you reach Grimoire by another name (for
-  example a Tailscale Serve URL or `host.docker.internal`), add it to
-  `CORS_ORIGINS` or the new `ALLOWED_HOSTS` variable.
 - Installed daemons no longer trust the dev-server origins (`localhost:8080`,
   `localhost:5173`) by default. Only the daemon's own origin and `CORS_ORIGINS`
   are trusted, so add a dev UI origin there if you need it.
@@ -47,8 +42,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `grimoire backup list` show which device made each snapshot.
 - Encrypted backup packages and S3 uploads leave out media above 512 MiB and
   show a warning (`media_omitted`). The database is always included.
-- Filtering by a category now includes the bookmarks in its subcategories, in
-  the library, search, export, the API and MCP.
 
 ### Security
 - The one-command installer (`install.sh`) now refuses releases without a
@@ -204,24 +197,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   release it already has.
 - A successful embedding refresh clears the previous embedding failure, and the
   MCP `bookmark://{id}` resource now returns the bookmark.
-- The Cmd+K command palette no longer hides search results returned by the
-  daemon.
-- Keyword search weights title, summary, tags and content as intended, and
-  highlights the matching text even when it is not in the title.
-- The MCP `list_bookmarks` category filter now works with category IDs.
-- MCP requests no longer fail with "Parse error: Invalid JSON" (a regression
-  from the request body limit, never released).
-- The organization agent no longer moves suspected duplicate bookmarks to Trash
-  on its own. It adds a suggestion to the Review Queue that names the URL to be
-  kept and the one to be trashed, and does not ask again about a reviewed pair.
-  If you use embeddings, check the Timeline for "Auto-removed duplicate" entries
-  and restore any wrong ones from Trash (purged after 30 days).
-- Accepting a duplicate suggestion is refused when the bookmark to be kept is
-  already gone.
-- Saved page titles and authors no longer stop at an apostrophe ("Don't Panic"
-  became "Don") or keep HTML entities such as `&#039;` and `&amp;`.
-- Pages served in a non-UTF-8 encoding (for example ISO-8859-1 or Shift_JIS)
-  are decoded with their declared charset instead of showing garbled text.
 
 ### Performance
 - Search-index updates no longer scan the whole index. Deleting a tag used on
@@ -258,6 +233,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   copying it.
 - Fetched pages are assembled in a single allocation, and the library tag counts
   query is cheaper.
+
+## [1.5.0] - 2026-12-09
+
+### Added
+- Save a page from the Share menu with an Apple Shortcut or the installed
+  Android web app. On Android, review the shared URL and choose **Save bookmark**.
+
+### Changed
+- The daemon now rejects requests whose `Host` header is an unknown domain name,
+  which blocks DNS rebinding. `localhost`, IP addresses and hostnames in
+  `CORS_ORIGINS` keep working. If you reach Grimoire by another name (for
+  example a Tailscale Serve URL or `host.docker.internal`), add it to
+  `CORS_ORIGINS` or the new `ALLOWED_HOSTS` variable.
+- Filtering by a category now includes the bookmarks in its subcategories, in
+  the library, search, export, the API and MCP.
+
+### Fixed
+- The one-command installer and CLI updater can verify signed releases with
+  the published signing key in a temporary keyring. The installer also fixes
+  plain installations on macOS Bash 3.2. If the v1.4.0 CLI cannot verify an
+  upgrade, use the updated `install.sh --upgrade` or import the official
+  `grimoire-release-key.asc` into your GnuPG keyring before retrying.
+- The Cmd+K command palette no longer hides search results returned by the
+  daemon.
+- Keyword search weights title, summary, tags and content as intended, and
+  highlights the matching text even when it is not in the title.
+- The MCP `list_bookmarks` category filter now works with category IDs.
+- MCP requests no longer fail with "Parse error: Invalid JSON" (a regression
+  from the request body limit, never released).
+- The organization agent no longer moves suspected duplicate bookmarks to Trash
+  on its own. It adds a suggestion to the Review Queue that names the URL to be
+  kept and the one to be trashed, and does not ask again about a reviewed pair.
+  If you use embeddings, check the Timeline for "Auto-removed duplicate" entries
+  and restore any wrong ones from Trash (purged after 30 days).
+- Accepting a duplicate suggestion is refused when the bookmark to be kept is
+  already gone.
+- Saved page titles and authors no longer stop at an apostrophe ("Don't Panic"
+  became "Don") or keep HTML entities such as `&#039;` and `&amp;`.
+- Pages served in a non-UTF-8 encoding (for example ISO-8859-1 or Shift_JIS)
+  are decoded with their declared charset instead of showing garbled text.
 
 ## [1.4.0] - 2026-11-18
 

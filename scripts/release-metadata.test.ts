@@ -28,9 +28,14 @@ describe("release metadata", () => {
       const installerPath = join(root, "install.sh");
       writeFileSync(installerPath, readFileSync(installerPath, "utf8").replace(`LITTLEIMP_VERSION:-${publishedVersion}`, "LITTLEIMP_VERSION:-0.0.0"));
       expect(checkReleaseMetadata(root)).toContain("One-command installer default differs from published release");
+      const { version: candidateVersion } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string };
       const daemonPath = join(root, "daemon/package.json");
-      writeFileSync(daemonPath, readFileSync(daemonPath, "utf8").replace('"version": "1.4.0"', '"version": "1.2.0"'));
-      expect(checkReleaseMetadata(root)).toContain("daemon/package.json version 1.2.0 differs from package.json 1.4.0");
+      const mismatchedVersion = `${candidateVersion}-test`;
+      const daemon = JSON.parse(readFileSync(daemonPath, "utf8")) as { version: string };
+      writeFileSync(daemonPath, JSON.stringify({ ...daemon, version: mismatchedVersion }));
+      expect(checkReleaseMetadata(root)).toContain(
+        `daemon/package.json version ${mismatchedVersion} differs from package.json ${candidateVersion}`
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

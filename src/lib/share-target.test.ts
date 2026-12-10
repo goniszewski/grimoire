@@ -18,9 +18,18 @@ describe("parseSharedLink", () => {
     });
   });
 
-  it("prefers url over text and strips trailing sentence punctuation", () => {
-    expect(parse("url=&text=See%20https%3A%2F%2Fexample.com%2Fx.")?.url).toBe("https://example.com/x");
+  it("prefers url over text", () => {
     expect(parse("url=https%3A%2F%2Fa.example&text=https%3A%2F%2Fb.example")?.url).toBe("https://a.example/");
+  });
+
+  it.each(["url", "text"])("preserves trailing URL punctuation in the %s field", (field) => {
+    const url = "https://example.com/wiki/Don%27t_Panic_(book)";
+    expect(parseSharedLink(new URLSearchParams({ [field]: url }))?.url).toBe(url);
+  });
+
+  it("keeps punctuation in a link embedded in text", () => {
+    const url = "https://example.com/topic/hello!";
+    expect(parseSharedLink(new URLSearchParams({ text: `See ${url}` }))?.url).toBe(url);
   });
 
   it("rejects non-http links and empty shares", () => {

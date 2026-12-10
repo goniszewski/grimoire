@@ -92,6 +92,33 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe("Core bookmark journey", () => {
+  for (const field of ["url", "text"]) {
+    test(`reviews links from the ${field} field and saves only after confirmation`, async ({ page }) => {
+      const bookmarks: unknown[] = [];
+      await setupDaemonMocks(page, bookmarks);
+      const url = "https://example.com/wiki/Don%27t_Panic_(book)";
+      const value = field === "text" ? `Shared article ${url}` : url;
+      const params = new URLSearchParams({ [field]: value, title: "Shared article" });
+
+      await page.goto(`/share?${params}`);
+      await expect(page.getByRole("heading", { name: "Save to Grimoire" })).toBeVisible();
+      await expect(page.getByText("Shared article", { exact: true })).toBeVisible();
+      await expect(page.getByText(url, { exact: true })).toBeVisible();
+      await page.getByRole("link", { name: "Open Grimoire" }).click();
+      await expect(page.getByText(/add your first bookmark/i)).toBeVisible();
+      expect(bookmarks).toHaveLength(0);
+
+      await page.goto(`/share?${params}`);
+      const saved = page.waitForRequest(
+        (request) => request.url() === `${BASE}/bookmarks` && request.method() === "POST",
+      );
+      await page.getByRole("button", { name: "Save bookmark" }).click();
+      expect((await saved).postDataJSON()).toMatchObject({ url, title: "Shared article" });
+      await expect(page.getByText("Saved to Grimoire")).toBeVisible();
+      expect(bookmarks).toHaveLength(1);
+    });
+  }
+
   test("app loads and shows empty state", async ({ page }) => {
     await setupDaemonMocks(page, []);
     await page.goto("/");
