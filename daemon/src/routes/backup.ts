@@ -55,6 +55,7 @@ import {
 import { isBackupLockHeld, releaseBackupLock, tryAcquireBackupLock } from "../backup/lock.js";
 import { carryForwardIntegrationTokens } from "../db/integration-token-repository.js";
 import { planRestoredSettings } from "../backup/restore-settings.js";
+import { deviceFolderSuffix, loadDeviceIdentity, setDeviceName } from "../backup/device.js";
 
 interface BackupDeps {
   db: Database;
@@ -138,6 +139,10 @@ interface BackupManifest {
   };
   /** "scheduled" for snapshots made by the schedule; only those are pruned by retention. */
   trigger?: BackupTrigger;
+  /** Device that made the snapshot; retention and the due-check only act on their own device's snapshots. */
+  device_id?: string;
+  /** The device's label from device.json (never the host name). */
+  device_name?: string;
 }
 
 export type BackupTrigger = "manual" | "scheduled";
@@ -446,11 +451,17 @@ export function resolveBackupsDir(dataDir: string = Config.DATA_DIR): string {
   return resolve(backupsDir(dataDir));
 }
 
-/** Newest existing snapshot and its recorded checksums, for hard-linking unchanged media. */
+/**
+ * Newest earlier snapshot and its recorded checksums, for hard-linking
+ * unchanged media. Prefers this device's newest snapshot; another device's is
+ * used only when this device has none (linking still checks file contents).
+ */
 function previousSnapshotChecksums(
-  resolvedBackupsDir: string
+  resolvedBackupsDir: string,
+  device: { id: string; name: string; renamed_at: string | null }
 ): { dir: string; checksums: Map<string, string> } | null {
-  const newest = listBackups(resolvedBackupsDir)[0];
+  const entries = listBackups(resolvedBackupsDir, device.id, device);
+  const newest = entries.find((entry) => entry.is_this_device) ?? entries[0];
   if (!newest) return null;
   try {
     const entries = parseChecksumFile(readFileSync(join(newest.path, CHECKSUM_FILE), "utf8"));
@@ -476,11 +487,12 @@ export async function createBackupSnapshot(
 ): Promise<BackupResult> {
   const dataDir = options.dataDir ?? Config.DATA_DIR;
   mkdirSync(resolvedBackupsDir, { recursive: true });
-  // Unchanged media is hard-linked from the newest earlier snapshot.
-  const previous = previousSnapshotChecksums(resolvedBackupsDir);
+  const device = loadDeviceIdentity(dataDir);
+  // Unchanged media is hard-linked from this device's newest earlier snapshot.
+  const previous = previousSnapshotChecksums(resolvedBackupsDir, device);
 
-  const ts = safeTimestamp();
-  const backupDir = join(resolvedBackupsDir, ts);
+  // The device suffix keeps folders unique when devices share a synced destination.
+  const backupDir = join(resolvedBackupsDir, `${safeTimestamp()}-${deviceFolderSuffix(device.id)}`);
   mkdirSync(backupDir, { recursive: true });
 
   const snapshotPath = join(backupDir, SNAPSHOT_FILE);
@@ -527,6 +539,8 @@ export async function createBackupSnapshot(
         restore_supported: true,
       },
       trigger: options.trigger ?? "manual",
+      device_id: device.id,
+      device_name: device.name,
     };
 
     await Bun.write(manifestPath, JSON.stringify(manifest, null, 2));
@@ -650,10 +664,33 @@ export async function createBackupWithRemote(
   }
 }
 
-/** Creation time of the newest valid backup in a directory, or null if none. */
-export function latestBackupCreatedAt(resolvedBackupsDir: string): Date | null {
+/**
+ * Which snapshots count as this device's for retention and the due-check.
+ * `claimUntagged`: snapshots without a device_id (made before devices were
+ * recorded) also count. Only safe for the default <dataDir>/backups, which no
+ * other device writes to unless the whole data directory is shared.
+ */
+export interface DeviceSnapshotScope {
+  deviceId: string;
+  claimUntagged?: boolean;
+}
+
+function ownedBy(entry: BackupEntry, scope: DeviceSnapshotScope): boolean {
+  return entry.is_this_device || (scope.claimUntagged === true && entry.device_id === null);
+}
+
+/** True when `resolvedBackupsDir` is the default <dataDir>/backups. */
+export function isDefaultBackupsDir(resolvedBackupsDir: string, dataDir: string): boolean {
+  return resolve(resolvedBackupsDir) === resolve(backupsDir(dataDir));
+}
+
+/**
+ * Creation time of the newest valid backup made by this device, or null if
+ * none. Other devices' snapshots in a shared destination are ignored.
+ */
+export function latestBackupCreatedAt(resolvedBackupsDir: string, scope: DeviceSnapshotScope): Date | null {
   if (!existsSync(resolvedBackupsDir)) return null;
-  const newest = listBackups(resolvedBackupsDir)[0];
+  const newest = listBackups(resolvedBackupsDir, scope.deviceId).find((entry) => ownedBy(entry, scope));
   if (!newest) return null;
   const time = Date.parse(newest.created_at);
   return Number.isFinite(time) ? new Date(time) : null;
@@ -668,6 +705,9 @@ interface BackupEntry {
   bookmark_count: number;
   created_at: string;
   source: "local" | "remote";
+  device_id: string | null;
+  device_name: string | null;
+  is_this_device: boolean;
 }
 
 interface BackupVerificationResult {
@@ -717,8 +757,40 @@ type EncryptedBackupPackageRequest = {
   password: string;
 };
 
-/** Lists all valid backups in a directory, sorted newest first. */
-function listBackups(resolvedBackupsDir: string): BackupEntry[] {
+const warnedNameMismatches = new Set<string>();
+
+/**
+ * Warns (once per snapshot per process) when a snapshot carries this device's
+ * ID under another name after the last rename: another machine may be using a
+ * copy of this data directory with the same ID.
+ */
+function warnOnDeviceNameMismatch(
+  name: string,
+  createdAt: string,
+  snapshotDeviceName: string | null,
+  device: { name: string; renamed_at: string | null }
+): void {
+  if (snapshotDeviceName === null || snapshotDeviceName === device.name) return;
+  if (device.renamed_at && Date.parse(createdAt) < Date.parse(device.renamed_at)) return;
+  if (warnedNameMismatches.has(name)) return;
+  warnedNameMismatches.add(name);
+  log.warn("Backup: a snapshot with this device's ID has a different device name; another machine may share this device ID", {
+    snapshot: name,
+    snapshot_device_name: snapshotDeviceName,
+    device_name: device.name,
+  });
+}
+
+/**
+ * Lists all valid backups in a directory, sorted newest first. `is_this_device`
+ * is true for snapshots whose manifest device_id matches `thisDeviceId`.
+ * `thisDevice` (name and last rename) enables the shared-ID warning.
+ */
+function listBackups(
+  resolvedBackupsDir: string,
+  thisDeviceId?: string,
+  thisDevice?: { name: string; renamed_at: string | null }
+): BackupEntry[] {
   let entries: string[];
   try {
     mkdirSync(resolvedBackupsDir, { recursive: true });
@@ -736,19 +808,33 @@ function listBackups(resolvedBackupsDir: string): BackupEntry[] {
       if (!existsSync(join(fullPath, SNAPSHOT_FILE)) || !existsSync(join(fullPath, CHECKSUM_FILE))) {
         return null;
       }
-      let manifest: { created_at?: string; db_size_bytes?: number; bookmark_count?: number } = {};
+      let manifest: {
+        created_at?: string;
+        db_size_bytes?: number;
+        bookmark_count?: number;
+        device_id?: unknown;
+        device_name?: unknown;
+      } = {};
       try {
         manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as typeof manifest;
       } catch {
         return null;
       }
+      const deviceId = typeof manifest.device_id === "string" && manifest.device_id ? manifest.device_id : null;
+      const deviceName = typeof manifest.device_name === "string" ? manifest.device_name : null;
+      const createdAt = manifest.created_at ?? new Date(st.mtimeMs).toISOString();
+      const isThisDevice = deviceId !== null && deviceId === thisDeviceId;
+      if (isThisDevice && thisDevice) warnOnDeviceNameMismatch(name, createdAt, deviceName, thisDevice);
       return {
         name,
         path: fullPath,
         size_bytes: manifest.db_size_bytes ?? st.size,
         bookmark_count: manifest.bookmark_count ?? 0,
-        created_at: manifest.created_at ?? new Date(st.mtimeMs).toISOString(),
+        created_at: createdAt,
         source: "local" as BackupEntry["source"],
+        device_id: deviceId,
+        device_name: deviceName,
+        is_this_device: isThisDevice,
       };
     } catch {
       return null;
@@ -770,13 +856,20 @@ function isScheduledSnapshot(backupPath: string): boolean {
 }
 
 /**
- * Deletes the oldest scheduled snapshots beyond retentionCount. Manual
- * snapshots (including those made before snapshots were marked), encrypted
- * packages and anything else in the folder are never deleted.
- * Returns the number of backups deleted.
+ * Deletes this device's oldest scheduled snapshots beyond retentionCount.
+ * Manual snapshots, snapshots from other devices sharing the destination,
+ * snapshots without a device_id (unless `scope.claimUntagged`), encrypted
+ * packages and anything else in the folder are never deleted. Returns the
+ * number of backups deleted.
  */
-export function applyRetentionPolicy(resolvedBackupsDir: string, retentionCount: number): number {
-  const scheduled = listBackups(resolvedBackupsDir).filter((entry) => isScheduledSnapshot(entry.path));
+export function applyRetentionPolicy(
+  resolvedBackupsDir: string,
+  retentionCount: number,
+  scope: DeviceSnapshotScope
+): number {
+  const scheduled = listBackups(resolvedBackupsDir, scope.deviceId).filter(
+    (entry) => ownedBy(entry, scope) && isScheduledSnapshot(entry.path)
+  );
   const toDelete = scheduled.slice(retentionCount); // oldest are at the end (sorted newest-first)
   let deleted = 0;
   for (const entry of toDelete) {
@@ -1053,7 +1146,8 @@ export function createBackupRoute(deps: BackupDeps): Hono {
    * When ?include_remote=true, also lists objects from S3 and merges them.
    */
   router.get("/backup/list", async (c) => {
-    const local = listBackups(getBackupsDir());
+    const device = loadDeviceIdentity(resolvedDataDir);
+    const local = listBackups(getBackupsDir(), device.id, device);
 
     const includeRemote = c.req.query("include_remote") === "true";
     if (!includeRemote) {
@@ -1083,6 +1177,10 @@ export function createBackupRoute(deps: BackupDeps): Hono {
           bookmark_count: 0,
           created_at: obj.last_modified,
           source: "remote" as const,
+          // Reading each remote manifest would cost one download per entry.
+          device_id: null,
+          device_name: null,
+          is_this_device: false,
         }));
     } catch (err) {
       log.warn("Failed to list S3 objects", { error: String(err) });
@@ -1100,6 +1198,41 @@ export function createBackupRoute(deps: BackupDeps): Hono {
    * GET /backup/schedule
    * Returns the current schedule configuration and next run time.
    */
+  /**
+   * GET /backup/device
+   * This device's ID and label, as recorded in the snapshots it makes.
+   */
+  router.get("/backup/device", (c) => {
+    const device = loadDeviceIdentity(resolvedDataDir);
+    return c.json({ data: { id: device.id, name: device.name } });
+  });
+
+  /**
+   * PUT /backup/device
+   * Renames this device. Body: { name: string } (trimmed, 1-64 characters,
+   * no control characters).
+   */
+  router.put("/backup/device", async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Request body must be valid JSON" }, 400);
+    }
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      return c.json({ error: "Request body must be an object" }, 400);
+    }
+    try {
+      const device = setDeviceName(resolvedDataDir, (body as Record<string, unknown>).name);
+      return c.json({ data: { id: device.id, name: device.name } });
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      if (status === 422 || status === 503) return c.json({ error: (err as Error).message }, status);
+      log.error("Failed to save device name", { error: String(err) });
+      return c.json({ error: "Device name could not be saved" }, 500);
+    }
+  });
+
   router.get("/backup/schedule", (c) => {
     return c.json({ data: scheduleView(settingsManager.read().backup.schedule) });
   });

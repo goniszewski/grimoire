@@ -258,12 +258,48 @@ From Settings or the `grimoire` CLI you can create, list, verify, and restore lo
   reports it in `error`, and backups run daily at 03:00 local time until it is
   fixed. A scheduled run that was missed while the daemon was stopped
   or the machine was asleep is caught up shortly after the daemon is running
-  again. A manual backup counts as the last run, so it can postpone the next
-  scheduled one. Scheduled runs are skipped while another backup or a restore
+  again. A manual backup made on this device counts as the last run, so it can
+  postpone the next scheduled one; backups made by other devices do not.
+  Scheduled runs are skipped while another backup or a restore
   is in progress.
-- **Retention** keeps the newest *scheduled* snapshots up to the configured
-  count. Manual snapshots, encrypted packages, and snapshots made before this
-  marking existed are never deleted automatically.
+- **Retention** keeps this device's newest *scheduled* snapshots up to the
+  configured count. Manual snapshots, encrypted packages, snapshots made by
+  other devices, and snapshots made before schedule marking existed are never
+  deleted automatically. In the default backup folder (`backups` in the data
+  directory), scheduled snapshots made before devices were recorded count as
+  this device's, for retention and for working out when the next one is due;
+  in a custom destination they are never deleted automatically.
+- **Sharing a destination between devices.** Several devices can use the same
+  synced backup folder (iCloud Drive, Dropbox and similar). Each install has
+  its own device ID, kept in `device.json` in the data directory; it is never
+  part of a backup and a restore does not replace it. Each snapshot records the
+  device that made it, and its folder name ends with a short device tag so two
+  devices backing up at the same moment do not collide. Each device prunes
+  only its own scheduled snapshots and works out when its next scheduled backup
+  is due from its own snapshots. The backup list in Settings shows "This
+  device" or the other device's name for each snapshot (`device_id`,
+  `device_name` and `is_this_device` in `GET /backup/list`); older snapshots
+  show "Unknown device". You can restore a snapshot made by any device.
+  - **Device name.** Each device has a label, shown as "This device: …" above
+    the backup list, where you can rename it (`GET`/`PUT /backup/device`). The
+    default is the platform and the start of the device ID, for example
+    "macOS device a1b2c3"; your computer's host name is never recorded.
+  - **Copied data directories.** `device.json` also stores a hash of a machine
+    identifier (the hardware UUID on macOS, `/etc/machine-id` on Linux, the
+    host name otherwise; never the raw value). If you copy the whole data
+    directory to another machine, that machine notices and gives itself a new
+    device ID, keeping the old one under `previous_ids`. In Docker the check is
+    skipped, because the container's machine ID and host name change when it
+    is recreated; the ID lives in the data volume. To reset a device ID by
+    hand, stop the daemon first, then delete `device.json`.
+  - If `device.json` cannot be read (permissions, disk errors, a cloud file
+    that is not downloaded), Grimoire leaves it untouched, uses a temporary ID
+    until it can read it again, logs an error, and skips retention so nothing
+    is pruned under the wrong ID.
+  - **Every device sharing a destination must run this version or later.**
+    Older versions prune scheduled snapshots folder-wide, including other
+    devices' snapshots. Rolling back one device to an older version brings
+    that back.
 - **Restarting after a restore on macOS.** The LaunchAgent restarts the daemon
   whenever it stops, so the restore result tells you to use
   `launchctl unload -w ~/Library/LaunchAgents/com.littleimp.daemon.plist` to

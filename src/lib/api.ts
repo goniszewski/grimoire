@@ -5,6 +5,9 @@
 import type {
   AiModelCatalogResponseDto,
   BackupDestinationDto,
+  BackupDeviceDto,
+  BackupDevicePatchDto,
+  BackupDeviceResponseDto,
   BackupDestinationPatchDto,
   BackupDestinationResponseDto,
   BackupEntryDto,
@@ -1153,6 +1156,10 @@ export interface ApiBackupEntry {
   bookmark_count: BackupEntryDto["bookmark_count"];
   created_at: BackupEntryDto["created_at"];
   source: BackupEntryDto["source"];
+  /** Device that made the snapshot; null for older snapshots and remote entries. */
+  device_id: BackupEntryDto["device_id"];
+  device_name: BackupEntryDto["device_name"];
+  is_this_device: BackupEntryDto["is_this_device"];
 }
 
 export interface ApiBackupResult {
@@ -1295,6 +1302,25 @@ export async function updateBackupSchedule(
   patch: BackupSchedulePatchDto
 ): Promise<BackupScheduleResponseDto> {
   return apiFetch<BackupScheduleResponseDto>("/backup/schedule", {
+    method: "PUT",
+    body: JSON.stringify(patch),
+  });
+}
+
+// ─── Backup device ────────────────────────────────────────────────────────────
+
+export interface ApiBackupDevice {
+  id: BackupDeviceDto["id"];
+  name: BackupDeviceDto["name"];
+}
+
+export async function getBackupDevice(): Promise<BackupDeviceResponseDto> {
+  return apiFetch<BackupDeviceResponseDto>("/backup/device");
+}
+
+export async function updateBackupDevice(name: string): Promise<BackupDeviceResponseDto> {
+  const patch: BackupDevicePatchDto = { name };
+  return apiFetch<BackupDeviceResponseDto>("/backup/device", {
     method: "PUT",
     body: JSON.stringify(patch),
   });

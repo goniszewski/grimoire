@@ -12,9 +12,11 @@ import {
   updateBackupSchedule,
   getBackupDestination,
   updateBackupDestination,
+  getBackupDevice,
+  updateBackupDevice,
   testS3Connection,
 } from "@/lib/api";
-import type { ApiBackupDestination, ApiBackupEntry, ApiBackupSchedule } from "@/lib/api";
+import type { ApiBackupDestination, ApiBackupDevice, ApiBackupEntry, ApiBackupSchedule } from "@/lib/api";
 
 export const backupKeys = {
   all: ["backup"] as const,
@@ -22,6 +24,7 @@ export const backupKeys = {
   listRemote: () => [...backupKeys.all, "list-remote"] as const,
   schedule: () => [...backupKeys.all, "schedule"] as const,
   destination: () => [...backupKeys.all, "destination"] as const,
+  device: () => [...backupKeys.all, "device"] as const,
 };
 
 async function fetchBackupEntries(includeRemote: boolean): Promise<ApiBackupEntry[]> {
@@ -31,6 +34,11 @@ async function fetchBackupEntries(includeRemote: boolean): Promise<ApiBackupEntr
 
 async function fetchBackupSchedule(): Promise<ApiBackupSchedule> {
   const response = await getBackupSchedule() as unknown as { data: ApiBackupSchedule };
+  return response.data;
+}
+
+async function fetchBackupDevice(): Promise<ApiBackupDevice> {
+  const response = await getBackupDevice() as unknown as { data: ApiBackupDevice };
   return response.data;
 }
 
@@ -140,6 +148,24 @@ export function useUpdateBackupSchedule() {
       updateBackupSchedule(patch),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: backupKeys.schedule() });
+    },
+  });
+}
+
+export function useBackupDevice() {
+  return useQuery({
+    queryKey: backupKeys.device(),
+    queryFn: fetchBackupDevice,
+    staleTime: 60_000,
+  });
+}
+
+export function useUpdateBackupDevice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => updateBackupDevice(name),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: backupKeys.device() });
     },
   });
 }

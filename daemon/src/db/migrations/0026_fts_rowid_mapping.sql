@@ -68,7 +68,8 @@ INSERT INTO bookmark_fts_rowid (bookmark_id)
 SELECT bookmark_id FROM temp._fts_rowid_rebuild;
 
 -- summary mirrors combineFtsSummary() (daemon/src/lib/fts-summary.ts), with
--- trim() limited to the whitespace JS trim() removes in practice. content
+-- trim() limited to the whitespace JS trim() removes in practice. title falls
+-- back to url like the pipeline (existingTitle ?? url), and content
 -- falls back to title, then url, like the pipeline's failed-extract path.
 INSERT INTO bookmarks_fts (rowid, bookmark_id, title, summary, tags, content)
 SELECT
@@ -87,7 +88,7 @@ SELECT
 FROM (
   SELECT
     b.id AS id,
-    COALESCE(b.title, '') AS title,
+    COALESCE(b.title, b.url, '') AS title,
     trim(COALESCE(b.description, ''), ' ' || char(9, 10, 13)) AS d,
     trim(COALESCE(bc.summary, ''), ' ' || char(9, 10, 13)) AS s,
     COALESCE((
@@ -130,17 +131,20 @@ BEGIN
   INSERT INTO bookmarks_fts (rowid, bookmark_id, title, summary, tags, content)
   VALUES (
     (SELECT fts_rowid FROM bookmark_fts_rowid WHERE bookmark_id = NEW.id),
-    NEW.id, COALESCE(NEW.title, ''), COALESCE(NEW.description, ''), '', ''
+    NEW.id, COALESCE(NEW.title, NEW.url, ''), COALESCE(NEW.description, ''), '', ''
   );
 END;
 
--- Same semantics as 0024: only a real title change touches the FTS row.
+-- As in 0024, only a real change touches the FTS row: a title change, or a
+-- url change while the title is NULL (the indexed title is then the url).
+-- Untitled bookmarks are indexed under their url, like the pipeline
+-- (existingTitle ?? url) and the backfill above.
 CREATE TRIGGER trg_bookmarks_fts_update
-AFTER UPDATE OF title ON bookmarks
-WHEN OLD.title IS NOT NEW.title
+AFTER UPDATE OF title, url ON bookmarks
+WHEN OLD.title IS NOT NEW.title OR (NEW.title IS NULL AND OLD.url IS NOT NEW.url)
 BEGIN
   UPDATE bookmarks_fts
-  SET title = COALESCE(NEW.title, '')
+  SET title = COALESCE(NEW.title, NEW.url, '')
   WHERE rowid = (SELECT fts_rowid FROM bookmark_fts_rowid WHERE bookmark_id = OLD.id);
 END;
 

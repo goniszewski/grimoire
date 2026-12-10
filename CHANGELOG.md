@@ -34,8 +34,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Backup schedules that run more often than hourly, or never, are rejected. An
   unusable saved schedule is reported as an error and replaced by a daily run at
   03:00.
-- Backup retention now deletes only scheduled snapshots. Manual snapshots, older
-  unmarked snapshots and encrypted packages are never pruned.
+- Backup retention now deletes only scheduled snapshots made by this device.
+  Manual snapshots, encrypted packages and other devices' snapshots are never
+  pruned, so several devices can share a synced backup folder (iCloud, Dropbox).
+  Every device sharing a folder must run this version or later; an older version
+  still prunes the whole folder. Scheduled snapshots made before this version
+  count as this device's only in the default backup folder.
+- Each install now has a device ID in `<DATA_DIR>/device.json`, tied to the
+  machine, so a copied data folder on new hardware gets its own ID. Snapshots
+  record a device label instead of the host name ("macOS device a1b2c3" by
+  default). Rename it in Settings; the backup list shows which device made each
+  snapshot.
 - Encrypted backup packages and S3 uploads leave out media above 512 MiB and
   show a warning (`media_omitted`). The database is always included.
 - Filtering by a category now includes the bookmarks in its subcategories, in

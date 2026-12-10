@@ -240,7 +240,33 @@ describe("bookmarks_fts rowid mapping (0026)", () => {
     expectMappingConsistent(db);
   });
 
-  it("rebuilds rows like the pipeline: JS-style trim and title/url content fallback", () => {
+  it("indexes untitled bookmarks under their url in triggers, like the rebuild", () => {
+    const db = makeTestDb();
+    db.run(
+      `INSERT INTO bookmarks (id, url, domain, title) VALUES ('u', 'https://example.com/first', 'example.com', NULL)`
+    );
+    expect(ftsRow(db, "u")[0].title).toBe("https://example.com/first");
+
+    // A url change re-indexes the title only while the title is NULL.
+    db.run("UPDATE bookmarks SET url = 'https://example.com/moved' WHERE id = 'u'");
+    expect(ftsRow(db, "u")[0].title).toBe("https://example.com/moved");
+    db.run("UPDATE bookmarks SET title = 'Named' WHERE id = 'u'");
+    expect(ftsRow(db, "u")[0].title).toBe("Named");
+    db.run("UPDATE bookmarks SET url = 'https://example.com/again' WHERE id = 'u'");
+    expect(ftsRow(db, "u")[0].title).toBe("Named");
+    db.run("UPDATE bookmarks SET title = NULL WHERE id = 'u'");
+    expect(ftsRow(db, "u")[0].title).toBe("https://example.com/again");
+
+    // The startup drift repair builds the same title for the row.
+    const viaTrigger = ftsRow(db, "u")[0].title;
+    db.run("DELETE FROM bookmarks_fts");
+    expect(repairBookmarkFtsDrift(db)).toBe(true);
+    expect(ftsRow(db, "u")[0].title).toBe(viaTrigger);
+    expect(hasBookmarkFtsDrift(db)).toBe(false);
+    expectMappingConsistent(db);
+  });
+
+  it("rebuilds rows like the pipeline: JS-style trim and url fallback for title and content", () => {
     const db = makeDbAt("0025");
     insertBookmark(db, "ws", "Whitespace", "\tdesc\r\n");
     db.run("INSERT INTO bookmark_content (bookmark_id, summary, markdown) VALUES ('ws', ' desc\n', NULL)");
@@ -254,7 +280,11 @@ describe("bookmarks_fts rowid mapping (0026)", () => {
 
     // trim(' desc\n') and trim('\tdesc\r\n') are both 'desc', so the summary is not doubled.
     expect(ftsRow(db, "ws")[0]).toMatchObject({ summary: "desc", content: "Whitespace" });
-    expect(ftsRow(db, "untitled")[0]).toMatchObject({ title: "", content: "https://example.com/untitled" });
+    // An untitled bookmark is indexed under its URL, as the pipeline does (existingTitle ?? url).
+    expect(ftsRow(db, "untitled")[0]).toMatchObject({
+      title: "https://example.com/untitled",
+      content: "https://example.com/untitled",
+    });
     expect(ftsRow(db, "combined")[0]).toMatchObject({ summary: "alpha beta", content: "body" });
     expectMappingConsistent(db);
   });

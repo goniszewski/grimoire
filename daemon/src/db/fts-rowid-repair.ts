@@ -27,8 +27,8 @@ export const NEXT_BOOKMARK_FTS_ROWID_SQL = `(MAX(
  * - a bookmark with several FTS rows loses all of them and, like a bookmark
  *   with none, gets one row built from its current data the way the pipeline
  *   builds it (summary mirrors combineFtsSummary() in lib/fts-summary.ts;
- *   content falls back to title, then url, like the pipeline's failed-extract
- *   path).
+ *   title falls back to url, as in the pipeline; content falls back to title,
+ *   then url, like the pipeline's failed-extract path).
  *
  * New rowids are above every remaining FTS rowid, because every remaining FTS
  * row is in the mapping by then. Run inside a transaction.
@@ -72,7 +72,7 @@ SELECT
 FROM (
   SELECT
     b.id AS id,
-    COALESCE(b.title, '') AS title,
+    COALESCE(b.title, b.url, '') AS title,
     trim(COALESCE(b.description, ''), ' ' || char(9, 10, 13)) AS d,
     trim(COALESCE(bc.summary, ''), ' ' || char(9, 10, 13)) AS s,
     COALESCE((

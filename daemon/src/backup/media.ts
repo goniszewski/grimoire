@@ -57,8 +57,8 @@ async function sha256Of(path: string): Promise<string> {
  * - A file that cannot be read or copied is skipped and counted, so one bad
  *   file never discards the database backup.
  * - A file whose content matches the same path in `previous` (the newest
- *   earlier snapshot and its recorded checksums) is hard-linked instead of
- *   copied; when linking fails (other device, no hard-link support) it is
+ *   earlier snapshot and its recorded checksums) and whose previous copy
+ *   still hashes to that content is hard-linked instead of copied; when linking fails (other device, no hard-link support) it is
  *   copied.
  */
 export async function copyBackupMedia(
@@ -138,6 +138,13 @@ async function linkFromPrevious(
   }
   const sourceHash = await sha256Of(source);
   if (sourceHash !== recordedHash) return false;
+  // The previous file may have changed since its checksum was recorded (a
+  // synced folder, manual edits); link only when its content still matches.
+  try {
+    if ((await sha256Of(previousFile)) !== sourceHash) return false;
+  } catch {
+    return false;
+  }
   try {
     linkSync(previousFile, target);
   } catch {

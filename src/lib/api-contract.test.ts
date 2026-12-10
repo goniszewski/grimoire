@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type {
   BackupDestinationDto,
+  BackupDeviceDto,
   BackupEntryDto,
   BackupVerificationResultDto,
   BackupScheduleDto,
@@ -18,6 +19,7 @@ import type {
 } from "../../daemon/src/api/types";
 import type {
   ApiBackupDestination,
+  ApiBackupDevice,
   ApiBackupEntry,
   ApiBackupVerificationResult,
   ApiBackupSchedule,
@@ -61,6 +63,7 @@ describe("frontend API contract types", () => {
       AssertAssignable<ApiBackupEntry["source"], BackupEntryDto["source"]>,
       AssertAssignable<ApiBackupSchedule["next_run_at"], BackupScheduleDto["next_run_at"]>,
       AssertAssignable<ApiBackupDestination["writable"], BackupDestinationDto["writable"]>,
+      AssertAssignable<ApiBackupDevice, BackupDeviceDto>,
       AssertAssignable<ApiBackupVerificationResult["verified_files"], BackupVerificationResultDto["verified_files"]>,
       AssertAssignable<ApiEncryptedBackupPackageResult["encrypted"], EncryptedBackupPackageResultDto["encrypted"]>,
       AssertAssignable<ApiEncryptedBackupPackageVerificationResult["package_encrypted"], EncryptedBackupPackageVerificationResultDto["package_encrypted"]>,
@@ -68,6 +71,7 @@ describe("frontend API contract types", () => {
       AssertAssignable<ApiRestoreResult["restart_command"], RestoreResultDto["restart_command"]>,
       AssertAssignable<ApiRestoreResult["rollback_instructions"], RestoreResultDto["rollback_instructions"]>,
     ] = [
+      true,
       true,
       true,
       true,

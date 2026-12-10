@@ -3224,6 +3224,97 @@
         "x-grimoire-source-method": "PUT"
       }
     },
+    "/backup/device": {
+      "get": {
+        "tags": [
+          "Backup"
+        ],
+        "summary": "Read this device's backup ID and label.",
+        "operationId": "getBackupDevice",
+        "responses": {
+          "200": {
+            "description": "This device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupDeviceResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-grimoire-source-method": "GET"
+      },
+      "put": {
+        "tags": [
+          "Backup"
+        ],
+        "summary": "Rename this device; the label is recorded in the snapshots it makes.",
+        "operationId": "putBackupDevice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupDevicePatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Renamed device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupDeviceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed or non-object JSON body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid device name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Device name could not be saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "device.json could not be read; this device is using a temporary ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          }
+        },
+        "x-grimoire-source-method": "PUT"
+      }
+    },
     "/backup/destination": {
       "get": {
         "tags": [
@@ -9311,6 +9402,52 @@
         ],
         "additionalProperties": false
       },
+      "BackupDevice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "This device's ID, recorded in the snapshots it makes"
+          },
+          "name": {
+            "type": "string",
+            "description": "This device's label, recorded in the snapshots it makes"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "BackupDevicePatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "New device label; trimmed, 1-64 characters, no control characters",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "BackupDeviceResponse": {
+        "type": "object",
+        "description": "Response data",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BackupDevice"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "additionalProperties": false
+      },
       "BackupDestination": {
         "type": "object",
         "properties": {
@@ -9459,6 +9596,20 @@
               "local",
               "remote"
             ]
+          },
+          "device_id": {
+            "type": "string",
+            "description": "ID of the device that made the snapshot; null for older snapshots and remote entries",
+            "nullable": true
+          },
+          "device_name": {
+            "type": "string",
+            "description": "Label of the device that made the snapshot; null for older snapshots and remote entries",
+            "nullable": true
+          },
+          "is_this_device": {
+            "type": "boolean",
+            "description": "True when this device made the snapshot"
           }
         },
         "required": [
@@ -9467,7 +9618,10 @@
           "size_bytes",
           "bookmark_count",
           "created_at",
-          "source"
+          "source",
+          "device_id",
+          "device_name",
+          "is_this_device"
         ],
         "additionalProperties": false
       },

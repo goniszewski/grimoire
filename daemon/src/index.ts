@@ -14,12 +14,15 @@ import { pruneFinishedJobs } from "./db/job-retention.js";
 import type { IngestJobPayload, ReprocessJobPayload } from "./types/job.js";
 import { join } from "path";
 import { createScheduledBackupTask } from "./backup/scheduled.js";
+import { loadDeviceIdentity } from "./backup/device.js";
 import { BindHostError, resolveBindHost } from "./lib/bind-host.js";
 
 const startTime = new Date();
 
 // --- Initialise components ---
 const db = getDatabase(); // opens DB, runs migrations
+// Create the device ID on first start; backups use it to tell devices apart.
+loadDeviceIdentity(Config.DATA_DIR);
 const queue = new JobQueue(db);
 const worker = new JobWorker(queue);
 // Last-run times of daily tasks persist here so they fire after 24 h of

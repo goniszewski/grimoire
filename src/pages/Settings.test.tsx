@@ -42,6 +42,8 @@ vi.mock("@/hooks/use-backup", () => ({
   useUpdateBackupSchedule: vi.fn(),
   useBackupDestination: vi.fn(),
   useUpdateBackupDestination: vi.fn(),
+  useBackupDevice: vi.fn(),
+  useUpdateBackupDevice: vi.fn(),
   useVerifyBackup: vi.fn(),
   useCreateEncryptedBackupPackage: vi.fn(),
   useVerifyEncryptedBackupPackage: vi.fn(),
@@ -70,6 +72,8 @@ const mockedUseBackupSchedule = backupHooks.useBackupSchedule as unknown as Retu
 const mockedUseUpdateBackupSchedule = backupHooks.useUpdateBackupSchedule as unknown as ReturnType<typeof vi.fn>;
 const mockedUseBackupDestination = backupHooks.useBackupDestination as unknown as ReturnType<typeof vi.fn>;
 const mockedUseUpdateBackupDestination = backupHooks.useUpdateBackupDestination as unknown as ReturnType<typeof vi.fn>;
+const mockedUseBackupDevice = backupHooks.useBackupDevice as unknown as ReturnType<typeof vi.fn>;
+const mockedUseUpdateBackupDevice = backupHooks.useUpdateBackupDevice as unknown as ReturnType<typeof vi.fn>;
 const mockedUseVerifyBackup = backupHooks.useVerifyBackup as unknown as ReturnType<typeof vi.fn>;
 const mockedUseCreateEncryptedBackupPackage = backupHooks.useCreateEncryptedBackupPackage as unknown as ReturnType<typeof vi.fn>;
 const mockedUseVerifyEncryptedBackupPackage = backupHooks.useVerifyEncryptedBackupPackage as unknown as ReturnType<typeof vi.fn>;
@@ -250,6 +254,9 @@ beforeEach(() => {
         bookmark_count: 3,
         created_at: "2026-05-18T10:00:00.000Z",
         source: "local",
+        device_id: "11111111-1111-4111-8111-111111111111",
+        device_name: "this-mac",
+        is_this_device: true,
       },
     ],
   });
@@ -268,6 +275,11 @@ beforeEach(() => {
     isLoading: false,
   });
   mockedUseUpdateBackupDestination.mockReturnValue({ mutate: vi.fn(), isPending: false });
+  mockedUseBackupDevice.mockReturnValue({
+    data: { id: "11111111-1111-4111-8111-111111111111", name: "macOS device 111111" },
+    isLoading: false,
+  });
+  mockedUseUpdateBackupDevice.mockReturnValue({ mutate: vi.fn(), isPending: false });
   mockedUseVerifyBackup.mockReturnValue({ mutate: vi.fn(), isPending: false });
   mockedUseCreateEncryptedBackupPackage.mockReturnValue({ mutate: vi.fn(), isPending: false });
   mockedUseVerifyEncryptedBackupPackage.mockReturnValue({ mutate: vi.fn(), isPending: false });
@@ -427,6 +439,68 @@ describe("Settings backup verification", () => {
     expect(
       await screen.findByText(/Backup destination, schedule and S3 settings on this device are kept\./)
     ).toBeInTheDocument();
+  });
+
+  it("labels which device made each backup", async () => {
+    const base = { size_bytes: 2048, bookmark_count: 3, source: "local" as const };
+    mockedUseBackupList.mockReturnValue({
+      data: [
+        {
+          ...base,
+          name: "2026-05-18T10-00-00-000Z-11111111",
+          path: "/tmp/backups/2026-05-18T10-00-00-000Z-11111111",
+          created_at: "2026-05-18T10:00:00.000Z",
+          device_id: "11111111-1111-4111-8111-111111111111",
+          device_name: "this-mac",
+          is_this_device: true,
+        },
+        {
+          ...base,
+          name: "2026-05-17T10-00-00-000Z-22222222",
+          path: "/tmp/backups/2026-05-17T10-00-00-000Z-22222222",
+          created_at: "2026-05-17T10:00:00.000Z",
+          device_id: "22222222-2222-4222-8222-222222222222",
+          device_name: "office-laptop",
+          is_this_device: false,
+        },
+        {
+          ...base,
+          name: "2026-05-16T10-00-00-000Z",
+          path: "/tmp/backups/2026-05-16T10-00-00-000Z",
+          created_at: "2026-05-16T10:00:00.000Z",
+          device_id: null,
+          device_name: null,
+          is_this_device: false,
+        },
+      ],
+    });
+
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    await screen.findByText("Recent backups");
+    expect(screen.getByText("This device")).toBeInTheDocument();
+    expect(screen.getByText("office-laptop")).toBeInTheDocument();
+    expect(screen.getByText("Unknown device")).toBeInTheDocument();
+    expect(screen.queryByText("this-mac")).not.toBeInTheDocument();
+  });
+
+  it("shows this device's name and renames it with a trimmed name", async () => {
+    const mutate = vi.fn();
+    mockedUseUpdateBackupDevice.mockReturnValue({ mutate, isPending: false });
+
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    expect(await screen.findByText("macOS device 111111")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Rename this device" }));
+    const input = screen.getByLabelText("This device");
+    expect(input).toHaveValue("macOS device 111111");
+
+    fireEvent.change(input, { target: { value: "   " } });
+    expect(screen.getByRole("button", { name: "Save device name" })).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: "  Office laptop  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save device name" }));
+    expect(mutate).toHaveBeenCalledWith("Office laptop", expect.any(Object));
   });
 
   it("offers a verify action for local backup rows", async () => {

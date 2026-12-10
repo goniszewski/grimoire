@@ -2082,6 +2082,51 @@ curl -X PUT http://127.0.0.1:3210/backup/schedule \
   -d '{"enabled":true,"cron":"0 3 * * *","retention_count":10}'
 ```
 
+#### GET /backup/device
+
+Read this device's backup ID and label.
+
+Responses:
+
+| Status | Content type | Schema | Description |
+|---|---|---|---|
+| `200` | application/json | `BackupDeviceResponse` | This device |
+
+#### PUT /backup/device
+
+Rename this device; the label is recorded in the snapshots it makes.
+
+Request body:
+
+- Content type: `application/json`
+- Schema: `BackupDevicePatch`
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `name` | string | yes | New device label; trimmed, 1-64 characters, no control characters |
+
+Responses:
+
+| Status | Content type | Schema | Description |
+|---|---|---|---|
+| `200` | application/json | `BackupDeviceResponse` | Renamed device |
+| `400` | application/json | `LegacyError` | Malformed or non-object JSON body |
+| `422` | application/json | `LegacyError` | Invalid device name |
+| `500` | application/json | `LegacyError` | Device name could not be saved |
+| `503` | application/json | `LegacyError` | device.json could not be read; this device is using a temporary ID |
+
+Examples:
+
+**Rename this device**
+
+Request:
+
+```bash
+curl -X PUT http://127.0.0.1:3210/backup/device \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Office laptop"}'
+```
+
 #### GET /backup/destination
 
 Read the effective backup directory and writability.
@@ -4674,6 +4719,29 @@ Response data
 | `data.next_run_at` | string \| null | yes | Next scheduled run timestamp |
 | `data.error` | string | no | Present when the saved cron cannot be used (unsupported, never fires, or more often than hourly); backups then run daily at 03:00 local time and next_run_at reflects that |
 
+### BackupDevice
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `id` | string | yes | This device's ID, recorded in the snapshots it makes |
+| `name` | string | yes | This device's label, recorded in the snapshots it makes |
+
+### BackupDevicePatch
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `name` | string | yes | New device label; trimmed, 1-64 characters, no control characters |
+
+### BackupDeviceResponse
+
+Response data
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `data` | BackupDevice | yes |  |
+| `data.id` | string | yes | This device's ID, recorded in the snapshots it makes |
+| `data.name` | string | yes | This device's label, recorded in the snapshots it makes |
+
 ### BackupDestination
 
 | Field | Type | Required | Description |
@@ -4729,6 +4797,9 @@ Response data
 | `bookmark_count` | integer | yes | Bookmarks included |
 | `created_at` | string | yes | Creation timestamp |
 | `source` | "local" \| "remote" | yes | Backup source |
+| `device_id` | string \| null | yes | ID of the device that made the snapshot; null for older snapshots and remote entries |
+| `device_name` | string \| null | yes | Label of the device that made the snapshot; null for older snapshots and remote entries |
+| `is_this_device` | boolean | yes | True when this device made the snapshot |
 
 ### BackupListResponse
 

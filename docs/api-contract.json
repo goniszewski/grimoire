@@ -4681,6 +4681,52 @@
       "additionalProperties": false,
       "description": "Response data"
     },
+    "BackupDevice": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "This device's ID, recorded in the snapshots it makes"
+        },
+        "name": {
+          "type": "string",
+          "description": "This device's label, recorded in the snapshots it makes"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "BackupDevicePatch": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "New device label; trimmed, 1-64 characters, no control characters",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "BackupDeviceResponse": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "ref": "BackupDevice"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "Response data"
+    },
     "BackupDestination": {
       "type": "object",
       "properties": {
@@ -4830,6 +4876,20 @@
             "local",
             "remote"
           ]
+        },
+        "device_id": {
+          "type": "string",
+          "description": "ID of the device that made the snapshot; null for older snapshots and remote entries",
+          "nullable": true
+        },
+        "device_name": {
+          "type": "string",
+          "description": "Label of the device that made the snapshot; null for older snapshots and remote entries",
+          "nullable": true
+        },
+        "is_this_device": {
+          "type": "boolean",
+          "description": "True when this device made the snapshot"
         }
       },
       "required": [
@@ -4838,7 +4898,10 @@
         "size_bytes",
         "bookmark_count",
         "created_at",
-        "source"
+        "source",
+        "device_id",
+        "device_name",
+        "is_this_device"
       ],
       "additionalProperties": false
     },
@@ -9289,6 +9352,78 @@
         {
           "title": "Update backup schedule",
           "request": "curl -X PUT http://127.0.0.1:3210/backup/schedule \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"enabled\":true,\"cron\":\"0 3 * * *\",\"retention_count\":10}'"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/backup/device",
+      "tag": "Backup",
+      "summary": "Read this device's backup ID and label.",
+      "responses": {
+        "200": {
+          "description": "This device",
+          "contentType": "application/json",
+          "schema": {
+            "ref": "BackupDeviceResponse"
+          }
+        }
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/backup/device",
+      "tag": "Backup",
+      "summary": "Rename this device; the label is recorded in the snapshots it makes.",
+      "request": {
+        "body": {
+          "contentType": "application/json",
+          "schema": {
+            "ref": "BackupDevicePatch"
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Renamed device",
+          "contentType": "application/json",
+          "schema": {
+            "ref": "BackupDeviceResponse"
+          }
+        },
+        "400": {
+          "description": "Malformed or non-object JSON body",
+          "contentType": "application/json",
+          "schema": {
+            "ref": "LegacyError"
+          }
+        },
+        "422": {
+          "description": "Invalid device name",
+          "contentType": "application/json",
+          "schema": {
+            "ref": "LegacyError"
+          }
+        },
+        "500": {
+          "description": "Device name could not be saved",
+          "contentType": "application/json",
+          "schema": {
+            "ref": "LegacyError"
+          }
+        },
+        "503": {
+          "description": "device.json could not be read; this device is using a temporary ID",
+          "contentType": "application/json",
+          "schema": {
+            "ref": "LegacyError"
+          }
+        }
+      },
+      "examples": [
+        {
+          "title": "Rename this device",
+          "request": "curl -X PUT http://127.0.0.1:3210/backup/device \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"name\":\"Office laptop\"}'"
         }
       ]
     },

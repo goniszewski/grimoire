@@ -1396,6 +1396,23 @@ const schemas = {
     retention_count: integerSchema("Number of scheduled snapshots to retain; manual snapshots and encrypted packages are never pruned", { minimum: 1 }),
   }),
   BackupScheduleResponse: envelope(ref("BackupSchedule")),
+  BackupDevice: objectSchema(
+    {
+      id: stringSchema("This device's ID, recorded in the snapshots it makes"),
+      name: stringSchema("This device's label, recorded in the snapshots it makes"),
+    },
+    ["id", "name"]
+  ),
+  BackupDevicePatch: objectSchema(
+    {
+      name: stringSchema("New device label; trimmed, 1-64 characters, no control characters", {
+        minLength: 1,
+        maxLength: 64,
+      }),
+    },
+    ["name"]
+  ),
+  BackupDeviceResponse: envelope(ref("BackupDevice")),
   BackupDestination: objectSchema(
     {
       path: stringSchema("Effective backup directory"),
@@ -1443,8 +1460,15 @@ const schemas = {
       bookmark_count: integerSchema("Bookmarks included", { minimum: 0 }),
       created_at: stringSchema("Creation timestamp", { format: "date-time" }),
       source: stringSchema("Backup source", { enum: ["local", "remote"] }),
+      device_id: nullable(
+        stringSchema("ID of the device that made the snapshot; null for older snapshots and remote entries")
+      ),
+      device_name: nullable(
+        stringSchema("Label of the device that made the snapshot; null for older snapshots and remote entries")
+      ),
+      is_this_device: booleanSchema("True when this device made the snapshot"),
     },
-    ["name", "path", "size_bytes", "bookmark_count", "created_at", "source"]
+    ["name", "path", "size_bytes", "bookmark_count", "created_at", "source", "device_id", "device_name", "is_this_device"]
   ),
   BackupListResponse: envelope(arrayOf(ref("BackupEntry"), "Backup entries")),
   BackupVerifyRequest: objectSchema(
@@ -3215,6 +3239,34 @@ export const apiContract = {
           title: "Update backup schedule",
           request:
             'curl -X PUT http://127.0.0.1:3210/backup/schedule \\\n  -H "Content-Type: application/json" \\\n  -d \'{"enabled":true,"cron":"0 3 * * *","retention_count":10}\'',
+        },
+      ],
+    },
+    {
+      method: "GET",
+      path: "/backup/device",
+      tag: "Backup",
+      summary: "Read this device's backup ID and label.",
+      responses: { "200": jsonResponse("This device", ref("BackupDeviceResponse")) },
+    },
+    {
+      method: "PUT",
+      path: "/backup/device",
+      tag: "Backup",
+      summary: "Rename this device; the label is recorded in the snapshots it makes.",
+      request: { body: { contentType: "application/json", schema: ref("BackupDevicePatch") } },
+      responses: {
+        "200": jsonResponse("Renamed device", ref("BackupDeviceResponse")),
+        "400": legacyErrorResponse("Malformed or non-object JSON body"),
+        "422": legacyErrorResponse("Invalid device name"),
+        "500": legacyErrorResponse("Device name could not be saved"),
+        "503": legacyErrorResponse("device.json could not be read; this device is using a temporary ID"),
+      },
+      examples: [
+        {
+          title: "Rename this device",
+          request:
+            'curl -X PUT http://127.0.0.1:3210/backup/device \\\n  -H "Content-Type: application/json" \\\n  -d \'{"name":"Office laptop"}\'',
         },
       ],
     },

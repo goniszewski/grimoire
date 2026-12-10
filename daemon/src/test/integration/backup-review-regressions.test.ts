@@ -20,6 +20,7 @@ import {
 } from "../../routes/backup.js";
 import { createEncryptedBackupPackage, extractEncryptedBackupPackage } from "../../backup/package.js";
 import { createScheduledBackupTask } from "../../backup/scheduled.js";
+import { loadDeviceIdentity } from "../../backup/device.js";
 import { releaseBackupLock, tryAcquireBackupLock } from "../../backup/lock.js";
 import { backupCronError, effectiveBackupCron, FALLBACK_BACKUP_CRON } from "../../lib/cron.js";
 import { runMigrations } from "../../db/migrations.js";
@@ -102,7 +103,7 @@ describe("backup review regressions", () => {
       await Bun.sleep(5);
     }
 
-    expect(applyRetentionPolicy(backupsDir, 1)).toBe(2);
+    expect(applyRetentionPolicy(backupsDir, 1, { deviceId: loadDeviceIdentity(dataDir).id })).toBe(2);
     expect(existsSync(manual.path)).toBe(true);
     expect(existsSync(pkgPath)).toBe(true);
     expect(existsSync(scheduled[2])).toBe(true);
@@ -232,6 +233,19 @@ describe("backup review regressions", () => {
     // Deleting the older snapshot leaves the linked file intact.
     rmSync(first.path, { recursive: true, force: true });
     expect(readFileSync(join(second.path, same), "utf8")).toBe("unchanged");
+  });
+
+  it("copies media instead of linking when the previous snapshot's file changed at the same size", async () => {
+    const media = addMedia(db, dataDir, "same-size.png", "original");
+    const first = await createBackupSnapshot(db, backupsDir, { dataDir });
+    await Bun.sleep(5);
+    // Same size, different bytes: the recorded checksum no longer describes the file.
+    rmSync(join(first.path, media));
+    writeFileSync(join(first.path, media), "tampered");
+
+    const second = await createBackupSnapshot(db, backupsDir, { dataDir });
+    expect(statSync(join(second.path, media)).ino).not.toBe(statSync(join(first.path, media)).ino);
+    expect(readFileSync(join(second.path, media), "utf8")).toBe("original");
   });
 
   // Issue 4: encrypted package media cap.

@@ -2,8 +2,9 @@
  * Scheduled backup task.
  *
  * The scheduler ticks this every minute. A backup is due when the cron
- * expression has an occurrence after the newest existing backup (manual or
- * scheduled) that is not in the future. Deriving the last run from the backup
+ * expression has an occurrence after this device's newest backup (manual or
+ * scheduled) that is not in the future. Snapshots made by other devices that
+ * share the destination are ignored. Deriving the last run from the backup
  * folder means the schedule survives daemon restarts and laptop sleep: an
  * occurrence missed while the daemon was down is caught up on the next tick.
  *
@@ -18,10 +19,12 @@ import { settingsManager } from "../settings.js";
 import {
   applyRetentionPolicy,
   createBackupWithRemote,
+  isDefaultBackupsDir,
   latestBackupCreatedAt,
   resolveBackupsDir,
 } from "../routes/backup.js";
 import { releaseBackupLock, tryAcquireBackupLock } from "./lock.js";
+import { loadDeviceIdentity } from "./device.js";
 
 /** After a failed attempt, wait this long before retrying a due backup. */
 export const SCHEDULED_BACKUP_RETRY_MS = 60 * 60_000;
@@ -64,7 +67,10 @@ export function createScheduledBackupTask(options: {
     if (!tryAcquireBackupLock()) return "busy";
     try {
       const dir = resolveBackupsDir(options.dataDir);
-      if (!isBackupDue(cron, latestBackupCreatedAt(dir), current)) return "not_due";
+      const device = loadDeviceIdentity(options.dataDir);
+      // Untagged snapshots in the default folder were made by this data directory.
+      const scope = { deviceId: device.id, claimUntagged: isDefaultBackupsDir(dir, options.dataDir) };
+      if (!isBackupDue(cron, latestBackupCreatedAt(dir, scope), current)) return "not_due";
 
       const result = await createBackupWithRemote(options.db, dir, {
         dataDir: options.dataDir,
@@ -73,8 +79,13 @@ export function createScheduledBackupTask(options: {
       if (result.remote_error) {
         log.warn("Scheduled backup: remote upload failed", { error: result.remote_error });
       }
-      const deleted = applyRetentionPolicy(dir, schedule.retention_count);
-      if (deleted > 0) log.info("Backup snapshot: retention applied", { deleted });
+      if (device.persisted) {
+        const deleted = applyRetentionPolicy(dir, schedule.retention_count, scope);
+        if (deleted > 0) log.info("Backup snapshot: retention applied", { deleted });
+      } else {
+        // A temporary ID cannot tell this device's snapshots apart reliably.
+        log.error("Scheduled backup: retention skipped because device.json is not available");
+      }
       lastFailureAt = null;
       return "created";
     } catch (err) {

@@ -5,6 +5,7 @@ import { join } from "path";
 import { tmpdir } from "os";
 import { createBackupRoute, applyRetentionPolicy, createBackupSnapshot } from "../../routes/backup.js";
 import { runMigrations } from "../../db/migrations.js";
+import { loadDeviceIdentity } from "../../backup/device.js";
 import { isValidCron, nextCronRunAt } from "../../lib/cron.js";
 import { settingsManager } from "../../settings.js";
 
@@ -136,11 +137,11 @@ describe("applyRetentionPolicy", () => {
   it("deletes oldest backups beyond retention count", async () => {
     // Create 4 snapshots with small delays to get distinct timestamps
     for (let i = 0; i < 4; i++) {
-      await createBackupSnapshot(db, backupsDir, { trigger: "scheduled" });
+      await createBackupSnapshot(db, backupsDir, { dataDir: tmpDir, trigger: "scheduled" });
       await Bun.sleep(5);
     }
 
-    const deleted = applyRetentionPolicy(backupsDir, 2);
+    const deleted = applyRetentionPolicy(backupsDir, 2, { deviceId: loadDeviceIdentity(tmpDir).id });
     expect(deleted).toBe(2);
 
     // Only 2 remain
@@ -152,20 +153,20 @@ describe("applyRetentionPolicy", () => {
   });
 
   it("does nothing when backups are within retention count", async () => {
-    await createBackupSnapshot(db, backupsDir);
-    await createBackupSnapshot(db, backupsDir);
+    await createBackupSnapshot(db, backupsDir, { dataDir: tmpDir });
+    await createBackupSnapshot(db, backupsDir, { dataDir: tmpDir });
 
-    const deleted = applyRetentionPolicy(backupsDir, 5);
+    const deleted = applyRetentionPolicy(backupsDir, 5, { deviceId: loadDeviceIdentity(tmpDir).id });
     expect(deleted).toBe(0);
   });
 
   it("deletes all but one when retention_count is 1", async () => {
     for (let i = 0; i < 3; i++) {
-      await createBackupSnapshot(db, backupsDir, { trigger: "scheduled" });
+      await createBackupSnapshot(db, backupsDir, { dataDir: tmpDir, trigger: "scheduled" });
       await Bun.sleep(5);
     }
 
-    const deleted = applyRetentionPolicy(backupsDir, 1);
+    const deleted = applyRetentionPolicy(backupsDir, 1, { deviceId: loadDeviceIdentity(tmpDir).id });
     expect(deleted).toBe(2);
   });
 });
