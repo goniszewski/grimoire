@@ -35,6 +35,16 @@ describe("grimoire backup create with a failed S3 upload", () => {
     expect(stderr.join("\n")).toContain("S3 upload failed: Remote upload failed: AccessDenied");
   });
 
+  it("prints the remote error as one line without control characters", async () => {
+    const { stderr } = await runCreate(
+      { ...LOCAL_RESULT, remote_error: "Denied\r\nFAKE: ok\u001b[2J\u0007" },
+      []
+    );
+    expect(stderr).toEqual([
+      "Warning: backup saved locally, but the S3 upload failed: Denied FAKE: ok[2J",
+    ]);
+  });
+
   it("keeps the JSON output parseable and still exits non-zero", async () => {
     const { code, stdout, stderr } = await runCreate(
       { ...LOCAL_RESULT, remote_error: "Remote upload failed: timeout" },

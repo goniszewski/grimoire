@@ -99,7 +99,7 @@ function isContainer(): boolean {
 
 function macPlatformUuid(): string | null {
   try {
-    const out = spawnSync("ioreg", ["-rd1", "-c", "IOPlatformExpertDevice"], {
+    const out = spawnSync("/usr/sbin/ioreg", ["-rd1", "-c", "IOPlatformExpertDevice"], {
       encoding: "utf8",
       timeout: 5_000,
     });

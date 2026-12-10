@@ -4,7 +4,7 @@ All notable changes to Grimoire will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [1.6.0] - Unreleased
+## [1.6.0] - 2026-12-10
 
 ### Added
 - Requesty is available as an AI provider in Settings, with its own API key,

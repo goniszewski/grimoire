@@ -954,7 +954,9 @@ async function handleBackupCommand(args: string[], io: CliRuntime): Promise<numb
     else printCreateResult(io, result);
     if (result.remote_error) {
       // The local backup exists, but the configured offsite copy is missing.
-      io.stderr(`Warning: backup saved locally, but the S3 upload failed: ${result.remote_error}`);
+      // The message comes from the remote store; keep it to one line of plain text.
+      const remoteError = String(result.remote_error).replace(/[\r\n]+/g, " ").replace(/\p{Cc}/gu, "");
+      io.stderr(`Warning: backup saved locally, but the S3 upload failed: ${remoteError}`);
       return 1;
     }
     return 0;
