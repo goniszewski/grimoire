@@ -34,6 +34,10 @@ vi.mock("./BookmarkDetailContent", () => ({
     <div data-testid="detail-content">
       <span>{bookmark.content?.markdown ?? "no detail content"}</span>
       <span>{bookmark.media?.screenshot?.url ?? "no media"}</span>
+      <span data-testid="detail-tags">{bookmark.tags.join(",")}</span>
+      <span data-testid="detail-category">{bookmark.category}</span>
+      <span data-testid="detail-pinned">{bookmark.is_pinned ? "pinned" : "not pinned"}</span>
+      <span data-testid="detail-notes">{bookmark.notes ?? ""}</span>
     </div>
   ),
 }));
@@ -237,5 +241,58 @@ describe("BookmarkDetail", () => {
     const status = screen.getByTestId("detail-pipeline-status");
     const content = screen.getByTestId("detail-content");
     expect(status.compareDocumentPosition(content) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows the fresh per-id record over a stale snapshot (palette, Related, share link)", async () => {
+    const getBookmarkMock = vi.spyOn(api, "getBookmark") as unknown as {
+      mockResolvedValue: (value: unknown) => void;
+    };
+    getBookmarkMock.mockResolvedValue({
+      data: {
+        id: "bm-1",
+        url: "https://example.com/article",
+        domain: "example.com",
+        title: "Test Article",
+        description: null,
+        status: "indexed",
+        category_id: "cat-2",
+        favicon_url: null,
+        screenshot_url: null,
+        is_pinned: 1,
+        is_archived: 0,
+        is_trashed: 0,
+        trashed_at: null,
+        read_later: 0,
+        read_at: null,
+        opened_count: 0,
+        last_opened_at: null,
+        notes: "Saved note",
+        created_at: "2024-01-15T10:00:00Z",
+        updated_at: "2024-01-16T10:00:00Z",
+        tags: ["typescript", "added"],
+        content: null,
+        media: null,
+      },
+    });
+
+    renderWithQueryClient(
+      <BookmarkDetail
+        bookmark={makeBookmark({ category: "Uncategorized", category_id: "cat-2", notes: null })}
+        open
+        onOpenChange={vi.fn()}
+        onUpdateTags={vi.fn()}
+        onUpdateCategory={vi.fn()}
+        onUpdateField={vi.fn()}
+        onUpdateNotes={vi.fn()}
+        relatedBookmarks={[]}
+        onSelectRelated={vi.fn()}
+        categories={[{ id: "cat-2", name: "Research" }]}
+      />
+    );
+
+    await waitFor(() => expect(screen.getByTestId("detail-tags")).toHaveTextContent("typescript,added"));
+    expect(screen.getByTestId("detail-category")).toHaveTextContent("Research");
+    expect(screen.getByTestId("detail-pinned")).toHaveTextContent("pinned");
+    expect(screen.getByTestId("detail-notes")).toHaveTextContent("Saved note");
   });
 });

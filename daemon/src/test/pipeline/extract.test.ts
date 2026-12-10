@@ -178,3 +178,34 @@ describe("extractContent", () => {
     expect(result.wordCount).toBeGreaterThan(0);
   });
 });
+
+describe("extractWithReadability robustness", () => {
+  it("keeps the whole content div even when it contains nested divs", () => {
+    const body = "word ".repeat(200);
+    const html = `<html><body><div class="post-content"><div class="hero">Hero caption</div><p>${body}</p></div></body></html>`;
+    const result = extractWithReadability(html, html);
+    expect(result.markdown).toContain("Hero caption");
+    expect(result.wordCount).toBeGreaterThanOrEqual(200);
+  });
+
+  it("decodes numeric and named HTML entities", () => {
+    const html = "<article><p>It&#8217;s a &mdash; test &#x27;q&#x27; &rsquo; caf&eacute;</p></article>";
+    const result = extractWithReadability(html, html);
+    expect(result.markdown).toBe("It’s a — test 'q' ’ café");
+  });
+
+  it("converts large documents with unclosed list items in linear time", () => {
+    const html = `<html><body><ul>${"<li>item text here ".repeat(50_000)}</ul></body></html>`;
+    const started = performance.now();
+    const result = extractWithReadability(html, html);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(result.markdown?.startsWith("- item text here")).toBe(true);
+  });
+
+  it("does not drop content because a wrapper class merely contains 'ad-'", () => {
+    const html = `<html><body><div class="thread-list"><p>Keep this thread text</p></div><div class="cookie-banner">Accept cookies</div></body></html>`;
+    const result = extractWithReadability(html, html);
+    expect(result.markdown).toContain("Keep this thread text");
+    expect(result.markdown).not.toContain("Accept cookies");
+  });
+});

@@ -47,6 +47,7 @@ class Grimoire < Formula
       export DATA_DIR="${DATA_DIR:-#{var}/little-imp}"
       export NODE_ENV="${NODE_ENV:-production}"
       export LOG_FORMAT="${LOG_FORMAT:-json}"
+      export LITTLEIMP_PACKAGE_MANAGER="homebrew"
       mkdir -p "${DATA_DIR}/logs"
       cd "#{opt_libexec}/daemon"
       exec "#{bun}" run "#{opt_libexec}/daemon/src/index.ts"

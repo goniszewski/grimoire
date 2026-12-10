@@ -39,6 +39,15 @@ function cheaperInferenceSettings(prefix: "backup" | "current") {
   };
 }
 
+// Shared fixture for the Requesty provider block in settings payloads.
+function requestySettings(prefix: "backup" | "current") {
+  return {
+    api_key: `${prefix}-requesty-secret`,
+    base_url: "https://router.requesty.ai/v1",
+    model: "openai/gpt-4o-mini",
+  };
+}
+
 // Shared fixture for the LiteLLM proxy block: the key is a proxy virtual key.
 function litellmSettings(prefix: "backup" | "current") {
   return { api_key: `${prefix}-litellm-virtual-key`, base_url: "https://litellm.backup.example", model: `${prefix}-proxy-alias` };
@@ -201,6 +210,7 @@ describe("Backup API", () => {
           model: "deepseek-v4-flash",
         },
         cheaperinference: cheaperInferenceSettings("backup"),
+        requesty: requestySettings("backup"),
         litellm: litellmSettings("backup"),
         embeddings: {
           provider: "openai_compatible",
@@ -807,7 +817,12 @@ describe("Backup API", () => {
   });
 
   it("POST /restore closes the live database handle until restart", async () => {
-    const localOnlyApp = createBackupRoute({ db, dbPath, dataDir, s3Config: EMPTY_S3_CONFIG });
+    // Background work is told to stop while the handle is still open.
+    const dbOpenAtNotice: boolean[] = [];
+    const onDatabaseClose = () => {
+      dbOpenAtNotice.push((() => { try { db.query("SELECT 1").get(); return true; } catch { return false; } })());
+    };
+    const localOnlyApp = createBackupRoute({ db, dbPath, dataDir, s3Config: EMPTY_S3_CONFIG, onDatabaseClose });
     const backupRes = await localOnlyApp.request("/backup", { method: "POST" });
     const { path: backupPath } = await backupRes.json() as { path: string };
     const backupName = backupPath.split("/").at(-1)!;
@@ -820,6 +835,7 @@ describe("Backup API", () => {
     expect(res.status).toBe(200);
 
     expect(() => db.exec("CREATE TABLE _write_after_restore (id INTEGER PRIMARY KEY)")).toThrow();
+    expect(dbOpenAtNotice).toEqual([true]);
   });
 
   it("POST /restore refuses a backup without checksums", async () => {
@@ -931,6 +947,7 @@ describe("Backup API", () => {
           model: "deepseek-v4-flash",
         },
         cheaperinference: cheaperInferenceSettings("backup"),
+        requesty: requestySettings("backup"),
         litellm: litellmSettings("backup"),
         embeddings: {
           provider: "openai_compatible",
@@ -987,6 +1004,7 @@ describe("Backup API", () => {
           model: "deepseek-current",
         },
         cheaperinference: cheaperInferenceSettings("current"),
+        requesty: requestySettings("current"),
         litellm: litellmSettings("current"),
         embeddings: {
           provider: "openai",
@@ -1038,15 +1056,17 @@ describe("Backup API", () => {
     expect(restored.ai.embeddings.model).toBe("nomic-embed-text");
     expect(restored.ai.embeddings.openai_compatible.model).toBe("custom-backup-embed");
     expect(restored.ai.embeddings.openai_compatible.api_key).toBe("current-embedding-secret");
+    // This device's backup schedule and S3 connection are kept on restore.
     expect(restored.backup.schedule).toEqual({
-      enabled: true,
-      cron: "30 4 * * *",
-      retention_count: 12,
+      enabled: false,
+      cron: "0 1 * * *",
+      retention_count: 3,
     });
     expect(restored.backup.s3.access_key).toBe("current-access");
     expect(restored.backup.s3.secret_key).toBe("current-secret-key");
-    expect(restored.backup.s3.bucket).toBe("backup-bucket");
-    expect(restored.backup.s3.prefix).toBe("backup-prefix/");
+    expect(restored.backup.s3.bucket).toBe("current-bucket");
+    expect(restored.backup.s3.prefix).toBe("current-prefix/");
+    expect(restored.backup.s3.endpoint).toBe("");
   });
 
   it("POST /restore returns 422 when name field is missing", async () => {

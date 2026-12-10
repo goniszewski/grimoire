@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef } from "react";
-import { checkForUpdates } from "@/lib/api";
+import { checkForUpdates, getDaemonVersion } from "@/lib/api";
 import { isDemoMode } from "@/demo/enabled";
 
 const STORAGE_KEY_LAST_CHECK = "littleimp_update_last_check_ms";
+// Last successful result, so remounts within the debounce window keep the banner.
+const STORAGE_KEY_LAST_RESULT = "littleimp_update_last_result";
 const STORAGE_KEY_DISMISSED_VERSION = "littleimp_update_dismissed_version";
 const DEBOUNCE_MS = 6 * 60 * 60 * 1000; // 6 hours
 
@@ -33,6 +35,17 @@ interface UseUpdateCheckResult {
   dismiss: () => void;
 }
 
+function readStoredResult(): UpdateCheckResult | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_LAST_RESULT);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as UpdateCheckResult | null;
+    return parsed && typeof parsed === "object" && typeof parsed.update_available === "boolean" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function useUpdateCheck(): UseUpdateCheckResult {
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
   const [loading, setLoading] = useState(!isDemoMode);
@@ -54,39 +67,63 @@ export function useUpdateCheck(): UseUpdateCheckResult {
       return;
     }
 
-    // Check debounce: skip if we checked within the last 6 hours
-    try {
-      const lastCheck = localStorage.getItem(STORAGE_KEY_LAST_CHECK);
-      if (lastCheck) {
-        const elapsed = Date.now() - Number(lastCheck);
-        if (elapsed < DEBOUNCE_MS) {
+    const runCheck = () => {
+      setLoading(true);
+      void checkForUpdates()
+        .then((json) => {
+          setResult(json.data ?? null);
+          try {
+            localStorage.setItem(STORAGE_KEY_LAST_RESULT, JSON.stringify(json.data ?? null));
+            localStorage.setItem(STORAGE_KEY_LAST_CHECK, String(Date.now()));
+          } catch {
+            // non-critical
+          }
+        })
+        .catch(() => {
+          // Daemon unreachable or error — silently ignore, never show banner
+          setResult(null);
+        })
+        .finally(() => {
           setLoading(false);
           fetchedRef.current = true;
-          return;
-        }
-      }
+        });
+    };
+
+    // Check debounce: skip if we checked within the last 6 hours
+    let withinDebounce = false;
+    try {
+      const lastCheck = localStorage.getItem(STORAGE_KEY_LAST_CHECK);
+      withinDebounce = !!lastCheck && Date.now() - Number(lastCheck) < DEBOUNCE_MS;
     } catch {
       // localStorage unavailable — proceed with the check
     }
+    if (!withinDebounce) {
+      runCheck();
+      return;
+    }
 
-    setLoading(true);
-    void checkForUpdates()
-      .then((json) => {
-        setResult(json.data ?? null);
-        try {
-          localStorage.setItem(STORAGE_KEY_LAST_CHECK, String(Date.now()));
-        } catch {
-          // non-critical
-        }
-      })
-      .catch(() => {
-        // Daemon unreachable or error — silently ignore, never show banner
-        setResult(null);
-      })
-      .finally(() => {
+    const stored = readStoredResult();
+    if (!stored) {
+      setLoading(false);
+      fetchedRef.current = true;
+      return;
+    }
+    // The stored result is only valid for the version that produced it: after an
+    // upgrade it would still offer the release that is now installed.
+    void getDaemonVersion().then((runningVersion) => {
+      if (runningVersion !== null && runningVersion === stored.current_version) {
+        setResult(stored);
         setLoading(false);
         fetchedRef.current = true;
-      });
+        return;
+      }
+      try {
+        localStorage.removeItem(STORAGE_KEY_LAST_RESULT);
+      } catch {
+        // non-critical
+      }
+      runCheck();
+    });
   }, []);
 
   const updateAvailable = result?.update_available === true;

@@ -191,3 +191,21 @@ describe("Tags page", () => {
     );
   });
 });
+
+describe("Tags page — saved library filter", () => {
+  it("rewrites a saved library tag filter when the tag is renamed", async () => {
+    localStorage.setItem("little-imp-library-view-preferences", JSON.stringify({ selectedTag: "typescript" }));
+    mockedListTags.mockResolvedValue({ data: [makeTag({ bookmark_count: 3 })] });
+    mockedUpdateTag.mockResolvedValue({ data: makeTag({ name: "react-query" }) });
+
+    renderTagsPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit typescript tag" }));
+    fireEvent.change(screen.getByLabelText("New tag name"), { target: { value: "react-query" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save tag" }));
+
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem("little-imp-library-view-preferences")!).selectedTag).toBe("react-query")
+    );
+    localStorage.clear();
+  });
+});

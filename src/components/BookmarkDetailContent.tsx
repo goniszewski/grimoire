@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useDraftAutosave } from "@/hooks/use-draft-autosave";
 import { clearDraft, editDraftKey, isStringDraft, loadDraft } from "@/lib/draft-storage";
 import { UIBookmark as Bookmark } from "@/hooks/use-bookmarks";
@@ -13,11 +13,13 @@ import { openBookmarkExternal, recordBookmarkOpenExternal, type RecordedOpenMetr
 import { isSafeExternalBookmarkUrl } from "@/lib/safe-url";
 import { format } from "date-fns";
 import ReactMarkdown, { type Components } from "react-markdown";
+import { parseTagInput } from "./tag-input";
 
 interface BookmarkDetailContentProps {
   bookmark: Bookmark;
   onUpdateTags: (id: string, tags: string[]) => void;
-  onUpdateCategory: (id: string, category: string) => void;
+  /** Resolves to false when the category could not be resolved or saved. */
+  onUpdateCategory: (id: string, category: string) => Promise<boolean> | boolean | void;
   onUpdateNotes: (id: string, notes: string | null) => Promise<void> | void;
   onPin?: (id: string, callbacks: { onSuccess: () => void; onError: () => void }) => void;
   onUnpin?: (id: string, callbacks: { onSuccess: () => void; onError: () => void }) => void;
@@ -141,9 +143,19 @@ export function BookmarkDetailContent({
 
   const handleAddTag = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && tagInput.trim()) {
-      const newTag = tagInput.trim().toLowerCase();
-      if (!bookmark.tags.includes(newTag)) {
-        onUpdateTags(bookmark.id, [...bookmark.tags, newTag]);
+      // Same normalisation as the Add dialog: "Web Dev, js" becomes ["web-dev", "js"].
+      const parsed = parseTagInput(tagInput);
+      if (parsed.length === 0) {
+        toast({
+          title: "Invalid tag",
+          description: "Use letters and digits; spaces and punctuation become hyphens.",
+          variant: "destructive",
+        });
+        return;
+      }
+      const newTags = parsed.filter((tag) => !bookmark.tags.includes(tag));
+      if (newTags.length > 0) {
+        onUpdateTags(bookmark.id, [...bookmark.tags, ...newTags]);
       }
       setTagInput("");
     }
@@ -153,11 +165,27 @@ export function BookmarkDetailContent({
     onUpdateTags(bookmark.id, bookmark.tags.filter((t) => t !== tag));
   };
 
-  const handleCategorySubmit = () => {
-    if (categoryInput.trim()) {
-      onUpdateCategory(bookmark.id, categoryInput.trim());
-    }
+  // Tracks the open category editor synchronously: a blur that follows Escape (or a
+  // second Enter) in the same tick must not save, and state would still read "editing".
+  const categoryEditOpen = useRef(false);
+  const openCategoryEditor = () => {
+    setCategoryInput(bookmark.category);
+    categoryEditOpen.current = true;
+    setEditingCategory(true);
+  };
+  const cancelCategoryEdit = () => {
+    categoryEditOpen.current = false;
     setEditingCategory(false);
+  };
+
+  const handleCategorySubmit = () => {
+    if (!editingCategory || !categoryEditOpen.current) return;
+    categoryEditOpen.current = false;
+    setEditingCategory(false);
+    const next = categoryInput.trim();
+    // Unchanged: nothing to save. An empty value moves the bookmark to Uncategorized.
+    if (next === bookmark.category || (!next && !bookmark.category_id)) return;
+    void onUpdateCategory(bookmark.id, next);
   };
 
   const handleNotesSubmit = () => {
@@ -168,7 +196,13 @@ export function BookmarkDetailContent({
       closeNotesEditor(false);
       void Promise.resolve(onUpdateNotes(bookmark.id, trimmed)).then(
         () => clearDraft(draftKey),
-        () => undefined,
+        (error: unknown) => {
+          toast({
+            title: "Could not save note",
+            description: `${error instanceof Error ? error.message : "Unknown error"}. Your draft is kept; reopen the note to retry.`,
+            variant: "destructive",
+          });
+        },
       );
       return;
     }
@@ -306,6 +340,7 @@ export function BookmarkDetailContent({
               variant="ghost"
               size="icon"
               className="h-6 w-6"
+              aria-label="Edit note"
               onClick={() => { setNotesInput(bookmark.notes ?? ""); setEditingNotes(true); }}
             >
               <Pencil className="h-3 w-3" />
@@ -344,12 +379,13 @@ export function BookmarkDetailContent({
             <ReactMarkdown components={extractedMarkdownComponents}>{bookmark.notes}</ReactMarkdown>
           </div>
         ) : (
-          <p
-            className="text-sm text-muted-foreground/60 italic cursor-pointer hover:text-muted-foreground transition-colors"
+          <button
+            type="button"
+            className="block text-left text-sm text-muted-foreground/60 italic cursor-pointer hover:text-muted-foreground transition-colors"
             onClick={() => { setNotesInput(""); setEditingNotes(true); }}
           >
             Add a personal note…
-          </p>
+          </button>
         )}
       </div>
 
@@ -361,14 +397,20 @@ export function BookmarkDetailContent({
         </div>
         <div className="flex flex-wrap gap-1.5">
           {bookmark.tags.map((tag) => (
-            <Badge
+            <button
               key={tag}
-              variant="secondary"
-              className="text-xs font-mono cursor-pointer hover:bg-destructive/20 hover:text-destructive transition-colors"
+              type="button"
+              aria-label={`Remove tag ${tag}`}
+              className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => handleRemoveTag(tag)}
             >
-              {tag} ×
-            </Badge>
+              <Badge
+                variant="secondary"
+                className="text-xs font-mono cursor-pointer hover:bg-destructive/20 hover:text-destructive transition-colors"
+              >
+                {tag} ×
+              </Badge>
+            </button>
           ))}
           <Input
             value={tagInput}
@@ -391,21 +433,32 @@ export function BookmarkDetailContent({
             value={categoryInput}
             onChange={(e) => setCategoryInput(e.target.value)}
             onBlur={handleCategorySubmit}
-            onKeyDown={(e) => e.key === "Enter" && handleCategorySubmit()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleCategorySubmit();
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                cancelCategoryEdit();
+              }
+            }}
+            // The detail dialog keeps itself open for Escape pressed in this editor.
+            data-escape-cancels-edit=""
+            aria-label="Category name (empty for Uncategorized)"
+            placeholder="Uncategorized"
             className="h-7 text-xs w-40"
             autoFocus
           />
         ) : (
-          <Badge
-            variant="outline"
-            className="cursor-pointer text-xs"
-            onClick={() => {
-              setCategoryInput(bookmark.category);
-              setEditingCategory(true);
-            }}
+          <button
+            type="button"
+            aria-label={`Change category (currently ${bookmark.category})`}
+            className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={openCategoryEditor}
           >
-            {bookmark.category}
-          </Badge>
+            <Badge variant="outline" className="cursor-pointer text-xs">
+              {bookmark.category}
+            </Badge>
+          </button>
         )}
       </div>
 
@@ -574,8 +627,18 @@ export function BookmarkDetailContent({
             {relatedBookmarks.map((rb) => (
               <div
                 key={rb.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`Show details for ${rb.title}`}
                 onClick={() => onSelectRelated(rb)}
-                className="flex items-center gap-2 rounded-md p-2 cursor-pointer hover:bg-muted/50 transition-colors"
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelectRelated(rb);
+                  }
+                }}
+                className="flex items-center gap-2 rounded-md p-2 cursor-pointer hover:bg-muted/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <img
                   src={rb.favicon}

@@ -29,7 +29,9 @@ Use the Serve URL Tailscale prints. Prefer this over opening firewall ports. Det
 
 Serve forwards its own hostname, so the daemon must trust the Serve URL: set
 `CORS_ORIGINS=https://<machine>.<tailnet>.ts.net` for it (see
-[Accepted hostnames](#accepted-hostnames)).
+[Accepted hostnames](#accepted-hostnames)). For a native install, add that line
+to `~/.local/share/littleimp/.env` (Homebrew: `$(brew --prefix)/var/little-imp/.env`)
+and restart the daemon.
 
 ## What not to do
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useMemo, type CSSProperties } from "react";
+import { memo, useEffect, useState, useRef, useMemo, type CSSProperties } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { listSuggestions, createCategory, updateCategory, deleteCategory, listCategories, type ApiCategory } from "@/lib/api";
 import { suggestionKeys } from "@/hooks/use-suggestions";
@@ -327,7 +327,11 @@ interface AppSidebarProps {
   categoriesLoading?: boolean;
   categoriesError?: boolean;
   tags: TagCount[];
+  /** Uncapped tag count when `tags` holds only the top entries. */
+  tagsTotal?: number;
   domains: DomainCount[];
+  /** Uncapped domain count when `domains` holds only the top entries. */
+  domainsTotal?: number;
   selectedCategory: string | null;
   selectedCategoryId?: string | null;
   selectedTag: string | null;
@@ -342,12 +346,14 @@ interface AppSidebarProps {
   totalCount: number;
 }
 
-export function AppSidebar({
+function AppSidebarView({
   categories,
   categoriesLoading = false,
   categoriesError = false,
   tags,
+  tagsTotal,
   domains,
+  domainsTotal,
   selectedCategory,
   selectedCategoryId,
   selectedTag,
@@ -623,11 +629,26 @@ export function AppSidebar({
   });
   const pendingSuggestions = suggestionsData?.meta.pending ?? 0;
 
-  const visibleDomains = domainsExpanded ? domains : domains.slice(0, DOMAINS_COLLAPSED_COUNT);
+  // A selected domain or tag outside the returned top list (capped aggregates) is
+  // pinned at the end of the visible list so the active filter stays highlighted.
+  // Its count is unknown there, so it is shown without one.
+  const pinnedDomain =
+    selectedDomain && !domains.some((d) => d.domain === selectedDomain)
+      ? [{ domain: selectedDomain, count: null }]
+      : [];
+  const visibleDomains: Array<{ domain: string; count: number | null }> = [
+    ...(domainsExpanded ? domains : domains.slice(0, DOMAINS_COLLAPSED_COUNT)),
+    ...pinnedDomain,
+  ];
   const hasMoreDomains = domains.length > DOMAINS_COLLAPSED_COUNT;
-  const showViewAllLink = domains.length >= DOMAINS_PAGE_THRESHOLD;
+  const domainsTruncated = (domainsTotal ?? 0) > domains.length;
+  const showViewAllLink = domainsTruncated || domains.length >= DOMAINS_PAGE_THRESHOLD;
+  const tagsTruncated = (tagsTotal ?? 0) > tags.length;
 
-  const visibleTags = tagsExpanded ? tags : tags.slice(0, TAGS_COLLAPSED_COUNT);
+  const visibleTags: Array<{ tag: string; count: number | null }> = [
+    ...(tagsExpanded ? tags : tags.slice(0, TAGS_COLLAPSED_COUNT)),
+    ...activeTags.filter((tag) => !tags.some((t) => t.tag === tag)).map((tag) => ({ tag, count: null })),
+  ];
   const hasMoreTags = tags.length > TAGS_COLLAPSED_COUNT;
 
   const categoryIdsWithChildren = useMemo(
@@ -907,7 +928,7 @@ export function AppSidebar({
                     <SidebarMenuButton
                       onClick={() => onSelectDomain(selectedDomain === d.domain ? null : d.domain)}
                       className={cn(selectedDomain === d.domain && "bg-accent text-accent-foreground")}
-                      tooltip={collapsed ? `${d.domain} (${d.count})` : undefined}
+                      tooltip={collapsed ? (d.count === null ? d.domain : `${d.domain} (${d.count})`) : undefined}
                     >
                       <img
                         src={generatedFavicon(d.domain)}
@@ -917,9 +938,11 @@ export function AppSidebar({
                       {!collapsed && (
                         <>
                           <span className="text-xs truncate font-mono">{d.domain}</span>
-                          <Badge variant="secondary" className="ml-auto text-[10px] h-4 px-1.5 font-mono">
-                            {d.count}
-                          </Badge>
+                          {d.count !== null && (
+                            <Badge variant="secondary" className="ml-auto text-[10px] h-4 px-1.5 font-mono">
+                              {d.count}
+                            </Badge>
+                          )}
                         </>
                       )}
                     </SidebarMenuButton>
@@ -949,7 +972,9 @@ export function AppSidebar({
                       className="text-primary hover:text-primary"
                     >
                       <ExternalLink className="h-3 w-3 shrink-0" />
-                      <span className="text-xs font-medium">View all domains</span>
+                      <span className="text-xs font-medium">
+                        {domainsTruncated ? `View all ${domainsTotal!.toLocaleString()} domains` : "View all domains"}
+                      </span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 )}
@@ -1064,7 +1089,7 @@ export function AppSidebar({
                       }}
                     >
                       {t.tag}
-                      <span className="ml-1 opacity-60">{t.count}</span>
+                      {t.count !== null && <span className="ml-1 opacity-60">{t.count}</span>}
                     </Badge>
                   ))}
                   {hasMoreTags && (
@@ -1074,6 +1099,24 @@ export function AppSidebar({
                       onClick={() => setTagsExpanded(!tagsExpanded)}
                     >
                       {tagsExpanded ? "Show less" : `+${tags.length - TAGS_COLLAPSED_COUNT} more`}
+                    </Badge>
+                  )}
+                  {tagsTruncated && (tagsExpanded || !hasMoreTags) && (
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] px-1.5 py-0 h-5 font-mono cursor-pointer transition-colors text-primary hover:text-primary"
+                      role="link"
+                      tabIndex={0}
+                      title={`Showing the top ${tags.length} tags`}
+                      onClick={() => navigate("/tags")}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          navigate("/tags");
+                        }
+                      }}
+                    >
+                      Show all {tagsTotal!.toLocaleString()} tags
                     </Badge>
                   )}
                 </div>
@@ -1180,3 +1223,6 @@ export function AppSidebar({
     </>
   );
 }
+
+/** Memoized so typing in the library search does not re-render the whole sidebar. */
+export const AppSidebar = memo(AppSidebarView);

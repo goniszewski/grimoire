@@ -4,7 +4,7 @@ Run the React UI and the Bun daemon from a source checkout.
 
 ## Prerequisites
 
-- Node.js + npm (frontend)
+- Node.js 20 or later + npm (frontend)
 - [Bun](https://bun.sh/docs/installation) 1.x (daemon)
 
 ## Setup
@@ -153,8 +153,13 @@ once against the release candidate as well.
   journey (`e2e-real-daemon`), and the static demo smoke (`demo`).
 - Request-body caps are verified by focused daemon tests: declared,
   chunked, and under-declared oversized bodies are rejected with `413`.
-  Limits: 64 KiB default JSON, `/capture` 256 KiB, `/settings` 512 KiB,
-  `/import` 10 MiB. See [SECURITY.md](../SECURITY.md) for the full boundary.
+  Limits: 256 KiB default for mutating routes; 64 KiB for backup, restore,
+  reprocess, integration-token, and other control routes; 640 KiB for
+  `POST /bookmarks` and `PUT /bookmarks/:id` (notes up to 100 000
+  characters); `/capture` 256 KiB; `/settings` 512 KiB; `/import` and
+  `/import/preview` 10 MiB. The source of truth is `bodyLimitFor` in
+  `daemon/src/server.ts`. See [SECURITY.md](../SECURITY.md) for the full
+  boundary.
 - The daemon remains loopback-only by default (`127.0.0.1:3210`, Docker
   `127.0.0.1:3210:3210`); any non-loopback origin must be an exact
   `CORS_ORIGINS` entry behind an authenticated proxy, never a wildcard.

@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { createContext, createElement, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from "react";
 import { isDemoMode } from "@/demo/enabled";
+import { LockScreen } from "@/components/LockScreen";
 
 const LOCK_HASH_KEY = "little-imp-lock-hash";
 const LOCK_TIMEOUT_KEY = "little-imp-lock-timeout";
@@ -27,11 +28,29 @@ function isLockEnabled(): boolean {
   return localStorage.getItem(LOCK_ENABLED_KEY) === "true";
 }
 
+export interface AppLockState {
+  locked: boolean;
+  hasPassword: boolean;
+  lockEnabled: boolean;
+  autoLockMinutes: number;
+  unlock: (password: string) => Promise<boolean>;
+  setPassword: (password: string) => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<boolean>;
+  removePassword: (currentPassword: string) => Promise<boolean>;
+  setAutoLockMinutes: (minutes: number) => void;
+  lockNow: () => void;
+}
+
+const AppLockContext = createContext<AppLockState | null>(null);
+
 /**
  * Local UI privacy lock only. This is NOT authentication for the daemon API:
  * any local process that can reach the loopback daemon can still call REST routes.
+ *
+ * `active` is false when an AppLockProvider already owns the state, so this
+ * fallback instance runs no inactivity timer of its own.
  */
-export function useAppLock() {
+function useAppLockState(active = true): AppLockState {
   const [locked, setLocked] = useState(() => {
     return !isDemoMode && isLockEnabled() && !!getStoredHash();
   });
@@ -47,7 +66,7 @@ export function useAppLock() {
 
   // Inactivity auto-lock
   useEffect(() => {
-    if (isDemoMode) return;
+    if (isDemoMode || !active) return;
     if (!lockEnabled || !hasPassword || locked) return;
 
     const events = ["mousemove", "keydown", "mousedown", "touchstart", "scroll"];
@@ -64,7 +83,7 @@ export function useAppLock() {
       events.forEach((e) => window.removeEventListener(e, resetTimer));
       clearInterval(interval);
     };
-  }, [lockEnabled, hasPassword, locked, autoLockMinutes, resetTimer]);
+  }, [active, lockEnabled, hasPassword, locked, autoLockMinutes, resetTimer]);
 
   const unlock = useCallback(async (password: string): Promise<boolean> => {
     if (isDemoMode) return true;
@@ -138,4 +157,23 @@ export function useAppLock() {
     setAutoLockMinutes,
     lockNow,
   };
+}
+
+/**
+ * One app-wide lock: holds the locked state and the single inactivity timer,
+ * and renders the lock screen instead of every route while locked.
+ */
+export function AppLockProvider({ children }: { children: ReactNode }): JSX.Element {
+  const state = useAppLockState();
+  return createElement(
+    AppLockContext.Provider,
+    { value: state },
+    state.locked ? createElement(LockScreen, { onUnlock: state.unlock }) : children,
+  );
+}
+
+export function useAppLock(): AppLockState {
+  const shared = useContext(AppLockContext);
+  const local = useAppLockState(shared === null);
+  return shared ?? local;
 }

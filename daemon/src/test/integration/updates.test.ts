@@ -37,6 +37,46 @@ describe("Updates API", () => {
     db.close();
   });
 
+  it("GET /updates/check uses LITTLEIMP_UPDATE_SOURCE when it is set", async () => {
+    const original = process.env.LITTLEIMP_UPDATE_SOURCE;
+    process.env.LITTLEIMP_UPDATE_SOURCE = "https://mirror.example.com/releases";
+    try {
+      globalThis.fetch = (async (url, init) => {
+        calls.push({ url: String(url), init });
+        return releasesResponse(
+          newerReleaseFixtures({ beta: "2026-05-19T10:00:00Z", stable: "2026-05-18T10:00:00Z" })
+        );
+      }) as typeof fetch;
+
+      const res = await app.request(`/updates/check?channel=stable`);
+
+      expect(res.status).toBe(200);
+      expect(calls[0]?.url).toBe("https://mirror.example.com/releases");
+    } finally {
+      if (original === undefined) delete process.env.LITTLEIMP_UPDATE_SOURCE;
+      else process.env.LITTLEIMP_UPDATE_SOURCE = original;
+    }
+  });
+
+  it("GET /updates/check still rejects a private LITTLEIMP_UPDATE_SOURCE", async () => {
+    const original = process.env.LITTLEIMP_UPDATE_SOURCE;
+    process.env.LITTLEIMP_UPDATE_SOURCE = "http://127.0.0.1:9/releases";
+    try {
+      globalThis.fetch = (async (url, init) => {
+        calls.push({ url: String(url), init });
+        return releasesResponse([]);
+      }) as typeof fetch;
+
+      const res = await app.request(`/updates/check?channel=stable`);
+
+      expect(res.status).toBe(422);
+      expect(calls).toHaveLength(0);
+    } finally {
+      if (original === undefined) delete process.env.LITTLEIMP_UPDATE_SOURCE;
+      else process.env.LITTLEIMP_UPDATE_SOURCE = original;
+    }
+  });
+
   it("GET /updates/check reports the newest compatible release from the default source", async () => {
     globalThis.fetch = (async (url, init) => {
       calls.push({ url: String(url), init });

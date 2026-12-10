@@ -58,6 +58,8 @@ async function requestJson<T>(request: Request): Promise<T> {
   }
 }
 
+const TRASH_PAGE_MAX = 500;
+
 function parsePaging(url: URL): { limit: number; offset: number } {
   const parsedLimit = Number.parseInt(url.searchParams.get("limit") ?? "20", 10);
   const parsedOffset = Number.parseInt(url.searchParams.get("offset") ?? "0", 10);
@@ -115,28 +117,52 @@ function applyBookmarkFilters(state: DemoState, source: DemoState["bookmarks"], 
     rows = rows.filter((bookmark) => bookmark.category_id !== null && matchingIds.has(bookmark.category_id));
   }
 
-  const tag = url.searchParams.get("tag")?.toLowerCase();
-  if (tag) rows = rows.filter((bookmark) => bookmark.tags.some((item) => item.toLowerCase() === tag));
+  // Repeated `tag` params with `tag_match` (default "all"), matching the daemon.
+  const tags = url.searchParams.getAll("tag").map((item) => item.toLowerCase()).filter(Boolean);
+  if (tags.length > 0) {
+    const matchAny = url.searchParams.get("tag_match") === "any";
+    rows = rows.filter((bookmark) => {
+      const bookmarkTags = new Set(bookmark.tags.map((item) => item.toLowerCase()));
+      return matchAny ? tags.some((item) => bookmarkTags.has(item)) : tags.every((item) => bookmarkTags.has(item));
+    });
+  }
 
   const domain = url.searchParams.get("domain")?.toLowerCase();
   if (domain) rows = rows.filter((bookmark) => bookmark.domain.toLowerCase() === domain);
 
-  const dateFrom = url.searchParams.get("date_from");
-  if (dateFrom) rows = rows.filter((bookmark) => bookmark.created_at.slice(0, 10) >= dateFrom);
-  const dateTo = url.searchParams.get("date_to");
-  if (dateTo) rows = rows.filter((bookmark) => bookmark.created_at.slice(0, 10) <= dateTo);
+  const dateFrom = dateBoundMs(url.searchParams.get("date_from"), "start");
+  if (dateFrom !== null) rows = rows.filter((bookmark) => Date.parse(bookmark.created_at) >= dateFrom);
+  const dateTo = dateBoundMs(url.searchParams.get("date_to"), "end");
+  if (dateTo !== null) rows = rows.filter((bookmark) => Date.parse(bookmark.created_at) <= dateTo);
 
   const openedMin = Number.parseInt(url.searchParams.get("opened_count_min") ?? "", 10);
   if (Number.isFinite(openedMin)) rows = rows.filter((bookmark) => bookmark.opened_count >= openedMin);
   const openedMax = Number.parseInt(url.searchParams.get("opened_count_max") ?? "", 10);
   if (Number.isFinite(openedMax)) rows = rows.filter((bookmark) => bookmark.opened_count <= openedMax);
 
-  const lastOpenedFrom = url.searchParams.get("last_opened_from");
-  if (lastOpenedFrom) rows = rows.filter((bookmark) => (bookmark.last_opened_at ?? "") >= lastOpenedFrom);
-  const lastOpenedTo = url.searchParams.get("last_opened_to");
-  if (lastOpenedTo) rows = rows.filter((bookmark) => (bookmark.last_opened_at ?? "") <= `${lastOpenedTo}T23:59:59.999Z`);
+  const lastOpenedFrom = dateBoundMs(url.searchParams.get("last_opened_from"), "start");
+  if (lastOpenedFrom !== null) {
+    rows = rows.filter((bookmark) => bookmark.last_opened_at !== null && Date.parse(bookmark.last_opened_at) >= lastOpenedFrom);
+  }
+  const lastOpenedTo = dateBoundMs(url.searchParams.get("last_opened_to"), "end");
+  if (lastOpenedTo !== null) {
+    rows = rows.filter((bookmark) => bookmark.last_opened_at !== null && Date.parse(bookmark.last_opened_at) <= lastOpenedTo);
+  }
 
   return rows;
+}
+
+/**
+ * A date filter bound in milliseconds. The app sends UTC instants of local-day bounds;
+ * a plain YYYY-MM-DD (older clients) covers the whole UTC day, as in the daemon.
+ */
+function dateBoundMs(value: string | null, edge: "start" | "end"): number | null {
+  if (!value) return null;
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const ms = Date.parse(dateOnly ? `${value}T${edge === "start" ? "00:00:00.000" : "23:59:59.999"}Z` : value);
+  if (Number.isNaN(ms)) return null;
+  // Upper instants are whole seconds; include that whole second, as the daemon does.
+  return edge === "end" && !dateOnly ? ms + 999 : ms;
 }
 
 function sortBookmarks<T extends { title: string | null; domain: string; created_at: string; updated_at: string; opened_count: number; last_opened_at: string | null }>(
@@ -198,8 +224,10 @@ function parseBookmarkId(pathname: string): string | null {
 }
 
 function csvField(value: string | number | null): string {
-  const text = String(value ?? "");
-  return text.includes(",") || text.includes('"') || text.includes("\n")
+  const raw = String(value ?? "");
+  // Defang spreadsheet formulas (CWE-1236), same as the daemon's CSV export.
+  const text = typeof value === "string" && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return text.includes(",") || text.includes('"') || text.includes("\n") || text !== raw
     ? `"${text.replace(/"/g, '""')}"`
     : text;
 }
@@ -213,6 +241,23 @@ async function handleBookmarks(request: Request, state: DemoState, pathname: str
     const filtered = applyBookmarkFilters(state, activeBookmarks(state), url);
     if (filtered === "invalid-read-later") return problem(422, "Invalid read_later filter", "`read_later` must be true, false, 1, or 0");
     const rows = filtered as typeof state.bookmarks;
+    // Mirrors the daemon: tag/domain lists ordered by count desc then name (SQLite
+    // BINARY order, so raw code-unit comparison), capped only by `list_limit`.
+    const parsedListLimit = Number.parseInt(url.searchParams.get("list_limit") ?? "", 10);
+    const listLimit = Number.isFinite(parsedListLimit) ? Math.max(1, parsedListLimit) : Infinity;
+    const byCountThenName = <T extends { count: number }>(key: (row: T) => string) =>
+      (left: T, right: T) => {
+        if (left.count !== right.count) return right.count - left.count;
+        const a = key(left);
+        const b = key(right);
+        return a < b ? -1 : a > b ? 1 : 0;
+      };
+    const tags = [...new Set(rows.flatMap((bookmark) => bookmark.tags))]
+      .map((name) => ({ name, count: rows.filter((bookmark) => bookmark.tags.includes(name)).length }))
+      .sort(byCountThenName((row) => row.name));
+    const domains = [...new Set(rows.map((bookmark) => bookmark.domain))]
+      .map((domain) => ({ domain, count: rows.filter((bookmark) => bookmark.domain === domain).length }))
+      .sort(byCountThenName((row) => row.domain));
     return json({
       data: {
         total: rows.length,
@@ -221,14 +266,12 @@ async function handleBookmarks(request: Request, state: DemoState, pathname: str
           name: category.name,
           count: rows.filter((bookmark) => bookmark.category_id === category.id).length,
         })),
-        tags: [...new Set(rows.flatMap((bookmark) => bookmark.tags))].sort((left, right) => left.localeCompare(right)).map((name) => ({
-          name,
-          count: rows.filter((bookmark) => bookmark.tags.includes(name)).length,
-        })),
-        domains: [...new Set(rows.map((bookmark) => bookmark.domain))].sort((left, right) => left.localeCompare(right)).map((domain) => ({
-          domain,
-          count: rows.filter((bookmark) => bookmark.domain === domain).length,
-        })),
+        tags: tags.slice(0, listLimit),
+        tags_total: tags.length,
+        tags_truncated: tags.length > listLimit,
+        domains: domains.slice(0, listLimit),
+        domains_total: domains.length,
+        domains_truncated: domains.length > listLimit,
         read: { read: rows.filter((bookmark) => bookmark.read_at !== null).length, unread: rows.filter((bookmark) => bookmark.read_at === null).length },
         pinned: { pinned: rows.filter((bookmark) => bookmark.is_pinned === 1).length, unpinned: rows.filter((bookmark) => bookmark.is_pinned === 0).length },
         read_later: { yes: rows.filter((bookmark) => bookmark.read_later === 1).length, no: rows.filter((bookmark) => bookmark.read_later === 0).length },
@@ -426,7 +469,16 @@ export async function handleDemoRequest(request: Request): Promise<Response> {
   }
   if (pathname.startsWith("/bookmarks")) return handleBookmarks(request, state, pathname, url);
   if (pathname === "/trash" && method === "GET") {
-    return json({ data: state.bookmarks.filter((bookmark) => bookmark.is_trashed === 1).map(bookmarkResponse) });
+    const trashed = state.bookmarks
+      .filter((bookmark) => bookmark.is_trashed === 1)
+      .sort((left, right) => (right.trashed_at ?? "").localeCompare(left.trashed_at ?? ""))
+      .map(bookmarkResponse);
+    const parsedLimit = Number.parseInt(url.searchParams.get("limit") ?? "", 10);
+    const parsedOffset = Number.parseInt(url.searchParams.get("offset") ?? "", 10);
+    const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(TRASH_PAGE_MAX, parsedLimit)) : TRASH_PAGE_MAX;
+    const offset = Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0;
+    const data = trashed.slice(offset, offset + limit);
+    return json({ data, pagination: { total: trashed.length, limit, offset, has_more: offset + data.length < trashed.length } });
   }
   if (pathname === "/search" && method === "GET") return handleSearch(state, url);
   if (pathname === "/categories" && method === "GET") return json({ data: categoryTreeWithCounts(state) });

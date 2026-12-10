@@ -138,6 +138,7 @@ Responses:
 | `201` | application/json | `BookmarkResponse` | Bookmark created |
 | `400` | application/problem+json | `ProblemDetails` | Malformed JSON |
 | `409` | application/problem+json | `ProblemDetails` | URL already exists in trash or archive |
+| `413` | application/json | `LegacyError` | Request body exceeds the 640 KiB bookmark JSON limit |
 | `422` | application/problem+json | `ProblemDetails` | Invalid URL or missing url field |
 
 Examples:
@@ -288,15 +289,15 @@ Query parameters:
 | `domain` | string | no | Filter by exact domain |
 | `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
 | `category` | string | no | Filter by category name, including its subcategories |
-| `date_from` | string | no | Inclusive ISO date or date-time lower bound |
-| `date_to` | string | no | Inclusive ISO date or date-time upper bound |
+| `date_from` | string | no | Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant) |
+| `date_to` | string | no | Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |
 | `read_state` | "read" \| "unread" | no | Filter by read state |
 | `is_pinned` | "true" \| "false" \| "1" \| "0" | no | Filter by pinned/starred state; accepts boolean strings or numeric flags |
 | `opened_count_min` | integer | no | Filter to bookmarks opened at least this many times |
 | `opened_count_max` | integer | no | Filter to bookmarks opened no more than this many times |
-| `last_opened_from` | string | no | Inclusive ISO date or date-time lower bound for last opened time |
-| `last_opened_to` | string | no | Inclusive ISO date or date-time upper bound for last opened time |
+| `last_opened_from` | string | no | Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant) |
+| `last_opened_to` | string | no | Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
 | `sort` | "created_at" \| "updated_at" \| "title" \| "domain" \| "opened_count" \| "last_opened_at" | no | Sort key applied before pagination |
 | `direction` | "asc" \| "desc" | no | Sort direction; requires sort and defaults to desc when omitted |
 | `limit` | integer | no | Maximum number of results to return |
@@ -368,7 +369,7 @@ Content-Type: application/json
 
 Return page-independent active-library aggregate counts.
 
-Counts categories, tags, domains, read state, pinned/starred state, and read-later state for active bookmarks under the same approved library filter context as bookmark listing. Pagination and sorting are intentionally ignored.
+Counts categories, tags, domains, read state, pinned/starred state, and read-later state for active bookmarks under the same approved library filter context as bookmark listing. Pagination and sorting are intentionally ignored, including `limit`. The tag and domain lists are complete unless `list_limit` is given; then each is capped at that many rows and `tags_total`/`domains_total` with the `*_truncated` flags report the uncapped size. GET /tags and GET /domains also return complete lists.
 
 Query parameters:
 
@@ -379,15 +380,16 @@ Query parameters:
 | `domain` | string | no | Filter by exact domain |
 | `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
 | `category` | string | no | Filter by category name, including its subcategories |
-| `date_from` | string | no | Inclusive ISO date or date-time lower bound |
-| `date_to` | string | no | Inclusive ISO date or date-time upper bound |
+| `date_from` | string | no | Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant) |
+| `date_to` | string | no | Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |
 | `read_state` | "read" \| "unread" | no | Filter by read state |
 | `is_pinned` | "true" \| "false" \| "1" \| "0" | no | Filter by pinned/starred state; accepts boolean strings or numeric flags |
 | `opened_count_min` | integer | no | Filter to bookmarks opened at least this many times |
 | `opened_count_max` | integer | no | Filter to bookmarks opened no more than this many times |
-| `last_opened_from` | string | no | Inclusive ISO date or date-time lower bound for last opened time |
-| `last_opened_to` | string | no | Inclusive ISO date or date-time upper bound for last opened time |
+| `last_opened_from` | string | no | Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant) |
+| `last_opened_to` | string | no | Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
+| `list_limit` | integer | no | Maximum tag rows and domain rows to return, each list capped separately (default: no cap) |
 
 Responses:
 
@@ -437,6 +439,8 @@ Content-Type: application/json
         "count": 4
       }
     ],
+    "tags_total": 2,
+    "tags_truncated": false,
     "domains": [
       {
         "domain": "example.com",
@@ -447,6 +451,8 @@ Content-Type: application/json
         "count": 4
       }
     ],
+    "domains_total": 2,
+    "domains_truncated": false,
     "read": {
       "read": 3,
       "unread": 9
@@ -595,7 +601,8 @@ Responses:
 | `200` | application/json | `BookmarkResponse` | Updated bookmark |
 | `400` | application/problem+json | `ProblemDetails` | Malformed JSON |
 | `404` | application/problem+json | `ProblemDetails` | Bookmark not found |
-| `422` | application/problem+json | `ProblemDetails` | Invalid patch field |
+| `413` | application/json | `LegacyError` | Request body exceeds the 640 KiB bookmark JSON limit |
+| `422` | application/problem+json | `ProblemDetails` | Invalid patch field or unknown category_id |
 
 Examples:
 
@@ -716,13 +723,22 @@ Responses:
 
 #### GET /trash
 
-List trashed bookmarks.
+List trashed bookmarks with the exact trash total.
+
+Returns trashed bookmarks newest first. `pagination.total` is the exact number of bookmarks in the trash even when it exceeds one page.
+
+Query parameters:
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `limit` | integer | no | Page size (default 500) |
+| `offset` | integer | no | Rows to skip (default 0) |
 
 Responses:
 
 | Status | Content type | Schema | Description |
 |---|---|---|---|
-| `200` | application/json | `BookmarkArrayResponse` | Trashed bookmarks |
+| `200` | application/json | `BookmarkListResponse` | Trashed bookmarks |
 
 #### GET /bookmarks/:id/related
 
@@ -882,15 +898,15 @@ Query parameters:
 | `domain` | string | no | Filter by exact domain |
 | `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
 | `category` | string | no | Filter by category name, including its subcategories |
-| `date_from` | string | no | Inclusive ISO date or date-time lower bound |
-| `date_to` | string | no | Inclusive ISO date or date-time upper bound |
+| `date_from` | string | no | Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant) |
+| `date_to` | string | no | Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |
 | `read_state` | "read" \| "unread" | no | Filter by read state |
 | `is_pinned` | "true" \| "false" \| "1" \| "0" | no | Filter by pinned/starred state; accepts boolean strings or numeric flags |
 | `opened_count_min` | integer | no | Filter to bookmarks opened at least this many times |
 | `opened_count_max` | integer | no | Filter to bookmarks opened no more than this many times |
-| `last_opened_from` | string | no | Inclusive ISO date or date-time lower bound for last opened time |
-| `last_opened_to` | string | no | Inclusive ISO date or date-time upper bound for last opened time |
+| `last_opened_from` | string | no | Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant) |
+| `last_opened_to` | string | no | Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
 | `sort` | "created_at" \| "updated_at" \| "title" \| "domain" \| "opened_count" \| "last_opened_at" | no | Sort key applied before pagination |
 | `direction` | "asc" \| "desc" | no | Sort direction; requires sort and defaults to desc when omitted |
 | `limit` | integer | no | Maximum number of results to return |
@@ -1115,6 +1131,8 @@ Responses:
 #### DELETE /categories/:id
 
 Delete a category.
+
+Bookmarks in the category become uncategorized. Child categories move up to the deleted category's parent; a child whose name already exists at that level is renamed with a numeric suffix such as `News (2)`.
 
 Path parameters:
 
@@ -1807,7 +1825,7 @@ Request body:
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `ai` | object | no |  |
-| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | no | LLM provider |
+| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | no | LLM provider |
 | `ai.openai` | object | no |  |
 | `ai.openai.api_key` | string | no | OpenAI API key, empty string clears it |
 | `ai.openai.model` | string | no | OpenAI chat model |
@@ -1834,6 +1852,10 @@ Request body:
 | `ai.cheaperinference.api_key` | string | no | Cheaper Inference API key, empty string clears it |
 | `ai.cheaperinference.base_url` | string | no | Cheaper Inference OpenAI-compatible base URL |
 | `ai.cheaperinference.model` | string | no | Cheaper Inference chat model |
+| `ai.requesty` | object | no |  |
+| `ai.requesty.api_key` | string | no | Requesty API key, empty string clears it |
+| `ai.requesty.base_url` | string | no | Requesty OpenAI-compatible base URL |
+| `ai.requesty.model` | string | no | Requesty chat model |
 | `ai.litellm` | object | no |  |
 | `ai.litellm.api_key` | string | no | LiteLLM proxy virtual key, empty string clears it |
 | `ai.litellm.base_url` | string | no | LiteLLM proxy base URL |
@@ -2040,8 +2062,8 @@ Request body:
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `enabled` | boolean | no | Enable scheduled snapshots |
-| `cron` | string | no | Five-part cron expression |
-| `retention_count` | integer | no | Number of local snapshots to retain |
+| `cron` | string | no | Five-part cron expression; must fire at most once per hour |
+| `retention_count` | integer | no | Number of scheduled snapshots to retain; manual snapshots and encrypted packages are never pruned |
 
 Responses:
 
@@ -2062,6 +2084,51 @@ Request:
 curl -X PUT http://127.0.0.1:3210/backup/schedule \
   -H "Content-Type: application/json" \
   -d '{"enabled":true,"cron":"0 3 * * *","retention_count":10}'
+```
+
+#### GET /backup/device
+
+Read this device's backup ID and label.
+
+Responses:
+
+| Status | Content type | Schema | Description |
+|---|---|---|---|
+| `200` | application/json | `BackupDeviceResponse` | This device |
+
+#### PUT /backup/device
+
+Rename this device; the label is recorded in the snapshots it makes.
+
+Request body:
+
+- Content type: `application/json`
+- Schema: `BackupDevicePatch`
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `name` | string | yes | New device label; trimmed, 1-64 characters, no control characters |
+
+Responses:
+
+| Status | Content type | Schema | Description |
+|---|---|---|---|
+| `200` | application/json | `BackupDeviceResponse` | Renamed device |
+| `400` | application/json | `LegacyError` | Malformed or non-object JSON body |
+| `422` | application/json | `LegacyError` | Invalid device name |
+| `500` | application/json | `LegacyError` | Device name could not be saved |
+| `503` | application/json | `LegacyError` | device.json could not be read; this device is using a temporary ID |
+
+Examples:
+
+**Rename this device**
+
+Request:
+
+```bash
+curl -X PUT http://127.0.0.1:3210/backup/device \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Office laptop"}'
 ```
 
 #### GET /backup/destination
@@ -2381,15 +2448,15 @@ Query parameters:
 | `domain` | string | no | Filter by exact domain |
 | `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
 | `category` | string | no | Filter by category name, including its subcategories |
-| `date_from` | string | no | Inclusive ISO date or date-time lower bound |
-| `date_to` | string | no | Inclusive ISO date or date-time upper bound |
+| `date_from` | string | no | Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant) |
+| `date_to` | string | no | Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |
 | `read_state` | "read" \| "unread" | no | Filter by read state |
 | `is_pinned` | "true" \| "false" \| "1" \| "0" | no | Filter by pinned/starred state; accepts boolean strings or numeric flags |
 | `opened_count_min` | integer | no | Filter to bookmarks opened at least this many times |
 | `opened_count_max` | integer | no | Filter to bookmarks opened no more than this many times |
-| `last_opened_from` | string | no | Inclusive ISO date or date-time lower bound for last opened time |
-| `last_opened_to` | string | no | Inclusive ISO date or date-time upper bound for last opened time |
+| `last_opened_from` | string | no | Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant) |
+| `last_opened_to` | string | no | Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
 
 Responses:
 
@@ -3227,8 +3294,12 @@ Page-independent active-library aggregate counts
 |---|---|---:|---|
 | `total` | integer | yes | Total active bookmarks matching the requested library filter context |
 | `categories` | array<BookmarkAggregateCategory> | yes | Category counts |
-| `tags` | array<BookmarkAggregateTag> | yes | Tag counts |
-| `domains` | array<BookmarkAggregateDomain> | yes | Domain counts |
+| `tags` | array<BookmarkAggregateTag> | yes | Tag counts ordered by count desc then name; capped only when `list_limit` is given |
+| `tags_total` | integer | yes | Distinct tags matching the filter context before `list_limit` |
+| `tags_truncated` | boolean | yes | Whether tags was cut at `list_limit`; use GET /tags for the full list |
+| `domains` | array<BookmarkAggregateDomain> | yes | Domain counts ordered by count desc then domain; capped only when `list_limit` is given |
+| `domains_total` | integer | yes | Distinct domains matching the filter context before `list_limit` |
+| `domains_truncated` | boolean | yes | Whether domains was cut at `list_limit`; use GET /domains for the full list |
 | `read` | BookmarkReadAggregate | yes |  |
 | `read.read` | integer | yes | Matching active bookmarks marked read |
 | `read.unread` | integer | yes | Matching active bookmarks not marked read |
@@ -3248,8 +3319,12 @@ Bookmark aggregate counts response
 | `data` | BookmarkAggregates | yes |  |
 | `data.total` | integer | yes | Total active bookmarks matching the requested library filter context |
 | `data.categories` | array<BookmarkAggregateCategory> | yes | Category counts |
-| `data.tags` | array<BookmarkAggregateTag> | yes | Tag counts |
-| `data.domains` | array<BookmarkAggregateDomain> | yes | Domain counts |
+| `data.tags` | array<BookmarkAggregateTag> | yes | Tag counts ordered by count desc then name; capped only when `list_limit` is given |
+| `data.tags_total` | integer | yes | Distinct tags matching the filter context before `list_limit` |
+| `data.tags_truncated` | boolean | yes | Whether tags was cut at `list_limit`; use GET /tags for the full list |
+| `data.domains` | array<BookmarkAggregateDomain> | yes | Domain counts ordered by count desc then domain; capped only when `list_limit` is given |
+| `data.domains_total` | integer | yes | Distinct domains matching the filter context before `list_limit` |
+| `data.domains_truncated` | boolean | yes | Whether domains was cut at `list_limit`; use GET /domains for the full list |
 | `data.read` | BookmarkReadAggregate | yes |  |
 | `data.read.read` | integer | yes | Matching active bookmarks marked read |
 | `data.read.unread` | integer | yes | Matching active bookmarks not marked read |
@@ -4250,7 +4325,9 @@ Response data
 | `tagsReused` | integer | yes | Existing tags reused |
 | `bookmarksCreated` | integer | yes | Bookmarks created |
 | `bookmarksMerged` | integer | yes | Bookmarks merged into existing URLs |
+| `bookmarksRestored` | integer | no | Subset of bookmarksMerged: bookmarks in Trash restored because --merge was passed |
 | `bookmarksSkipped` | integer | yes | Bookmarks skipped |
+| `bookmarksSkippedInTrash` | integer | no | Subset of bookmarksSkipped: URLs left in Trash because --merge was not passed |
 | `bookmarksFailed` | integer | yes | Bookmarks that failed during apply |
 | `mediaImported` | integer | yes | Local media files imported |
 | `mediaSkipped` | integer | yes | Media files skipped |
@@ -4279,7 +4356,9 @@ Response data
 | `data.tagsReused` | integer | yes | Existing tags reused |
 | `data.bookmarksCreated` | integer | yes | Bookmarks created |
 | `data.bookmarksMerged` | integer | yes | Bookmarks merged into existing URLs |
+| `data.bookmarksRestored` | integer | no | Subset of bookmarksMerged: bookmarks in Trash restored because --merge was passed |
 | `data.bookmarksSkipped` | integer | yes | Bookmarks skipped |
+| `data.bookmarksSkippedInTrash` | integer | no | Subset of bookmarksSkipped: URLs left in Trash because --merge was not passed |
 | `data.bookmarksFailed` | integer | yes | Bookmarks that failed during apply |
 | `data.mediaImported` | integer | yes | Local media files imported |
 | `data.mediaSkipped` | integer | yes | Media files skipped |
@@ -4306,7 +4385,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `enabled` | boolean | yes | Whether this runtime feature is usable |
-| `provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | yes | Resolved provider |
+| `provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | Resolved provider |
 | `model` | string \| null | yes | Resolved model |
 | `base_url` | string \| null | yes | Resolved base URL |
 
@@ -4325,7 +4404,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 |---|---|---:|---|
 | `llm` | RuntimeLlmCapability | yes |  |
 | `llm.enabled` | boolean | yes | Whether this runtime feature is usable |
-| `llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | yes | Resolved provider |
+| `llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | Resolved provider |
 | `llm.model` | string \| null | yes | Resolved model |
 | `llm.base_url` | string \| null | yes | Resolved base URL |
 | `embeddings` | RuntimeEmbeddingCapability | yes |  |
@@ -4352,7 +4431,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `ai` | object | yes |  |
-| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | yes | LLM provider |
+| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | LLM provider |
 | `ai.openai` | object | yes |  |
 | `ai.openai.api_key` | string | yes | Redacted OpenAI API key. Empty string means unset |
 | `ai.openai.model` | string | yes | OpenAI chat model |
@@ -4379,6 +4458,10 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | `ai.cheaperinference.api_key` | string | yes | Redacted Cheaper Inference API key. Empty string means unset |
 | `ai.cheaperinference.base_url` | string | yes | Cheaper Inference OpenAI-compatible base URL |
 | `ai.cheaperinference.model` | string | yes | Cheaper Inference chat model |
+| `ai.requesty` | object | yes |  |
+| `ai.requesty.api_key` | string | yes | Redacted Requesty API key. Empty string means unset |
+| `ai.requesty.base_url` | string | yes | Requesty OpenAI-compatible base URL |
+| `ai.requesty.model` | string | yes | Requesty chat model |
 | `ai.litellm` | object | yes |  |
 | `ai.litellm.api_key` | string | yes | Redacted LiteLLM proxy virtual key. Empty string means unset |
 | `ai.litellm.base_url` | string | yes | LiteLLM proxy base URL |
@@ -4413,7 +4496,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | `runtime` | RuntimeCapabilities | yes |  |
 | `runtime.llm` | RuntimeLlmCapability | yes |  |
 | `runtime.llm.enabled` | boolean | yes | Whether this runtime feature is usable |
-| `runtime.llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | yes | Resolved provider |
+| `runtime.llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | Resolved provider |
 | `runtime.llm.model` | string \| null | yes | Resolved model |
 | `runtime.llm.base_url` | string \| null | yes | Resolved base URL |
 | `runtime.embeddings` | RuntimeEmbeddingCapability | yes |  |
@@ -4432,7 +4515,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `ai` | object | no |  |
-| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | no | LLM provider |
+| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | no | LLM provider |
 | `ai.openai` | object | no |  |
 | `ai.openai.api_key` | string | no | OpenAI API key, empty string clears it |
 | `ai.openai.model` | string | no | OpenAI chat model |
@@ -4459,6 +4542,10 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | `ai.cheaperinference.api_key` | string | no | Cheaper Inference API key, empty string clears it |
 | `ai.cheaperinference.base_url` | string | no | Cheaper Inference OpenAI-compatible base URL |
 | `ai.cheaperinference.model` | string | no | Cheaper Inference chat model |
+| `ai.requesty` | object | no |  |
+| `ai.requesty.api_key` | string | no | Requesty API key, empty string clears it |
+| `ai.requesty.base_url` | string | no | Requesty OpenAI-compatible base URL |
+| `ai.requesty.model` | string | no | Requesty chat model |
 | `ai.litellm` | object | no |  |
 | `ai.litellm.api_key` | string | no | LiteLLM proxy virtual key, empty string clears it |
 | `ai.litellm.base_url` | string | no | LiteLLM proxy base URL |
@@ -4499,7 +4586,7 @@ Response data
 |---|---|---:|---|
 | `data` | Settings | yes |  |
 | `data.ai` | object | yes |  |
-| `data.ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | yes | LLM provider |
+| `data.ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | LLM provider |
 | `data.ai.openai` | object | yes |  |
 | `data.ai.openai.api_key` | string | yes | Redacted OpenAI API key. Empty string means unset |
 | `data.ai.openai.model` | string | yes | OpenAI chat model |
@@ -4526,6 +4613,10 @@ Response data
 | `data.ai.cheaperinference.api_key` | string | yes | Redacted Cheaper Inference API key. Empty string means unset |
 | `data.ai.cheaperinference.base_url` | string | yes | Cheaper Inference OpenAI-compatible base URL |
 | `data.ai.cheaperinference.model` | string | yes | Cheaper Inference chat model |
+| `data.ai.requesty` | object | yes |  |
+| `data.ai.requesty.api_key` | string | yes | Redacted Requesty API key. Empty string means unset |
+| `data.ai.requesty.base_url` | string | yes | Requesty OpenAI-compatible base URL |
+| `data.ai.requesty.model` | string | yes | Requesty chat model |
 | `data.ai.litellm` | object | yes |  |
 | `data.ai.litellm.api_key` | string | yes | Redacted LiteLLM proxy virtual key. Empty string means unset |
 | `data.ai.litellm.base_url` | string | yes | LiteLLM proxy base URL |
@@ -4560,7 +4651,7 @@ Response data
 | `data.runtime` | RuntimeCapabilities | yes |  |
 | `data.runtime.llm` | RuntimeLlmCapability | yes |  |
 | `data.runtime.llm.enabled` | boolean | yes | Whether this runtime feature is usable |
-| `data.runtime.llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "litellm" \| "none" | yes | Resolved provider |
+| `data.runtime.llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | Resolved provider |
 | `data.runtime.llm.model` | string \| null | yes | Resolved model |
 | `data.runtime.llm.base_url` | string \| null | yes | Resolved base URL |
 | `data.runtime.embeddings` | RuntimeEmbeddingCapability | yes |  |
@@ -4621,14 +4712,15 @@ AI model catalog response
 | `cron` | string | yes | Five-part cron expression |
 | `retention_count` | integer | yes | Number of local snapshots to retain |
 | `next_run_at` | string \| null | yes | Next scheduled run timestamp |
+| `error` | string | no | Present when the saved cron cannot be used (unsupported, never fires, or more often than hourly); backups then run daily at 03:00 local time and next_run_at reflects that |
 
 ### BackupSchedulePatch
 
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `enabled` | boolean | no | Enable scheduled snapshots |
-| `cron` | string | no | Five-part cron expression |
-| `retention_count` | integer | no | Number of local snapshots to retain |
+| `cron` | string | no | Five-part cron expression; must fire at most once per hour |
+| `retention_count` | integer | no | Number of scheduled snapshots to retain; manual snapshots and encrypted packages are never pruned |
 
 ### BackupScheduleResponse
 
@@ -4641,6 +4733,30 @@ Response data
 | `data.cron` | string | yes | Five-part cron expression |
 | `data.retention_count` | integer | yes | Number of local snapshots to retain |
 | `data.next_run_at` | string \| null | yes | Next scheduled run timestamp |
+| `data.error` | string | no | Present when the saved cron cannot be used (unsupported, never fires, or more often than hourly); backups then run daily at 03:00 local time and next_run_at reflects that |
+
+### BackupDevice
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `id` | string | yes | This device's ID, recorded in the snapshots it makes |
+| `name` | string | yes | This device's label, recorded in the snapshots it makes |
+
+### BackupDevicePatch
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `name` | string | yes | New device label; trimmed, 1-64 characters, no control characters |
+
+### BackupDeviceResponse
+
+Response data
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `data` | BackupDevice | yes |  |
+| `data.id` | string | yes | This device's ID, recorded in the snapshots it makes |
+| `data.name` | string | yes | This device's label, recorded in the snapshots it makes |
 
 ### BackupDestination
 
@@ -4682,6 +4798,10 @@ Response data
 | `bookmark_count` | integer | yes | Bookmarks included |
 | `created_at` | string | yes | Creation timestamp |
 | `remote_url` | string | no | Remote S3 URL when uploaded |
+| `remote_error` | string | no | Present only when S3 is configured and the upload failed; the local backup was kept |
+| `media_skipped` | integer | no | Cached media files that could not be copied and are not in this backup; the database backup is complete |
+| `media_omitted` | boolean | no | True when cached media was left out of the S3 upload because the backup exceeds 512 MiB; the local snapshot keeps it |
+| `warnings` | array<string> | no | Human-readable warnings about this backup |
 
 ### BackupEntry
 
@@ -4693,6 +4813,9 @@ Response data
 | `bookmark_count` | integer | yes | Bookmarks included |
 | `created_at` | string | yes | Creation timestamp |
 | `source` | "local" \| "remote" | yes | Backup source |
+| `device_id` | string \| null | yes | ID of the device that made the snapshot; null for older snapshots and remote entries |
+| `device_name` | string \| null | yes | Label of the device that made the snapshot; null for older snapshots and remote entries |
+| `is_this_device` | boolean | yes | True when this device made the snapshot |
 
 ### BackupListResponse
 
@@ -4743,6 +4866,8 @@ Response data
 | `encrypted` | boolean | yes | Whether the package is encrypted |
 | `size_bytes` | integer | yes | Encrypted package size |
 | `created_at` | string | yes | Package creation timestamp |
+| `media_omitted` | boolean | no | True when cached media was left out because the backup exceeds 512 MiB; the source snapshot keeps it |
+| `warnings` | array<string> | no | Human-readable warnings about this package |
 
 ### EncryptedBackupPackageVerificationResult
 
@@ -4778,6 +4903,7 @@ Response data
 | `restart_command` | string | yes | Platform-specific command for restarting littleimpd when detectable |
 | `health_url` | string | yes | Local health endpoint to poll after restarting the daemon |
 | `rollback_instructions` | array<string> | yes | Manual rollback instructions |
+| `warnings` | array<string> | no | Parts of the backup that were not restored, e.g. invalid settings sub-trees; the library was restored |
 
 ### TimelineEvent
 
@@ -4950,6 +5076,7 @@ Redacted local diagnostics payload for user-shared support bundles
 | `backup.schedule.cron` | string | yes | Five-part cron expression |
 | `backup.schedule.retention_count` | integer | yes | Number of local snapshots to retain |
 | `backup.schedule.next_run_at` | string \| null | yes | Next scheduled run timestamp |
+| `backup.schedule.error` | string | no | Present when the saved cron cannot be used (unsupported, never fires, or more often than hourly); backups then run daily at 03:00 local time and next_run_at reflects that |
 | `backup.s3` | object | yes |  |
 | `backup.s3.configured` | boolean | yes | Whether enough non-secret S3 fields and stored credentials are present |
 | `backup.s3.endpoint` | string | yes | S3-compatible endpoint URL with credentials, query strings, and fragments removed; empty string for AWS |
@@ -5017,6 +5144,7 @@ Response data
 | `data.backup.schedule.cron` | string | yes | Five-part cron expression |
 | `data.backup.schedule.retention_count` | integer | yes | Number of local snapshots to retain |
 | `data.backup.schedule.next_run_at` | string \| null | yes | Next scheduled run timestamp |
+| `data.backup.schedule.error` | string | no | Present when the saved cron cannot be used (unsupported, never fires, or more often than hourly); backups then run daily at 03:00 local time and next_run_at reflects that |
 | `data.backup.s3` | object | yes |  |
 | `data.backup.s3.configured` | boolean | yes | Whether enough non-secret S3 fields and stored credentials are present |
 | `data.backup.s3.endpoint` | string | yes | S3-compatible endpoint URL with credentials, query strings, and fragments removed; empty string for AWS |

@@ -35,8 +35,12 @@ If the checkout has no frontend build output and cannot build one, the installer
 ## Release signatures
 
 The one-command installer (`install.sh` at the repository root) verifies each
-release archive's SHA-256 checksum and, when a detached `.asc` signature is
-published, its GPG signature. It needs `gpg` installed but not preconfigured:
+release archive's SHA-256 checksum and its detached `.asc` GPG signature. A
+release without a signature, or a machine without `gpg`, is refused unless you
+set `LITTLEIMP_ALLOW_UNSIGNED_UPGRADE=1`, which falls back to checksum
+verification only. Only use that opt-out for a source you trust: the checksum
+is downloaded from the same place as the archive. `gpg` must be installed but
+not preconfigured:
 it imports the `grimoire-release-key.asc` published with the release into a
 temporary keyring and accepts only signatures made by the Grimoire release
 key, whose primary-key fingerprint is:
@@ -74,7 +78,7 @@ cd daemon
 ```sh
 cd daemon
 ./install.sh --uninstall          # keep data
-./install.sh --uninstall --purge  # also delete the library
+./install.sh --uninstall --purge  # also delete the library and settings (API keys)
 ```
 
 ## Development without the installer

@@ -1,7 +1,27 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
+import {
+  closeSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from "fs";
 import { dirname, isAbsolute, join, relative, resolve } from "path";
 import { Buffer } from "buffer";
 import { verifyBackupDirectory, type BackupVerificationResult } from "./verification.js";
+import {
+  checksumsWithoutMedia,
+  exceedsPortableMediaCap,
+  isBackupMediaPath,
+  manifestWithoutMedia,
+  MEDIA_OMITTED_WARNING,
+  PORTABLE_BACKUP_MEDIA_CAP_BYTES,
+} from "./media.js";
 
 const MAGIC = "LITTLEIMP-ENC-V1\n";
 const PACKAGE_VERSION = 1;
@@ -38,6 +58,9 @@ export type EncryptedBackupPackageResult = {
   encrypted: true;
   size_bytes: number;
   created_at: string;
+  /** True when cached media was left out to stay within the portable size cap. */
+  media_omitted?: boolean;
+  warnings?: string[];
 };
 
 export class BackupPackageError extends Error {
@@ -138,13 +161,12 @@ async function deriveKey(
   );
 }
 
-function encodePackage(metadata: PackageMetadata, ciphertext: Uint8Array): Uint8Array {
+function encodePackageHeader(metadata: PackageMetadata): Uint8Array {
   const metadataBytes = encoder.encode(JSON.stringify(metadata));
-  const output = new Uint8Array(magicBytes.length + 4 + metadataBytes.length + ciphertext.length);
+  const output = new Uint8Array(magicBytes.length + 4 + metadataBytes.length);
   output.set(magicBytes, 0);
   new DataView(output.buffer).setUint32(magicBytes.length, metadataBytes.length, false);
   output.set(metadataBytes, magicBytes.length + 4);
-  output.set(ciphertext, magicBytes.length + 4 + metadataBytes.length);
   return output;
 }
 
@@ -196,26 +218,64 @@ function packageFileList(verifiedFiles: string[]): string[] {
   return [...files];
 }
 
-async function buildArchive(sourceDir: string, files: string[]): Promise<ArchivePayload> {
-  const root = resolve(sourceDir);
-  const archiveFiles: ArchivePayload["files"] = [];
+/** Raw bytes encoded per base64 chunk; a multiple of 3 so chunks need no padding. */
+const BASE64_CHUNK_BYTES = 3 * 1024 * 1024;
 
-  for (const relativePath of files) {
+/**
+ * Serialises the archive JSON ({"version":1,"files":[{"path","contents_base64"}]})
+ * straight into one preallocated byte buffer, base64-encoding each file in
+ * chunks. No string larger than one chunk is built. `replacements` supplies
+ * contents for files that differ from the source directory.
+ */
+function buildArchiveBytes(
+  sourceDir: string,
+  files: string[],
+  replacements: Map<string, string>
+): Uint8Array<ArrayBuffer> {
+  const root = resolve(sourceDir);
+  const inputs = files.map((relativePath) => {
     assertSafeBackupRelativePath(relativePath);
+    const replacement = replacements.get(relativePath);
+    if (replacement !== undefined) {
+      const data = Buffer.from(replacement, "utf8");
+      return { relativePath, filePath: null, data, size: data.length };
+    }
     const filePath = join(root, relativePath);
     if (!existsSync(filePath)) {
       throw new BackupPackageError(`Backup package input is missing ${relativePath}`);
     }
-    archiveFiles.push({
-      path: relativePath,
-      contents_base64: Buffer.from(readFileSync(filePath)).toString("base64"),
-    });
-  }
+    return { relativePath, filePath, data: null, size: statSync(filePath).size };
+  });
 
-  return {
-    version: ARCHIVE_VERSION,
-    files: archiveFiles,
-  };
+  const head = Buffer.from(`{"version":${ARCHIVE_VERSION},"files":[`, "utf8");
+  const tail = Buffer.from("]}", "utf8");
+  const entryHeads = inputs.map((input, i) =>
+    Buffer.from(`${i > 0 ? "," : ""}{"path":${JSON.stringify(input.relativePath)},"contents_base64":"`, "utf8")
+  );
+  const entryTail = Buffer.from('"}', "utf8");
+  const total = inputs.reduce(
+    (sum, input, i) => sum + entryHeads[i].length + 4 * Math.ceil(input.size / 3) + entryTail.length,
+    head.length + tail.length
+  );
+
+  const output = Buffer.alloc(total);
+  let offset = head.copy(output, 0);
+  inputs.forEach((input, i) => {
+    offset += entryHeads[i].copy(output, offset);
+    const data = input.data ?? readFileSync(input.filePath!);
+    if (data.length !== input.size) {
+      throw new BackupPackageError(`Backup package input changed while packaging: ${input.relativePath}`);
+    }
+    for (let start = 0; start < data.length; start += BASE64_CHUNK_BYTES) {
+      offset += output.write(data.subarray(start, start + BASE64_CHUNK_BYTES).toString("base64"), offset, "ascii");
+    }
+    offset += entryTail.copy(output, offset);
+  });
+  offset += tail.copy(output, offset);
+  if (offset !== total) {
+    throw new BackupPackageError("Backup package archive size mismatch");
+  }
+  return output;
 }
 
 function parseArchive(bytes: ArrayBuffer): ArchivePayload {
@@ -245,10 +305,49 @@ function parseArchive(bytes: ArrayBuffer): ArchivePayload {
   return parsed;
 }
 
+/**
+ * Writes the package to a temporary sibling file and only then publishes it
+ * under its final name, so an interrupted or failed write never leaves a
+ * truncated `.littleimp-backup.enc` that looks finished and blocks retries.
+ * The final name is claimed without overwriting an existing file.
+ */
+function writePackageAtomically(outputPath: string, chunks: Uint8Array[]): void {
+  const tmpPath = `${outputPath}.partial-${process.pid}-${toBase64(randomBytes(6)).replace(/[^A-Za-z0-9]/g, "")}`;
+  try {
+    const fd = openSync(tmpPath, "wx", 0o600);
+    try {
+      for (const chunk of chunks) {
+        let written = 0;
+        while (written < chunk.length) {
+          written += writeSync(fd, chunk, written, chunk.length - written);
+        }
+      }
+    } finally {
+      closeSync(fd);
+    }
+    try {
+      // link() fails with EEXIST instead of replacing an existing package.
+      linkSync(tmpPath, outputPath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "EEXIST") throw err;
+      // Some filesystems (e.g. exFAT, some sync folders) lack hard links.
+      if (existsSync(outputPath)) {
+        throw new BackupPackageError(`Encrypted package output already exists: ${outputPath}`);
+      }
+      renameSync(tmpPath, outputPath);
+    }
+  } finally {
+    try { rmSync(tmpPath, { force: true }); } catch { /* best-effort */ }
+  }
+}
+
 export async function createEncryptedBackupPackage(options: {
   sourceDir: string;
   outputPath: string;
   password: string;
+  /** Override of PORTABLE_BACKUP_MEDIA_CAP_BYTES (tests). */
+  mediaCapBytes?: number;
 }): Promise<EncryptedBackupPackageResult> {
   assertPassword(options.password);
 
@@ -257,17 +356,23 @@ export async function createEncryptedBackupPackage(options: {
   assertOutputOutsideSource(sourceDir, outputPath);
   assertPackageOutputAvailable(outputPath);
   const verification = await verifyBackupDirectory(sourceDir);
-  const archive = await buildArchive(sourceDir, packageFileList(verification.verified_files));
+  const allFiles = packageFileList(verification.verified_files);
+  const mediaOmitted =
+    allFiles.some(isBackupMediaPath) &&
+    exceedsPortableMediaCap(sourceDir, allFiles, options.mediaCapBytes ?? PORTABLE_BACKUP_MEDIA_CAP_BYTES);
+  const files = mediaOmitted ? allFiles.filter((file) => !isBackupMediaPath(file)) : allFiles;
+  const replacements = new Map<string, string>();
+  if (mediaOmitted) {
+    replacements.set(CHECKSUM_FILE, checksumsWithoutMedia(readFileSync(join(sourceDir, CHECKSUM_FILE), "utf8")));
+    replacements.set(MANIFEST_FILE, manifestWithoutMedia(readFileSync(join(sourceDir, MANIFEST_FILE), "utf8")));
+  }
+
   const salt = randomBytes(SALT_BYTES);
   const iv = randomBytes(IV_BYTES);
   const key = await deriveKey(options.password, salt, ["encrypt"]);
   const createdAt = new Date().toISOString();
   const ciphertext = new Uint8Array(
-    await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv },
-      key,
-      encoder.encode(JSON.stringify(archive))
-    )
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, buildArchiveBytes(sourceDir, files, replacements))
   );
 
   const metadata: PackageMetadata = {
@@ -282,7 +387,7 @@ export async function createEncryptedBackupPackage(options: {
   };
 
   mkdirSync(dirname(outputPath), { recursive: true });
-  writeFileSync(outputPath, encodePackage(metadata, ciphertext), { flag: "wx" });
+  writePackageAtomically(outputPath, [encodePackageHeader(metadata), ciphertext]);
 
   return {
     path: outputPath,
@@ -290,6 +395,7 @@ export async function createEncryptedBackupPackage(options: {
     encrypted: true,
     size_bytes: statSync(outputPath).size,
     created_at: createdAt,
+    ...(mediaOmitted ? { media_omitted: true, warnings: [MEDIA_OMITTED_WARNING] } : {}),
   };
 }
 

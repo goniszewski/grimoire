@@ -52,17 +52,24 @@ function parseMode(raw: unknown): ReprocessRequestMode | null {
   return null;
 }
 
-function hasActivePipelineJob(db: Database, bookmarkId: string): boolean {
-  const row = db
-    .query<{ count: number }, [string, JobStatus, JobStatus]>(
-      `SELECT COUNT(*) AS count
+/**
+ * Bookmark ids that already have a pending or running ingest/reprocess job.
+ * Loaded once per request so the enqueue loop does not query per target.
+ */
+function getActivePipelineBookmarkIds(db: Database): Set<string> {
+  const rows = db
+    .query<{ bookmark_id: string | null }, [JobStatus, JobStatus]>(
+      `SELECT DISTINCT json_extract(payload, '$.bookmarkId') AS bookmark_id
        FROM jobs
-       WHERE json_extract(payload, '$.bookmarkId') = ?
-         AND type IN ('ingest', 'reprocess')
-         AND status IN (?, ?)`
+       WHERE status IN (?, ?)
+         AND type IN ('ingest', 'reprocess')`
     )
-    .get(bookmarkId, JobStatus.Pending, JobStatus.Running);
-  return (row?.count ?? 0) > 0;
+    .all(JobStatus.Pending, JobStatus.Running);
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (typeof row.bookmark_id === "string") ids.add(row.bookmark_id);
+  }
+  return ids;
 }
 
 function getAllTargets(db: Database): ReprocessTarget[] {
@@ -92,7 +99,8 @@ function getFailedTargets(db: Database): ReprocessTarget[] {
            OR (
              SELECT j.status
              FROM jobs j
-             WHERE json_extract(j.payload, '$.bookmarkId') = b.id
+             -- Unary + drops b.id's TEXT affinity so idx_jobs_bookmark_created applies.
+             WHERE json_extract(j.payload, '$.bookmarkId') = +b.id
                AND j.type IN ('ingest', 'reprocess')
              ORDER BY j.created_at DESC
              LIMIT 1
@@ -181,21 +189,27 @@ export function createReprocessRoute(deps: ReprocessDeps): Hono {
     const jobIds: string[] = [];
     let skipped = 0;
 
-    for (const target of targets) {
-      if (hasActivePipelineJob(deps.db, target.id)) {
-        skipped++;
-        continue;
-      }
+    // One snapshot of active jobs plus a single write transaction keeps large
+    // batches linear instead of one query and one commit per bookmark.
+    deps.db.transaction(() => {
+      const active = getActivePipelineBookmarkIds(deps.db);
+      for (const target of targets) {
+        if (active.has(target.id)) {
+          skipped++;
+          continue;
+        }
 
-      const job = deps.queue.enqueue("reprocess", {
-        bookmarkId: target.id,
-        url: target.url,
-        mode: jobMode,
-        replaceAiFields,
-        batchId,
-      });
-      jobIds.push(job.id);
-    }
+        const job = deps.queue.enqueue("reprocess", {
+          bookmarkId: target.id,
+          url: target.url,
+          mode: jobMode,
+          replaceAiFields,
+          batchId,
+        });
+        active.add(target.id);
+        jobIds.push(job.id);
+      }
+    })();
 
     log.info("Reprocess batch enqueued", {
       batchId,

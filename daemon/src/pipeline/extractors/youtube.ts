@@ -14,6 +14,8 @@
 import { ExtractionResult } from "./types.js";
 import { log } from "../../logger.js";
 import { isPrivateHost } from "../../lib/network.js";
+import { abortable } from "../../lib/abortable.js";
+import { redactUrlForLog } from "../../lib/public-url.js";
 import { version as APP_VERSION } from "../../../package.json";
 
 const TIMEOUT_MS = 15_000;
@@ -81,11 +83,24 @@ export function parseYouTubeUrl(url: string): string | null {
   }
 }
 
-async function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
+/**
+ * Fetch a URL and read its body as text under one deadline. The timer stays
+ * armed until the body is fully read so a stalled body cannot hang the queue.
+ * The body is only read for 2xx responses.
+ */
+async function fetchTextWithTimeout(
+  url: string,
+  init?: RequestInit
+): Promise<{ ok: boolean; text: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    if (!res.ok) {
+      res.body?.cancel().catch(() => {});
+      return { ok: false, text: "" };
+    }
+    return { ok: true, text: await abortable(controller.signal, res.text()) };
   } finally {
     clearTimeout(timer);
   }
@@ -95,9 +110,9 @@ async function fetchOEmbed(videoId: string): Promise<OEmbedResponse | null> {
   const embedUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
   const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(embedUrl)}&format=json`;
   try {
-    const res = await fetchWithTimeout(oembedUrl);
+    const res = await fetchTextWithTimeout(oembedUrl);
     if (!res.ok) return null;
-    return (await res.json()) as OEmbedResponse;
+    return JSON.parse(res.text) as OEmbedResponse;
   } catch {
     return null;
   }
@@ -120,7 +135,7 @@ async function fetchCaptionTracks(videoId: string): Promise<TimedTextTrack[]> {
   });
 
   try {
-    const res = await fetchWithTimeout(url, {
+    const res = await fetchTextWithTimeout(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -131,7 +146,7 @@ async function fetchCaptionTracks(videoId: string): Promise<TimedTextTrack[]> {
     });
     if (!res.ok) return [];
 
-    const text = await res.text();
+    const text = res.text;
     if (text.length > MAX_API_RESPONSE_BYTES) {
       log.warn("YouTube: innertube response too large, skipping", { bytes: text.length });
       return [];
@@ -174,14 +189,16 @@ function isAllowedTranscriptUrl(rawUrl: unknown): rawUrl is string {
  */
 async function fetchTranscriptText(trackUrl: string): Promise<string | null> {
   if (!isAllowedTranscriptUrl(trackUrl)) {
-    log.warn("YouTube: transcript URL failed safety check, skipping", { trackUrl });
+    log.warn("YouTube: transcript URL failed safety check, skipping", {
+      trackUrl: redactUrlForLog(trackUrl),
+    });
     return null;
   }
 
   try {
-    const res = await fetchWithTimeout(trackUrl);
+    const res = await fetchTextWithTimeout(trackUrl);
     if (!res.ok) return null;
-    let xml = await res.text();
+    let xml = res.text;
     if (xml.length > MAX_TRANSCRIPT_RESPONSE_BYTES) {
       log.warn("YouTube: transcript response too large, truncating", { bytes: xml.length });
       xml = xml.slice(0, MAX_TRANSCRIPT_RESPONSE_BYTES);

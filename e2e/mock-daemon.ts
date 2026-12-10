@@ -70,6 +70,9 @@ type MockBackupEntry = {
   bookmark_count: number;
   created_at: string;
   source: "local" | "remote";
+  device_id: string | null;
+  device_name: string | null;
+  is_this_device: boolean;
 };
 
 export interface MockDaemonState {
@@ -78,6 +81,7 @@ export interface MockDaemonState {
   settings: SettingsDto;
   backupSchedule: BackupScheduleDto;
   backupDestination: BackupDestinationDto;
+  backupDevice: { id: string; name: string };
   requests: {
     health: number;
     importPreviews: number;
@@ -192,6 +196,9 @@ function makeBackupEntry(name = "smoke-backup-0"): MockBackupEntry {
     bookmark_count: 1,
     created_at: now(),
     source: "local",
+    device_id: "00000000-0000-4000-8000-000000000001",
+    device_name: "Linux device 000000",
+    is_this_device: true,
   };
 }
 
@@ -479,6 +486,16 @@ async function handleBackup(route: Route, state: MockDaemonState, url: URL) {
     return fulfillJson(route, { data: state.backupSchedule });
   }
 
+  if (pathname === "/backup/device" && method === "GET") {
+    return fulfillJson(route, { data: state.backupDevice });
+  }
+
+  if (pathname === "/backup/device" && method === "PUT") {
+    const body = route.request().postDataJSON() as { name: string };
+    state.backupDevice = { ...state.backupDevice, name: body.name.trim() };
+    return fulfillJson(route, { data: state.backupDevice });
+  }
+
   if (pathname === "/backup/destination" && method === "GET") {
     return fulfillJson(route, { data: state.backupDestination });
   }
@@ -510,6 +527,7 @@ export async function installMockDaemon(
       retention_count: 7,
       next_run_at: null,
     },
+    backupDevice: { id: "00000000-0000-4000-8000-000000000001", name: "Linux device 000000" },
     backupDestination: {
       path: "/tmp/little-imp-smoke/backups",
       is_custom: false,

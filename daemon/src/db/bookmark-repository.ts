@@ -6,6 +6,7 @@ import {
   appendCategoryFilterCondition,
   appendTagFilterCondition,
   buildBookmarkOrderBy,
+  normalizeDateLowerBound,
   normalizeDateUpperBound,
 } from "./bookmark-filters.js";
 import type { BookmarkParityFilters, BookmarkSortOptions, BookmarkTagFilters } from "./bookmark-filters.js";
@@ -60,11 +61,25 @@ export interface FilterOptions extends BookmarkParityFilters, BookmarkTagFilters
   read_later?: 0 | 1;
 }
 
+export interface AggregateOptions {
+  /**
+   * Maximum tag rows and domain rows to return, each list capped independently.
+   * Omitted: both lists are complete.
+   */
+  listLimit?: number;
+}
+
 export interface BookmarkAggregates {
   total: number;
   categories: Array<{ id: string; name: string; count: number }>;
   tags: Array<{ name: string; count: number }>;
+  /** Distinct tags matching the filter context, before listLimit. */
+  tags_total: number;
+  tags_truncated: boolean;
   domains: Array<{ domain: string; count: number }>;
+  /** Distinct domains matching the filter context, before listLimit. */
+  domains_total: number;
+  domains_truncated: boolean;
   read: { read: number; unread: number };
   pinned: { pinned: number; unpinned: number };
   read_later: { yes: number; no: number };
@@ -261,8 +276,13 @@ export class BookmarkRepository {
   }
 
   /** Aggregate active-library counts under the same filter context as bookmark listing. */
-  aggregates(filters: FilterOptions = {}): BookmarkAggregates {
+  aggregates(filters: FilterOptions = {}, options: AggregateOptions = {}): BookmarkAggregates {
     const { where, params } = this.buildBookmarkWhere(filters);
+    // SQLite treats a negative LIMIT as no limit.
+    const limit =
+      options.listLimit !== undefined && Number.isFinite(options.listLimit)
+        ? Math.max(Math.trunc(options.listLimit), 1)
+        : -1;
 
     const summary = this.db
       .query<
@@ -300,33 +320,48 @@ export class BookmarkRepository {
       )
       .all(...params);
 
-    const tags = this.db
-      .query<{ name: string; count: number }, (string | number)[]>(
-        `SELECT t.name, COUNT(DISTINCT b.id) AS count
-         FROM bookmarks b
-         JOIN bookmark_tags bt ON bt.bookmark_id = b.id
-         JOIN tags t ON t.id = bt.tag_id
-         ${where}
-         GROUP BY t.id, t.name
-         ORDER BY count DESC, t.name ASC`
+    // Drive from bookmarks into the (bookmark_id, tag_id) primary key: one covering
+    // lookup per matching bookmark is ~3x cheaper than probing bookmarks by TEXT id
+    // for every bookmark_tags row. COUNT(*) OVER () reports the uncapped list size.
+    const tagRows = this.db
+      .query<{ name: string; count: number; total: number }, (string | number)[]>(
+        `SELECT t.name, x.count, COUNT(*) OVER () AS total
+         FROM (
+           SELECT bt.tag_id, COUNT(*) AS count
+           FROM bookmarks b
+           CROSS JOIN bookmark_tags bt ON bt.bookmark_id = b.id
+           ${where}
+           GROUP BY bt.tag_id
+         ) x
+         JOIN tags t ON t.id = x.tag_id
+         ORDER BY x.count DESC, t.name ASC
+         LIMIT ?`
       )
-      .all(...params);
+      .all(...params, limit);
 
-    const domains = this.db
-      .query<{ domain: string; count: number }, (string | number)[]>(
-        `SELECT b.domain, COUNT(*) AS count
+    const domainRows = this.db
+      .query<{ domain: string; count: number; total: number }, (string | number)[]>(
+        `SELECT b.domain, COUNT(*) AS count, COUNT(*) OVER () AS total
          FROM bookmarks b
          ${where}
          GROUP BY b.domain
-         ORDER BY count DESC, b.domain ASC`
+         ORDER BY count DESC, b.domain ASC
+         LIMIT ?`
       )
-      .all(...params);
+      .all(...params, limit);
+
+    const tagsTotal = tagRows[0]?.total ?? 0;
+    const domainsTotal = domainRows[0]?.total ?? 0;
 
     return {
       total: summary?.total ?? 0,
       categories,
-      tags,
-      domains,
+      tags: tagRows.map(({ name, count }) => ({ name, count })),
+      tags_total: tagsTotal,
+      tags_truncated: tagsTotal > tagRows.length,
+      domains: domainRows.map(({ domain, count }) => ({ domain, count })),
+      domains_total: domainsTotal,
+      domains_truncated: domainsTotal > domainRows.length,
       read: {
         read: summary?.read_count ?? 0,
         unread: summary?.unread_count ?? 0,
@@ -518,13 +553,22 @@ export class BookmarkRepository {
     return info.changes > 0;
   }
 
-  /** List trashed bookmarks, ordered by trashed_at desc. Capped at 500 rows. */
-  listTrashed(limit = 500): BookmarkWithTags[] {
+  /** Number of bookmarks currently in the trash. */
+  countTrashed(): number {
+    return (
+      this.db
+        .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM bookmarks WHERE is_trashed = 1")
+        .get()?.count ?? 0
+    );
+  }
+
+  /** List trashed bookmarks, ordered by trashed_at desc. Capped at 500 rows per call. */
+  listTrashed(limit = 500, offset = 0): BookmarkWithTags[] {
     const rows = this.db
-      .query<BookmarkRow, [number]>(
-        "SELECT * FROM bookmarks WHERE is_trashed = 1 ORDER BY trashed_at DESC, created_at DESC LIMIT ?"
+      .query<BookmarkRow, [number, number]>(
+        "SELECT * FROM bookmarks WHERE is_trashed = 1 ORDER BY trashed_at DESC, created_at DESC, id ASC LIMIT ? OFFSET ?"
       )
-      .all(limit);
+      .all(limit, offset);
 
     if (rows.length === 0) return [];
 
@@ -581,9 +625,13 @@ export class BookmarkRepository {
     return info.changes;
   }
 
-  /** Upsert a tag by name (case-insensitive) and link it to a bookmark. */
+  /**
+   * Upsert a tag by name (case-insensitive) and link it to a bookmark.
+   * Names are trimmed; blank names are ignored.
+   */
   addTag(bookmarkId: string, tagName: string): void {
-    const normalised = tagName.toLowerCase();
+    const normalised = tagName.trim().toLowerCase();
+    if (!normalised) return;
     // INSERT OR IGNORE ensures we never duplicate; RETURNING gives us the id
     // whether the row is new or already existed (SELECT fallback handles the
     // case where INSERT was a no-op and nothing is returned).
@@ -661,7 +709,7 @@ export class BookmarkRepository {
     appendCategoryFilterCondition(conditions, params, filters);
     if (filters.date_from) {
       conditions.push("b.created_at >= ?");
-      params.push(filters.date_from);
+      params.push(normalizeDateLowerBound(filters.date_from));
     }
     if (filters.date_to) {
       conditions.push("b.created_at <= ?");

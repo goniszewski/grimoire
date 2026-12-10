@@ -10,6 +10,7 @@
  */
 
 import { log } from "../logger.js";
+import { abortable } from "../lib/abortable.js";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
@@ -100,10 +101,8 @@ export async function getEmbedding(
         signal: controller.signal,
       });
 
-      clearTimeout(timer);
-
       if (res.status === 429 || res.status >= 500) {
-        const errText = await res.text().catch(() => "");
+        const errText = await abortable(controller.signal, res.text()).catch(() => "");
         lastErr = new Error(`HTTP ${res.status}: ${errText.slice(0, 200)}`);
         log.warn("Embedding request retryable error", { attempt, status: res.status });
         if (attempt < MAX_ATTEMPTS) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
@@ -111,11 +110,11 @@ export async function getEmbedding(
       }
 
       if (!res.ok) {
-        const errText = await res.text().catch(() => "");
+        const errText = await abortable(controller.signal, res.text()).catch(() => "");
         throw new Error(`Embedding API HTTP ${res.status}: ${errText.slice(0, 200)}`);
       }
 
-      const json = await res.json() as {
+      const json = await abortable(controller.signal, res.json()) as {
         data?: Array<{ embedding?: number[] }>;
       };
 
@@ -126,7 +125,6 @@ export async function getEmbedding(
 
       return vector as number[];
     } catch (err) {
-      clearTimeout(timer);
       const isAbort = err instanceof Error && err.name === "AbortError";
       const msg = err instanceof Error ? err.message : String(err);
       // Non-abort errors that aren't transient HTTP errors (already handled above)
@@ -138,6 +136,9 @@ export async function getEmbedding(
       lastErr = new Error(msg);
       log.warn("Embedding request timeout, retrying", { attempt, error: msg });
       if (attempt < MAX_ATTEMPTS) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+    } finally {
+      // Cleared only after the body is read: the deadline covers the whole response.
+      clearTimeout(timer);
     }
   }
 

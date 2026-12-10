@@ -597,3 +597,67 @@ describe("BookmarkDetailContent — actions", () => {
     expect(onSelectRelated).toHaveBeenCalledWith(expect.objectContaining({ id: "bm-rel" }));
   });
 });
+
+describe("BookmarkDetailContent — review regressions", () => {
+  it("normalises typed tags like the Add dialog and splits on commas", async () => {
+    const onUpdateTags = vi.fn();
+    const user = userEvent.setup();
+    render(<BookmarkDetailContent {...defaultProps(makeBookmark({ tags: ["js"] }), { onUpdateTags })} />);
+
+    await user.type(screen.getByPlaceholderText("add tag..."), "Web Dev, JS,react{Enter}");
+
+    expect(onUpdateTags).toHaveBeenCalledWith("bm-1", ["js", "web-dev", "react"]);
+  });
+
+  it("removes a tag and changes the category from the keyboard", async () => {
+    const onUpdateTags = vi.fn();
+    const onUpdateCategory = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <BookmarkDetailContent
+        {...defaultProps(makeBookmark({ tags: ["typescript", "testing"] }), { onUpdateTags, onUpdateCategory })}
+      />
+    );
+
+    screen.getByRole("button", { name: "Remove tag typescript" }).focus();
+    await user.keyboard("{Enter}");
+    expect(onUpdateTags).toHaveBeenCalledWith("bm-1", ["testing"]);
+
+    screen.getByRole("button", { name: /Change category/ }).focus();
+    await user.keyboard("{Enter}");
+    const input = screen.getByRole("textbox", { name: /Category name/ });
+    await user.clear(input);
+    await user.type(input, "Reading{Enter}");
+    expect(onUpdateCategory).toHaveBeenCalledWith("bm-1", "Reading");
+  });
+
+  it("lets an empty category move the bookmark to Uncategorized", async () => {
+    const onUpdateCategory = vi.fn();
+    const user = userEvent.setup();
+    render(<BookmarkDetailContent {...defaultProps(makeBookmark(), { onUpdateCategory })} />);
+
+    await user.click(screen.getByRole("button", { name: /Change category/ }));
+    const input = screen.getByRole("textbox", { name: /Category name/ });
+    await user.clear(input);
+    await user.keyboard("{Enter}");
+
+    expect(onUpdateCategory).toHaveBeenCalledWith("bm-1", "");
+  });
+
+  it("reports a failed note save instead of failing silently", async () => {
+    const { toast } = await import("@/hooks/use-toast");
+    const onUpdateNotes = vi.fn(() => Promise.reject(new Error("Daemon offline")));
+    const user = userEvent.setup();
+    render(<BookmarkDetailContent {...defaultProps(makeBookmark({ notes: null }), { onUpdateNotes })} />);
+
+    await user.click(screen.getByRole("button", { name: /add a personal note/i }));
+    await user.type(screen.getByPlaceholderText(/Add a personal note/), "hello");
+    const saveButton = screen.getAllByRole("button").find((button) => button.querySelector(".lucide-check"));
+    await user.click(saveButton!);
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Could not save note",
+      variant: "destructive",
+    })));
+  });
+});

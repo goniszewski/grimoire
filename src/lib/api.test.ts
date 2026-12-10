@@ -7,6 +7,7 @@ import {
   fetchAiModels,
   importBookmarksFile,
   listLibraryAggregates,
+  listTrashedBookmarks,
   listBookmarks,
   previewImportBookmarksFile,
   recordBookmarkOpen,
@@ -353,10 +354,34 @@ describe("library filter API", () => {
     expect(url.searchParams.get("opened_count_min")).toBe("1");
     expect(url.searchParams.get("last_opened_to")).toBe("2026-06-02");
     expect(url.searchParams.get("limit")).toBeNull();
+    expect(url.searchParams.get("list_limit")).toBeNull();
     expect(url.searchParams.get("offset")).toBeNull();
     expect(url.searchParams.get("sort")).toBeNull();
     expect(url.searchParams.get("direction")).toBeNull();
     expect(url.searchParams.get("archived")).toBeNull();
+  });
+
+  it("sends the aggregate list cap and the trash page window", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(JSON.stringify({ data: [], pagination: { total: 0, limit: 500, offset: 0, has_more: false } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    );
+
+    await listLibraryAggregates({ list_limit: 200 });
+    await listTrashedBookmarks({ limit: 500, offset: 500 });
+    await listTrashedBookmarks();
+
+    const aggregatesUrl = new URL(String(fetchSpy.mock.calls[0][0]));
+    expect(aggregatesUrl.pathname).toBe("/bookmarks/aggregates");
+    expect(aggregatesUrl.searchParams.get("list_limit")).toBe("200");
+    expect(aggregatesUrl.searchParams.get("limit")).toBeNull();
+    const trashUrl = new URL(String(fetchSpy.mock.calls[1][0]));
+    expect(trashUrl.pathname).toBe("/trash");
+    expect(trashUrl.searchParams.get("limit")).toBe("500");
+    expect(trashUrl.searchParams.get("offset")).toBe("500");
+    expect(new URL(String(fetchSpy.mock.calls[2][0])).search).toBe("");
   });
 
   it("serializes server sort params for search requests", async () => {

@@ -6,6 +6,7 @@ import {
   chatCompletion,
 } from "./llm-client.js";
 import { log } from "../logger.js";
+import { abortable } from "../lib/abortable.js";
 
 export type OpenAiCompatibleLlmProvider =
   | "openai"
@@ -14,6 +15,7 @@ export type OpenAiCompatibleLlmProvider =
   | "openai_compatible"
   | "deepseek"
   | "cheaperinference"
+  | "requesty"
   | "litellm";
 
 export interface OpenAiCompatibleLlmConfig extends LlmConfig {
@@ -107,10 +109,8 @@ async function anthropicMessages(
         signal: controller.signal,
       });
 
-      clearTimeout(timer);
-
       if (res.status === 429 || res.status >= 500) {
-        const text = await res.text().catch(() => "");
+        const text = await abortable(controller.signal, res.text()).catch(() => "");
         lastErr = new LlmError(`HTTP ${res.status}: ${text.slice(0, 200)}`, true);
         log.warn("Anthropic request failed (retryable)", {
           attempt,
@@ -122,13 +122,13 @@ async function anthropicMessages(
       }
 
       if (!res.ok) {
-        const text = await res.text().catch(() => "");
+        const text = await abortable(controller.signal, res.text()).catch(() => "");
         throw new LlmError(`HTTP ${res.status}: ${text.slice(0, 200)}`, false);
       }
 
       let json: unknown;
       try {
-        json = await res.json();
+        json = await abortable(controller.signal, res.json());
       } catch {
         throw new LlmError("Failed to parse Anthropic response JSON", true);
       }
@@ -150,7 +150,6 @@ async function anthropicMessages(
 
       return content;
     } catch (err) {
-      clearTimeout(timer);
 
       if (err instanceof LlmError) {
         if (!err.retryable) throw err;
@@ -163,6 +162,9 @@ async function anthropicMessages(
       lastErr = new LlmError(`Request timeout/network error: ${msg}`, true);
       log.warn("Anthropic request error (retryable)", { attempt, error: msg, model: config.model });
       if (attempt < MAX_ATTEMPTS) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+    } finally {
+      // Cleared only after the body is read: the deadline covers the whole response.
+      clearTimeout(timer);
     }
   }
 

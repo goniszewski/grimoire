@@ -25,9 +25,16 @@ const CSV_HEADERS = [
   "notes",
 ];
 
-function escapeCSV(v: string | null | undefined): string {
-  const s = (v ?? "").replace(/\r/g, " ");
-  if (s.includes('"') || s.includes(",") || s.includes("\n")) {
+// Spreadsheet apps evaluate a cell that starts with one of these as a formula
+// (CWE-1236). Titles come verbatim from bookmarked pages, so defang them.
+const FORMULA_PREFIX = /^[=+\-@\t\r]/;
+
+export function escapeCSV(v: string | null | undefined): string {
+  let s = (v ?? "").replace(/\r/g, " ");
+  if (FORMULA_PREFIX.test(s)) {
+    s = `'${s}`;
+  }
+  if (s.includes('"') || s.includes(",") || s.includes("\n") || s.startsWith("'")) {
     return `"${s.replace(/"/g, '""')}"`;
   }
   return s;

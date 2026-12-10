@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
-import { useBookmarks, bookmarkKeys } from "./use-bookmarks";
+import { useBookmarks, bookmarkKeys, localDayEndInstant, localDayStartInstant } from "./use-bookmarks";
 import type {
   ApiBookmark,
   ApiCategory,
@@ -221,7 +221,16 @@ beforeEach(() => {
   mockedListCategories.mockResolvedValue(categoryTreeResponse([]));
   mockedListDomains.mockResolvedValue(domainListResponse());
   mockedListLibraryAggregates.mockResolvedValue(libraryAggregatesResponse());
-  mockedListTags.mockResolvedValue(tagListResponse());
+  // Tags the tests filter by exist; a stored filter on an unknown tag is dropped.
+  mockedListTags.mockResolvedValue(tagListResponse(
+    ["typescript", "react", "saved-tag", "shared-tag", "android", "app", "other"].map((name, index) => ({
+      id: `tag-${index}`,
+      name,
+      description: null,
+      created_at: "2024-01-01T00:00:00Z",
+      bookmark_count: 1,
+    }))
+  ));
   mockedListBookmarks.mockResolvedValue(bookmarkListResponse([]));
   mockedSearchBookmarks.mockResolvedValue(searchResponse());
   mockedUpdateBookmark.mockResolvedValue({ data: makeApiBookmark() });
@@ -267,13 +276,14 @@ describe("useBookmarks — library view preferences", () => {
       offset: 0,
       tag: "typescript",
       domain: "example.com",
-      date_from: "2026-05-01",
-      date_to: "2026-05-31",
+      // Stored days are local calendar days; the daemon gets their local bounds as UTC instants.
+      date_from: localDayStartInstant(new Date(2026, 4, 1)),
+      date_to: localDayEndInstant(new Date(2026, 4, 31)),
       read_later: true,
       read_state: "unread",
       is_pinned: false,
       opened_count_min: 2,
-      last_opened_from: "2026-06-01",
+      last_opened_from: localDayStartInstant(new Date(2026, 5, 1)),
       sort: "opened_count",
       direction: "desc",
     }));
@@ -391,13 +401,13 @@ describe("useBookmarks — library view preferences", () => {
     expect(result.current.dateRange).toEqual({ from: null, to: null });
     expect(result.current.lastOpenedRange).toEqual({
       from: null,
-      to: new Date("2026-07-01T00:00:00.000Z"),
+      to: new Date(2026, 6, 1),
     });
     const params = mockedListBookmarks.mock.calls.at(-1)?.[0] ?? {};
     expect(params.date_from).toBeUndefined();
     expect(params.date_to).toBeUndefined();
     expect(params.last_opened_from).toBeUndefined();
-    expect(params).toHaveProperty("last_opened_to", "2026-07-01");
+    expect(params).toHaveProperty("last_opened_to", localDayEndInstant(new Date(2026, 6, 1)));
   });
 });
 
@@ -657,10 +667,12 @@ describe("useBookmarks — search", () => {
     act(() => result.current.setOpenActivityFilter("opened-2-plus"));
     act(() =>
       result.current.setLastOpenedRange({
-        from: new Date("2026-06-01T00:00:00.000Z"),
-        to: new Date("2026-06-02T00:00:00.000Z"),
+        from: new Date(2026, 5, 1),
+        to: new Date(2026, 5, 2),
       })
     );
+    const lastOpenedFrom = localDayStartInstant(new Date(2026, 5, 1));
+    const lastOpenedTo = localDayEndInstant(new Date(2026, 5, 2));
 
     await waitFor(() =>
       expect(mockedListBookmarks).toHaveBeenLastCalledWith(
@@ -668,8 +680,8 @@ describe("useBookmarks — search", () => {
           read_state: "unread",
           is_pinned: true,
           opened_count_min: 2,
-          last_opened_from: "2026-06-01",
-          last_opened_to: "2026-06-02",
+          last_opened_from: lastOpenedFrom,
+          last_opened_to: lastOpenedTo,
         })
       )
     );
@@ -677,8 +689,8 @@ describe("useBookmarks — search", () => {
       read_state: "unread",
       is_pinned: true,
       opened_count_min: 2,
-      last_opened_from: "2026-06-01",
-      last_opened_to: "2026-06-02",
+      last_opened_from: lastOpenedFrom,
+      last_opened_to: lastOpenedTo,
     });
 
     act(() => result.current.setSearchQuery("react"));
@@ -688,8 +700,8 @@ describe("useBookmarks — search", () => {
           read_state: "unread",
           is_pinned: true,
           opened_count_min: 2,
-          last_opened_from: "2026-06-01",
-          last_opened_to: "2026-06-02",
+          last_opened_from: lastOpenedFrom,
+          last_opened_to: lastOpenedTo,
         })
       ),
       { timeout: 2000 }
@@ -898,7 +910,7 @@ describe("useBookmarks — bookmark mutation patches", () => {
       expect(mockedUpdateBookmark).toHaveBeenLastCalledWith("bm-1", { tags: ["typescript", "testing"] })
     );
 
-    act(() => result.current.updateBookmarkCategory("bm-1", "Research"));
+    await act(async () => { await result.current.updateBookmarkCategory("bm-1", "Research"); });
     await waitFor(() => expect(mockedUpdateBookmark).toHaveBeenLastCalledWith("bm-1", { category_id: "cat-2" }));
 
     act(() => result.current.pinBookmark("bm-1"));
@@ -963,7 +975,7 @@ describe("useBookmarks — bookmark mutation patches", () => {
 
     const categoryCallsBeforeCategoryChange = mockedListCategories.mock.calls.length;
     const aggregateCallsBeforeCategoryChange = mockedListLibraryAggregates.mock.calls.length;
-    act(() => result.current.updateBookmarkCategory("bm-1", "Research"));
+    await act(async () => { await result.current.updateBookmarkCategory("bm-1", "Research"); });
     await waitFor(() => expect(mockedUpdateBookmark).toHaveBeenLastCalledWith("bm-1", { category_id: "cat-research" }));
     await waitFor(() =>
       expect(mockedListCategories.mock.calls.length).toBeGreaterThan(categoryCallsBeforeCategoryChange)
@@ -1053,7 +1065,7 @@ describe("useBookmarks — tag / category / domain aggregates", () => {
 
     const { result } = renderHook(() => useBookmarks(), { wrapper: makeWrapper() });
     await waitFor(() => expect(result.current.isLoading).toBe(false), { timeout: 3000 });
-    await waitFor(() => expect(mockedListLibraryAggregates).toHaveBeenCalledWith({}));
+    await waitFor(() => expect(mockedListLibraryAggregates).toHaveBeenCalledWith({ list_limit: 200 }));
 
     act(() => {
       result.current.setSelectedTag("typescript");
@@ -1071,7 +1083,7 @@ describe("useBookmarks — tag / category / domain aggregates", () => {
       }))
     );
     expect(
-      mockedListLibraryAggregates.mock.calls.every(([params]) => Object.keys(params ?? {}).length === 0)
+      mockedListLibraryAggregates.mock.calls.every(([params]) => JSON.stringify(params) === JSON.stringify({ list_limit: 200 }))
     ).toBe(true);
   });
 
@@ -1240,5 +1252,197 @@ describe("useBookmarks — tag / category / domain aggregates", () => {
 
     await waitFor(() => expect(mockedListCategories.mock.calls.length).toBeGreaterThan(categoryCallsBeforeImport));
     await waitFor(() => expect(mockedListLibraryAggregates.mock.calls.length).toBeGreaterThan(aggregateCallsBeforeImport));
+  });
+});
+
+describe("useBookmarks — local-day date filters", () => {
+  it("sends the picked local day's bounds as UTC instants and persists the local day", async () => {
+    const { result } = renderHook(() => useBookmarks(), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.isLoading).toBe(false), { timeout: 3000 });
+
+    const picked = new Date(2026, 0, 15); // local midnight, as react-day-picker returns it
+    act(() => result.current.setDateRange({ from: picked, to: picked }));
+
+    const expectedFrom = new Date(2026, 0, 15, 0, 0, 0).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const expectedTo = new Date(2026, 0, 15, 23, 59, 59).toISOString().replace(/\.\d{3}Z$/, "Z");
+    await waitFor(() =>
+      expect(mockedListBookmarks).toHaveBeenLastCalledWith(
+        expect.objectContaining({ date_from: expectedFrom, date_to: expectedTo })
+      )
+    );
+    expect(JSON.parse(localStorage.getItem(LIBRARY_VIEW_PREFERENCES_KEY)!).dateRange).toEqual({
+      from: "2026-01-15",
+      to: "2026-01-15",
+    });
+  });
+
+  it("formats instants without milliseconds and keeps the local calendar day", () => {
+    const day = new Date(2026, 2, 5);
+    expect(localDayStartInstant(day)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    expect(new Date(localDayStartInstant(day)).getDate()).toBe(5);
+    expect(new Date(localDayEndInstant(day)).getDate()).toBe(5);
+    expect(new Date(localDayEndInstant(day)).getHours()).toBe(23);
+  });
+});
+
+describe("useBookmarks — review regressions", () => {
+  it("drops a stored tag filter whose tag no longer exists", async () => {
+    localStorage.setItem(LIBRARY_VIEW_PREFERENCES_KEY, JSON.stringify({ selectedTag: "deleted-tag" }));
+    const { result } = renderHook(() => useBookmarks(), { wrapper: makeWrapper() });
+    expect(result.current.selectedTag).toBe("deleted-tag");
+    await waitFor(() => expect(result.current.selectedTag).toBeNull());
+  });
+
+  it("refetches the tag list once before dropping a tag the cached list does not know yet", async () => {
+    const tag = (name: string) => ({ id: `tag-${name}`, name, description: null, created_at: "2024-01-01T00:00:00Z", bookmark_count: 1 });
+    // The first (cached) list predates the tag; the fresh list has it.
+    let tagListCalls = 0;
+    mockedListTags.mockImplementation(async () => {
+      tagListCalls += 1;
+      return tagListResponse(tagListCalls === 1 ? [tag("other")] : [tag("other"), tag("just-created")]);
+    });
+    localStorage.setItem(LIBRARY_VIEW_PREFERENCES_KEY, JSON.stringify({ selectedTag: "just-created" }));
+    const { result } = renderHook(() => useBookmarks(), { wrapper: makeWrapper() });
+    await waitFor(() => expect(tagListCalls).toBe(2));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(result.current.selectedTag).toBe("just-created");
+  });
+
+  it("refreshes the full tag list after adding a bookmark", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client: qc }, children);
+    (api.createBookmark as unknown as { mockResolvedValue: (value: unknown) => void })
+      .mockResolvedValue({ data: makeApiBookmark({ id: "bm-new" }) });
+    const { result } = renderHook(() => useBookmarks(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false), { timeout: 3000 });
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    await act(async () => { await result.current.addBookmark("https://example.com/new", { tags: ["fresh"] }); });
+    const keys = invalidate.mock.calls.map(([filters]) => JSON.stringify(filters?.queryKey));
+    expect(keys).toContain(JSON.stringify(bookmarkKeys.tags));
+  });
+
+  it("applies a session-only Later filter without persisting it", async () => {
+    const { result } = renderHook(() => useBookmarks(), { wrapper: makeWrapper() });
+    act(() => result.current.setReadLaterOnly(true, { persist: false }));
+    expect(result.current.readLaterOnly).toBe(true);
+    act(() => result.current.setReadStateFilter("unread"));
+    expect(JSON.parse(localStorage.getItem(LIBRARY_VIEW_PREFERENCES_KEY)!).readLaterOnly).toBe(false);
+  });
+
+  it("keeps the current page and its error when a page fetch fails", async () => {
+    mockedListBookmarks.mockImplementation(async (params: ListBookmarksParams) => {
+      if ((params.offset ?? 0) > 0) throw new Error("daemon down");
+      return bookmarkPageResponse([makeApiBookmark({ id: "bm-1" })], 45, 20, 0);
+    });
+    const { result } = renderHook(() => useBookmarks(), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.isLoading).toBe(false), { timeout: 3000 });
+
+    act(() => result.current.goToNextPage());
+    await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 3000 });
+    // Not silently reset to page 1 (which would hide the error).
+    expect(result.current.pagination.offset).toBe(20);
+    expect(result.current.canGoPreviousPage).toBe(true);
+  });
+
+  it("does not let a late failure roll back another bookmark's successful update", async () => {
+    mockedListBookmarks.mockResolvedValue(bookmarkListResponse([
+      makeApiBookmark({ id: "bm-a" }),
+      makeApiBookmark({ id: "bm-b" }),
+    ]));
+    let rejectA: (error: Error) => void = () => undefined;
+    mockedUpdateBookmark.mockImplementation(((id: string) =>
+      id === "bm-a"
+        ? new Promise((_, reject) => { rejectA = reject; })
+        : Promise.resolve({ data: makeApiBookmark({ id }) })) as never);
+    const { result } = renderHook(() => useBookmarks(), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current.bookmarks).toHaveLength(2), { timeout: 3000 });
+    // Server state after B succeeds.
+    mockedListBookmarks.mockResolvedValue(bookmarkListResponse([
+      makeApiBookmark({ id: "bm-a" }),
+      makeApiBookmark({ id: "bm-b", read_later: 1 }),
+    ]));
+
+    const a = result.current.setReadLater("bm-a", true).catch(() => undefined);
+    await act(async () => { await result.current.setReadLater("bm-b", true); });
+    await act(async () => { rejectA(new Error("not found")); await a; });
+
+    await waitFor(() => {
+      const byId = Object.fromEntries(result.current.bookmarks.map((b) => [b.id, b.read_later]));
+      expect(byId).toEqual({ "bm-a": 0, "bm-b": 1 });
+    });
+  });
+
+  it("patches the open detail record so a second tag edit builds on the first", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client: qc }, children);
+    // Opened from the palette: not in the loaded list, only in the detail cache.
+    qc.setQueryData(["bookmark-detail", "bm-off-page"], { data: makeApiBookmark({ id: "bm-off-page", tags: ["x"] }) });
+    let resolveFirst: (value: unknown) => void = () => undefined;
+    vi.mocked(api.updateBookmark).mockImplementationOnce((() => new Promise((resolve) => { resolveFirst = resolve; })) as never);
+    const { result } = renderHook(() => useBookmarks(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false), { timeout: 3000 });
+
+    act(() => result.current.updateBookmarkTags("bm-off-page", ["x", "a"]));
+    await waitFor(() =>
+      expect(qc.getQueryData<{ data: ApiBookmark }>(["bookmark-detail", "bm-off-page"])?.data.tags).toEqual(["x", "a"])
+    );
+    await act(async () => { resolveFirst({ data: makeApiBookmark({ id: "bm-off-page", tags: ["x", "a"] }) }); });
+  });
+});
+
+describe("useBookmarks — bulk batches", () => {
+  it("refreshes the library once after a batch of updates and deletes, not per item", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client: qc }, children);
+    vi.mocked(api.deleteBookmark).mockResolvedValue(undefined as never);
+    const { result } = renderHook(() => useBookmarks(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false), { timeout: 3000 });
+
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    const keysOf = () => invalidate.mock.calls.map(([filters]) => JSON.stringify(filters?.queryKey));
+
+    await act(async () => {
+      await result.current.runBatch(() => Promise.allSettled([
+        result.current.setReadLater("bm-1", true),
+        result.current.setReadLater("bm-2", true),
+        result.current.setBookmarkCategory("bm-3", null),
+        result.current.deleteBookmark("bm-4"),
+        result.current.deleteBookmark("bm-5"),
+      ]));
+    });
+
+    const keys = keysOf();
+    expect(keys.filter((key) => key === JSON.stringify(bookmarkKeys.all))).toHaveLength(1);
+    expect(keys.filter((key) => key === JSON.stringify(bookmarkKeys.lists()))).toHaveLength(0);
+    expect(keys.filter((key) => key === JSON.stringify([...bookmarkKeys.all, "aggregates"]))).toHaveLength(0);
+    expect(keys.filter((key) => key === JSON.stringify(["search"]))).toHaveLength(1);
+
+    // Outside a batch, single mutations still refresh on their own.
+    invalidate.mockClear();
+    await act(async () => { await result.current.setReadLater("bm-1", false); });
+    expect(keysOf()).toContain(JSON.stringify(bookmarkKeys.lists()));
+  });
+
+  it("still refreshes once when every item in the batch fails", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client: qc }, children);
+    mockedUpdateBookmark.mockImplementation(async () => { throw new Error("offline"); });
+    const { result } = renderHook(() => useBookmarks(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false), { timeout: 3000 });
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+
+    await act(async () => {
+      await result.current.runBatch(() => Promise.allSettled([
+        result.current.setReadLater("bm-1", true),
+        result.current.setReadLater("bm-2", true),
+      ]));
+    });
+
+    const keys = invalidate.mock.calls.map(([filters]) => JSON.stringify(filters?.queryKey));
+    expect(keys.filter((key) => key === JSON.stringify(bookmarkKeys.all))).toHaveLength(1);
   });
 });

@@ -21,7 +21,7 @@ import { version as APP_VERSION } from "../../package.json";
 import { Config } from "../config.js";
 import { log } from "../logger.js";
 import { settingsManager, type Settings } from "../settings.js";
-import { nextCronRunAt } from "../lib/cron.js";
+import { backupCronError, effectiveBackupCron, nextCronRunAt } from "../lib/cron.js";
 import {
   BackupPackageError,
   createEncryptedBackupPackage,
@@ -37,7 +37,25 @@ import {
   testS3Connection,
 } from "../lib/s3.js";
 import { runMigrations } from "../db/migrations.js";
-import { localHealthUrl, restartCommandForPlatform, rollbackInstructions } from "../restore-recovery.js";
+import {
+  localHealthUrl,
+  restartCommandForPlatform,
+  rollbackInstructions,
+} from "../restore-recovery.js";
+import {
+  applyRestoredMedia,
+  checksumsWithoutMedia,
+  copyBackupMedia,
+  exceedsPortableMediaCap,
+  isBackupMediaPath,
+  manifestWithoutMedia,
+  MEDIA_OMITTED_WARNING,
+  PORTABLE_BACKUP_MEDIA_CAP_BYTES,
+} from "../backup/media.js";
+import { isBackupLockHeld, releaseBackupLock, tryAcquireBackupLock } from "../backup/lock.js";
+import { carryForwardIntegrationTokens } from "../db/integration-token-repository.js";
+import { planRestoredSettings } from "../backup/restore-settings.js";
+import { deviceFolderSuffix, loadDeviceIdentity, setDeviceName } from "../backup/device.js";
 
 interface BackupDeps {
   db: Database;
@@ -50,6 +68,11 @@ interface BackupDeps {
    * touching the settingsManager singleton.
    */
   s3Config?: import("../settings.js").BackupS3Settings;
+  /**
+   * Called right before a restore closes `db`, so background work using the
+   * handle (scheduled tasks) can stop instead of failing on a closed database.
+   */
+  onDatabaseClose?: () => void;
 }
 
 const BACKUP_FORMAT_VERSION = 1;
@@ -72,6 +95,7 @@ type PortableSettings = {
     openai_compatible: Omit<Settings["ai"]["openai_compatible"], "api_key">;
     deepseek: Omit<Settings["ai"]["deepseek"], "api_key">;
     cheaperinference: Omit<Settings["ai"]["cheaperinference"], "api_key">;
+    requesty: Omit<Settings["ai"]["requesty"], "api_key">;
     litellm: Omit<Settings["ai"]["litellm"], "api_key">;
     embeddings: {
       provider: Settings["ai"]["embeddings"]["provider"];
@@ -114,7 +138,15 @@ interface BackupManifest {
     min_app_version: string;
     restore_supported: boolean;
   };
+  /** "scheduled" for snapshots made by the schedule; only those are pruned by retention. */
+  trigger?: BackupTrigger;
+  /** Device that made the snapshot; retention and the due-check only act on their own device's snapshots. */
+  device_id?: string;
+  /** The device's label from device.json (never the host name). */
+  device_name?: string;
 }
+
+export type BackupTrigger = "manual" | "scheduled";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -197,6 +229,7 @@ function portableSettings(settings: Settings): PortableSettings {
       },
       deepseek: portableEndpoint(settings.ai.deepseek),
       cheaperinference: portableEndpoint(settings.ai.cheaperinference),
+      requesty: portableEndpoint(settings.ai.requesty),
       litellm: portableEndpoint(settings.ai.litellm),
       embeddings: {
         provider: settings.ai.embeddings.provider,
@@ -266,11 +299,16 @@ function parseChecksumFile(contents: string): Array<{ hash: string; relativePath
   return entries;
 }
 
-async function writeChecksums(rootDir: string, relativePaths: string[], checksumPath: string): Promise<void> {
+async function writeChecksums(
+  rootDir: string,
+  relativePaths: string[],
+  checksumPath: string,
+  knownHashes: Map<string, string> = new Map()
+): Promise<void> {
   const lines: string[] = [];
   for (const relativePath of relativePaths) {
     assertSafeBackupRelativePath(relativePath);
-    const hash = await sha256File(join(rootDir, relativePath));
+    const hash = knownHashes.get(relativePath) ?? (await sha256File(join(rootDir, relativePath)));
     lines.push(`${hash}  ${relativePath}`);
   }
   await Bun.write(checksumPath, `${lines.join("\n")}\n`);
@@ -393,20 +431,70 @@ export interface BackupResult {
   bookmark_count: number;
   created_at: string;
   remote_url?: string;
+  /** Set when S3 is configured but uploading this backup failed. */
+  remote_error?: string;
+  /** Cached media files that could not be copied and are not in this backup. */
+  media_skipped?: number;
+  /** True when media was left out of the S3 upload to stay within the size cap. */
+  media_omitted?: boolean;
+  warnings?: string[];
+}
+
+/**
+ * Returns the effective backup directory: the custom destination_path from
+ * settings (when set and absolute), or <dataDir>/backups.
+ * Shared by the HTTP routes and the scheduled backup task.
+ */
+export function resolveBackupsDir(dataDir: string = Config.DATA_DIR): string {
+  const customPath = settingsManager.read().backup.local?.destination_path ?? "";
+  if (customPath && isAbsolute(customPath)) {
+    return resolve(customPath);
+  }
+  return resolve(backupsDir(dataDir));
+}
+
+/**
+ * Newest earlier snapshot and its recorded checksums, for hard-linking
+ * unchanged media. Prefers this device's newest snapshot; another device's is
+ * used only when this device has none (linking still checks file contents).
+ */
+function previousSnapshotChecksums(
+  resolvedBackupsDir: string,
+  device: { id: string; name: string; renamed_at: string | null }
+): { dir: string; checksums: Map<string, string> } | null {
+  const entries = listBackups(resolvedBackupsDir, device.id, device);
+  const newest = entries.find((entry) => entry.is_this_device) ?? entries[0];
+  if (!newest) return null;
+  try {
+    const entries = parseChecksumFile(readFileSync(join(newest.path, CHECKSUM_FILE), "utf8"));
+    return {
+      dir: newest.path,
+      checksums: new Map(entries.map((entry) => [entry.relativePath, entry.hash])),
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
  * Creates a new backup snapshot in <resolvedBackupsDir>/<timestamp>/.
- * Exported for use by the scheduler (backup-snapshot task).
+ * Cached media files referenced by bookmark_media are copied alongside the
+ * database so a restore brings images back (migrated uploads cannot be
+ * re-fetched).
  */
 export async function createBackupSnapshot(
   db: Database,
-  resolvedBackupsDir: string
+  resolvedBackupsDir: string,
+  options: { dataDir?: string; trigger?: BackupTrigger } = {}
 ): Promise<BackupResult> {
+  const dataDir = options.dataDir ?? Config.DATA_DIR;
   mkdirSync(resolvedBackupsDir, { recursive: true });
+  const device = loadDeviceIdentity(dataDir);
+  // Unchanged media is hard-linked from this device's newest earlier snapshot.
+  const previous = previousSnapshotChecksums(resolvedBackupsDir, device);
 
-  const ts = safeTimestamp();
-  const backupDir = join(resolvedBackupsDir, ts);
+  // The device suffix keeps folders unique when devices share a synced destination.
+  const backupDir = join(resolvedBackupsDir, `${safeTimestamp()}-${deviceFolderSuffix(device.id)}`);
   mkdirSync(backupDir, { recursive: true });
 
   const snapshotPath = join(backupDir, SNAPSHOT_FILE);
@@ -421,10 +509,13 @@ export async function createBackupSnapshot(
     mkdirSync(join(backupDir, "data"), { recursive: true });
     await Bun.write(settingsPath, JSON.stringify(portableSettings(settingsManager.read()), null, 2));
 
+    const media = await copyBackupMedia(snapshotPath, dataDir, backupDir, previous);
+    const mediaFiles = media.files;
+
     const snapshotStat = statSync(snapshotPath);
     const bookmarkCount = countBookmarks(db);
     const createdAt = new Date().toISOString();
-    const includedFiles = [SNAPSHOT_FILE, SETTINGS_FILE];
+    const includedFiles = [SNAPSHOT_FILE, SETTINGS_FILE, ...mediaFiles];
 
     const manifest: BackupManifest = {
       version: 1,
@@ -449,24 +540,162 @@ export async function createBackupSnapshot(
         min_app_version: MIN_RESTORE_APP_VERSION,
         restore_supported: true,
       },
+      trigger: options.trigger ?? "manual",
+      device_id: device.id,
+      device_name: device.name,
     };
 
     await Bun.write(manifestPath, JSON.stringify(manifest, null, 2));
-    await writeChecksums(backupDir, includedFiles, checksumPath);
+    await writeChecksums(backupDir, includedFiles, checksumPath, media.hashes);
 
-    log.info("Backup created", { path: backupDir, bookmarkCount });
+    log.info("Backup created", {
+      path: backupDir,
+      bookmarkCount,
+      mediaFiles: mediaFiles.length,
+      mediaLinked: media.linked,
+      mediaSkipped: media.skipped,
+    });
 
     return {
       path: backupDir,
       size_bytes: snapshotStat.size,
       bookmark_count: bookmarkCount,
       created_at: createdAt,
+      ...(media.skipped > 0
+        ? {
+            media_skipped: media.skipped,
+            warnings: [
+              `${media.skipped} cached media file(s) could not be copied and are not in this backup; the database backup is complete.`,
+            ],
+          }
+        : {}),
     };
   } catch (err) {
     // Clean up partial backup directory so the list doesn't show corrupt entries.
     try { rmSync(backupDir, { recursive: true, force: true }); } catch { /* best-effort */ }
     throw err;
   }
+}
+
+/**
+ * Uploads a local backup directory to S3. Media and metadata are uploaded
+ * first and snapshot.db last: remote listing only exposes snapshot.db entries
+ * with manifest/checksum companions, so partial uploads are never shown as
+ * restorable backups. Media is uploaded only while the whole backup stays
+ * within PORTABLE_BACKUP_MEDIA_CAP_BYTES; above it the uploaded checksum file
+ * and manifest leave media out and `media_omitted` is true.
+ */
+export async function uploadBackupToS3(
+  s3cfg: import("../settings.js").BackupS3Settings,
+  backupPath: string,
+  options: { mediaCapBytes?: number } = {}
+): Promise<{ url: string; media_omitted: boolean }> {
+  const backupName = basename(backupPath);
+  const checksumPath = join(backupPath, CHECKSUM_FILE);
+  const checksumText = existsSync(checksumPath) ? readFileSync(checksumPath, "utf8") : null;
+  const checksumFiles = checksumText ? parseChecksumFile(checksumText).map((entry) => entry.relativePath) : [];
+  const mediaFiles = checksumFiles.filter(isBackupMediaPath);
+  const mediaOmitted =
+    mediaFiles.length > 0 &&
+    exceedsPortableMediaCap(backupPath, checksumFiles, options.mediaCapBytes ?? PORTABLE_BACKUP_MEDIA_CAP_BYTES);
+
+  const upload = async (relativePath: string, data: Uint8Array, contentType?: string): Promise<string> =>
+    uploadToS3(s3cfg, `${s3cfg.prefix}${backupName}/${relativePath}`, data, contentType);
+  const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+  if (!mediaOmitted) {
+    for (const relativePath of mediaFiles) {
+      const filePath = join(backupPath, relativePath);
+      if (!existsSync(filePath)) continue;
+      await upload(relativePath, await Bun.file(filePath).bytes(), "application/octet-stream");
+    }
+  }
+
+  const manifestPath = join(backupPath, MANIFEST_FILE);
+  if (existsSync(manifestPath)) {
+    const manifestText = readFileSync(manifestPath, "utf8");
+    await upload(MANIFEST_FILE, encode(mediaOmitted ? manifestWithoutMedia(manifestText) : manifestText), "application/json");
+  }
+  const settingsPath = join(backupPath, SETTINGS_FILE);
+  if (existsSync(settingsPath)) {
+    await upload(SETTINGS_FILE, await Bun.file(settingsPath).bytes(), "application/json");
+  }
+  if (checksumText !== null) {
+    await upload(CHECKSUM_FILE, encode(mediaOmitted ? checksumsWithoutMedia(checksumText) : checksumText), "text/plain");
+  }
+
+  const url = await upload(SNAPSHOT_FILE, await Bun.file(join(backupPath, SNAPSHOT_FILE)).bytes());
+  return { url, media_omitted: mediaOmitted };
+}
+
+/**
+ * Creates a local backup and, when S3 is configured and not skipped, uploads
+ * it. Used by POST /backup and by the scheduled backup task. An upload
+ * failure keeps the local backup and is reported via `remote_error`.
+ */
+export async function createBackupWithRemote(
+  db: Database,
+  resolvedBackupsDir: string,
+  options: {
+    dataDir?: string;
+    s3Config?: import("../settings.js").BackupS3Settings;
+    skipRemote?: boolean;
+    trigger?: BackupTrigger;
+  } = {}
+): Promise<BackupResult> {
+  const result = await createBackupSnapshot(db, resolvedBackupsDir, {
+    dataDir: options.dataDir,
+    trigger: options.trigger,
+  });
+  const s3cfg = options.s3Config ?? settingsManager.read().backup.s3;
+  if (options.skipRemote || !s3ConfigPresent(s3cfg)) return result;
+
+  try {
+    const uploaded = await uploadBackupToS3(s3cfg, result.path);
+    if (!uploaded.media_omitted) return { ...result, remote_url: uploaded.url };
+    log.warn("S3 upload: cached media left out (backup exceeds the size cap)", { path: result.path });
+    return {
+      ...result,
+      remote_url: uploaded.url,
+      media_omitted: true,
+      warnings: [...(result.warnings ?? []), MEDIA_OMITTED_WARNING],
+    };
+  } catch (uploadErr) {
+    log.warn("S3 upload failed (local backup kept)", { error: String(uploadErr) });
+    return { ...result, remote_error: `Remote upload failed: ${String(uploadErr)}` };
+  }
+}
+
+/**
+ * Which snapshots count as this device's for retention and the due-check.
+ * `claimUntagged`: snapshots without a device_id (made before devices were
+ * recorded) also count. Only safe for the default <dataDir>/backups, which no
+ * other device writes to unless the whole data directory is shared.
+ */
+export interface DeviceSnapshotScope {
+  deviceId: string;
+  claimUntagged?: boolean;
+}
+
+function ownedBy(entry: BackupEntry, scope: DeviceSnapshotScope): boolean {
+  return entry.is_this_device || (scope.claimUntagged === true && entry.device_id === null);
+}
+
+/** True when `resolvedBackupsDir` is the default <dataDir>/backups. */
+export function isDefaultBackupsDir(resolvedBackupsDir: string, dataDir: string): boolean {
+  return resolve(resolvedBackupsDir) === resolve(backupsDir(dataDir));
+}
+
+/**
+ * Creation time of the newest valid backup made by this device, or null if
+ * none. Other devices' snapshots in a shared destination are ignored.
+ */
+export function latestBackupCreatedAt(resolvedBackupsDir: string, scope: DeviceSnapshotScope): Date | null {
+  if (!existsSync(resolvedBackupsDir)) return null;
+  const newest = listBackups(resolvedBackupsDir, scope.deviceId).find((entry) => ownedBy(entry, scope));
+  if (!newest) return null;
+  const time = Date.parse(newest.created_at);
+  return Number.isFinite(time) ? new Date(time) : null;
 }
 
 // ─── Retention ────────────────────────────────────────────────────────────────
@@ -478,6 +707,9 @@ interface BackupEntry {
   bookmark_count: number;
   created_at: string;
   source: "local" | "remote";
+  device_id: string | null;
+  device_name: string | null;
+  is_this_device: boolean;
 }
 
 interface BackupVerificationResult {
@@ -509,6 +741,8 @@ interface RestoreResult {
   restart_command: string;
   health_url: string;
   rollback_instructions: string[];
+  /** Parts of the backup that were not restored (e.g. invalid settings). */
+  warnings?: string[];
 }
 
 type BackupCreateRequest = {
@@ -525,8 +759,40 @@ type EncryptedBackupPackageRequest = {
   password: string;
 };
 
-/** Lists all valid backups in a directory, sorted newest first. */
-function listBackups(resolvedBackupsDir: string): BackupEntry[] {
+const warnedNameMismatches = new Set<string>();
+
+/**
+ * Warns (once per snapshot per process) when a snapshot carries this device's
+ * ID under another name after the last rename: another machine may be using a
+ * copy of this data directory with the same ID.
+ */
+function warnOnDeviceNameMismatch(
+  name: string,
+  createdAt: string,
+  snapshotDeviceName: string | null,
+  device: { name: string; renamed_at: string | null }
+): void {
+  if (snapshotDeviceName === null || snapshotDeviceName === device.name) return;
+  if (device.renamed_at && Date.parse(createdAt) < Date.parse(device.renamed_at)) return;
+  if (warnedNameMismatches.has(name)) return;
+  warnedNameMismatches.add(name);
+  log.warn("Backup: a snapshot with this device's ID has a different device name; another machine may share this device ID", {
+    snapshot: name,
+    snapshot_device_name: snapshotDeviceName,
+    device_name: device.name,
+  });
+}
+
+/**
+ * Lists all valid backups in a directory, sorted newest first. `is_this_device`
+ * is true for snapshots whose manifest device_id matches `thisDeviceId`.
+ * `thisDevice` (name and last rename) enables the shared-ID warning.
+ */
+function listBackups(
+  resolvedBackupsDir: string,
+  thisDeviceId?: string,
+  thisDevice?: { name: string; renamed_at: string | null }
+): BackupEntry[] {
   let entries: string[];
   try {
     mkdirSync(resolvedBackupsDir, { recursive: true });
@@ -544,19 +810,33 @@ function listBackups(resolvedBackupsDir: string): BackupEntry[] {
       if (!existsSync(join(fullPath, SNAPSHOT_FILE)) || !existsSync(join(fullPath, CHECKSUM_FILE))) {
         return null;
       }
-      let manifest: { created_at?: string; db_size_bytes?: number; bookmark_count?: number } = {};
+      let manifest: {
+        created_at?: string;
+        db_size_bytes?: number;
+        bookmark_count?: number;
+        device_id?: unknown;
+        device_name?: unknown;
+      } = {};
       try {
         manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as typeof manifest;
       } catch {
         return null;
       }
+      const deviceId = typeof manifest.device_id === "string" && manifest.device_id ? manifest.device_id : null;
+      const deviceName = typeof manifest.device_name === "string" ? manifest.device_name : null;
+      const createdAt = manifest.created_at ?? new Date(st.mtimeMs).toISOString();
+      const isThisDevice = deviceId !== null && deviceId === thisDeviceId;
+      if (isThisDevice && thisDevice) warnOnDeviceNameMismatch(name, createdAt, deviceName, thisDevice);
       return {
         name,
         path: fullPath,
         size_bytes: manifest.db_size_bytes ?? st.size,
         bookmark_count: manifest.bookmark_count ?? 0,
-        created_at: manifest.created_at ?? new Date(st.mtimeMs).toISOString(),
+        created_at: createdAt,
         source: "local" as BackupEntry["source"],
+        device_id: deviceId,
+        device_name: deviceName,
+        is_this_device: isThisDevice,
       };
     } catch {
       return null;
@@ -568,13 +848,31 @@ function listBackups(resolvedBackupsDir: string): BackupEntry[] {
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
 }
 
+function isScheduledSnapshot(backupPath: string): boolean {
+  try {
+    const manifest = JSON.parse(readFileSync(join(backupPath, MANIFEST_FILE), "utf8")) as { trigger?: unknown };
+    return manifest.trigger === "scheduled";
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Deletes the oldest backups beyond retentionCount.
- * Returns the number of backups deleted.
+ * Deletes this device's oldest scheduled snapshots beyond retentionCount.
+ * Manual snapshots, snapshots from other devices sharing the destination,
+ * snapshots without a device_id (unless `scope.claimUntagged`), encrypted
+ * packages and anything else in the folder are never deleted. Returns the
+ * number of backups deleted.
  */
-export function applyRetentionPolicy(resolvedBackupsDir: string, retentionCount: number): number {
-  const all = listBackups(resolvedBackupsDir);
-  const toDelete = all.slice(retentionCount); // oldest are at the end (sorted newest-first)
+export function applyRetentionPolicy(
+  resolvedBackupsDir: string,
+  retentionCount: number,
+  scope: DeviceSnapshotScope
+): number {
+  const scheduled = listBackups(resolvedBackupsDir, scope.deviceId).filter(
+    (entry) => ownedBy(entry, scope) && isScheduledSnapshot(entry.path)
+  );
+  const toDelete = scheduled.slice(retentionCount); // oldest are at the end (sorted newest-first)
   let deleted = 0;
   for (const entry of toDelete) {
     try {
@@ -589,6 +887,23 @@ export function applyRetentionPolicy(resolvedBackupsDir: string, retentionCount:
 }
 
 // ─── Route factory ────────────────────────────────────────────────────────────
+
+/**
+ * Schedule as reported by the API. An unusable saved cron is reported in
+ * `error`, and next_run_at shows the daily 03:00 run the scheduler uses instead.
+ */
+function scheduleView(schedule: Settings["backup"]["schedule"]): {
+  enabled: boolean;
+  cron: string;
+  retention_count: number;
+  next_run_at: string | null;
+  error?: string;
+} {
+  const { enabled, cron, retention_count } = schedule;
+  const effective = effectiveBackupCron(cron);
+  const next_run_at = enabled ? nextCronRunAt(effective.cron)?.toISOString() ?? null : null;
+  return { enabled, cron, retention_count, next_run_at, ...(effective.error ? { error: effective.error } : {}) };
+}
 
 /**
  * Check whether an existing directory is writable WITHOUT creating it.
@@ -637,15 +952,8 @@ export function createBackupRoute(deps: BackupDeps): Hono {
       // In tests we always use the injected dataDir — skip settings lookup.
       return defaultBackupsDir;
     }
-    const customPath = settingsManager.read().backup.local?.destination_path ?? "";
-    if (customPath && isAbsolute(customPath)) {
-      return resolve(customPath);
-    }
-    return defaultBackupsDir;
+    return resolveBackupsDir(resolvedDataDir);
   }
-
-  /** In-flight operation guard — prevents concurrent backup or restore operations. */
-  let operationInProgress = false;
 
   function parseLocalBackupName(body: Record<string, unknown>): string {
     if (!body.name || typeof body.name !== "string") {
@@ -793,13 +1101,13 @@ export function createBackupRoute(deps: BackupDeps): Hono {
    * POST /backup
    * Creates a new backup snapshot in the configured backup directory.
    * If S3 config is present, also uploads the snapshot to S3.
-   * Returns metadata about the created backup (including remote_url when uploaded).
+   * Returns metadata about the created backup (remote_url when uploaded,
+   * remote_error when S3 is configured but the upload failed).
    */
   router.post("/backup", async (c) => {
-    if (operationInProgress) {
+    if (!tryAcquireBackupLock()) {
       return c.json({ error: "A backup or restore operation is already in progress" }, 409);
     }
-    operationInProgress = true;
 
     try {
       let body: BackupCreateRequest = {};
@@ -820,52 +1128,17 @@ export function createBackupRoute(deps: BackupDeps): Hono {
         }
       }
 
-      const result = await createBackupSnapshot(deps.db, getBackupsDir());
-
-      // S3 upload — optional, runs after local backup succeeds
-      const s3cfg = getS3Config();
-      if (!body.skip_remote && s3ConfigPresent(s3cfg)) {
-        try {
-          const backupName = basename(result.path);
-          const extraFiles: Array<{ relativePath: string; contentType: string }> = [
-            { relativePath: MANIFEST_FILE, contentType: "application/json" },
-            { relativePath: SETTINGS_FILE, contentType: "application/json" },
-            { relativePath: CHECKSUM_FILE, contentType: "text/plain" },
-          ];
-          for (const file of extraFiles) {
-            const filePath = join(result.path, file.relativePath);
-            if (!existsSync(filePath)) continue;
-            await uploadToS3(
-              s3cfg,
-              `${s3cfg.prefix}${backupName}/${file.relativePath}`,
-              await Bun.file(filePath).bytes(),
-              file.contentType
-            );
-          }
-
-          // Upload the snapshot last. Remote listing only exposes snapshot.db
-          // entries with manifest/checksum companions, so partial uploads are
-          // not shown as restorable backups.
-          const s3Key = `${s3cfg.prefix}${backupName}/snapshot.db`;
-          const remoteUrl = await uploadToS3(
-            s3cfg,
-            s3Key,
-            await Bun.file(join(result.path, SNAPSHOT_FILE)).bytes()
-          );
-
-          return c.json({ ...result, remote_url: remoteUrl }, 201);
-        } catch (uploadErr) {
-          log.warn("S3 upload failed (local backup kept)", { error: String(uploadErr) });
-          // Local backup is still valid — return it without remote_url
-        }
-      }
-
+      const result = await createBackupWithRemote(deps.db, getBackupsDir(), {
+        dataDir: resolvedDataDir,
+        s3Config: getS3Config(),
+        skipRemote: body.skip_remote === true,
+      });
       return c.json(result, 201);
     } catch (err) {
       log.error("Backup failed", { error: String(err) });
       return c.json({ error: "Failed to create backup" }, 500);
     } finally {
-      operationInProgress = false;
+      releaseBackupLock();
     }
   });
 
@@ -875,7 +1148,8 @@ export function createBackupRoute(deps: BackupDeps): Hono {
    * When ?include_remote=true, also lists objects from S3 and merges them.
    */
   router.get("/backup/list", async (c) => {
-    const local = listBackups(getBackupsDir());
+    const device = loadDeviceIdentity(resolvedDataDir);
+    const local = listBackups(getBackupsDir(), device.id, device);
 
     const includeRemote = c.req.query("include_remote") === "true";
     if (!includeRemote) {
@@ -905,6 +1179,10 @@ export function createBackupRoute(deps: BackupDeps): Hono {
           bookmark_count: 0,
           created_at: obj.last_modified,
           source: "remote" as const,
+          // Reading each remote manifest would cost one download per entry.
+          device_id: null,
+          device_name: null,
+          is_this_device: false,
         }));
     } catch (err) {
       log.warn("Failed to list S3 objects", { error: String(err) });
@@ -922,11 +1200,43 @@ export function createBackupRoute(deps: BackupDeps): Hono {
    * GET /backup/schedule
    * Returns the current schedule configuration and next run time.
    */
+  /**
+   * GET /backup/device
+   * This device's ID and label, as recorded in the snapshots it makes.
+   */
+  router.get("/backup/device", (c) => {
+    const device = loadDeviceIdentity(resolvedDataDir);
+    return c.json({ data: { id: device.id, name: device.name } });
+  });
+
+  /**
+   * PUT /backup/device
+   * Renames this device. Body: { name: string } (trimmed, 1-64 characters,
+   * no control characters).
+   */
+  router.put("/backup/device", async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Request body must be valid JSON" }, 400);
+    }
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      return c.json({ error: "Request body must be an object" }, 400);
+    }
+    try {
+      const device = setDeviceName(resolvedDataDir, (body as Record<string, unknown>).name);
+      return c.json({ data: { id: device.id, name: device.name } });
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      if (status === 422 || status === 503) return c.json({ error: (err as Error).message }, status);
+      log.error("Failed to save device name", { error: String(err) });
+      return c.json({ error: "Device name could not be saved" }, 500);
+    }
+  });
+
   router.get("/backup/schedule", (c) => {
-    const settings = settingsManager.read();
-    const { enabled, cron, retention_count } = settings.backup.schedule;
-    const next_run_at = enabled ? nextCronRunAt(cron)?.toISOString() ?? null : null;
-    return c.json({ data: { enabled, cron, retention_count, next_run_at } });
+    return c.json({ data: scheduleView(settingsManager.read().backup.schedule) });
   });
 
   /**
@@ -956,9 +1266,9 @@ export function createBackupRoute(deps: BackupDeps): Hono {
       if (typeof patch.cron !== "string" || !(patch.cron as string).trim()) {
         return c.json({ error: "`cron` must be a non-empty string" }, 422);
       }
-      const parts = (patch.cron as string).trim().split(/\s+/);
-      if (parts.length !== 5) {
-        return c.json({ error: "`cron` must be a 5-part cron expression (e.g. \"0 3 * * *\")" }, 422);
+      const cronError = backupCronError(patch.cron);
+      if (cronError) {
+        return c.json({ error: `\`cron\` is invalid: ${cronError}` }, 422);
       }
     }
 
@@ -979,9 +1289,7 @@ export function createBackupRoute(deps: BackupDeps): Hono {
           } as { enabled: boolean; cron: string; retention_count: number },
         } as import("../settings.js").Settings["backup"],
       });
-      const s = updated.backup.schedule;
-      const next_run_at = s.enabled ? nextCronRunAt(s.cron)?.toISOString() ?? null : null;
-      return c.json({ data: { enabled: s.enabled, cron: s.cron, retention_count: s.retention_count, next_run_at } });
+      return c.json({ data: scheduleView(updated.backup.schedule) });
     } catch (err) {
       log.error("Failed to persist schedule settings", { error: String(err) });
       return c.json({ error: "Failed to save schedule settings" }, 500);
@@ -1073,7 +1381,7 @@ export function createBackupRoute(deps: BackupDeps): Hono {
    * Validates a local backup snapshot without replacing the live database.
    */
   router.post("/backup/verify", async (c) => {
-    if (operationInProgress) {
+    if (isBackupLockHeld()) {
       return c.json({ error: "A backup or restore operation is already in progress" }, 409);
     }
 
@@ -1087,7 +1395,9 @@ export function createBackupRoute(deps: BackupDeps): Hono {
       return c.json({ error: "Request body must be an object" }, 400);
     }
 
-    operationInProgress = true;
+    if (!tryAcquireBackupLock()) {
+      return c.json({ error: "A backup or restore operation is already in progress" }, 409);
+    }
     try {
       const name = parseLocalBackupName(body);
       const backupPath = resolveLocalBackupPath(name);
@@ -1099,7 +1409,7 @@ export function createBackupRoute(deps: BackupDeps): Hono {
       log.error("Backup verification failed", { error: String(err) });
       return c.json({ error: "Backup verification failed" }, 500);
     } finally {
-      operationInProgress = false;
+      releaseBackupLock();
     }
   });
 
@@ -1108,7 +1418,7 @@ export function createBackupRoute(deps: BackupDeps): Hono {
    * Creates an encrypted package file from an existing local backup snapshot.
    */
   router.post("/backup/package", async (c) => {
-    if (operationInProgress) {
+    if (isBackupLockHeld()) {
       return c.json({ error: "A backup or restore operation is already in progress" }, 409);
     }
 
@@ -1122,7 +1432,9 @@ export function createBackupRoute(deps: BackupDeps): Hono {
       return c.json({ error: "Request body must be an object" }, 400);
     }
 
-    operationInProgress = true;
+    if (!tryAcquireBackupLock()) {
+      return c.json({ error: "A backup or restore operation is already in progress" }, 409);
+    }
     try {
       const { name, password } = parseBackupPackageRequest(body);
       const backupPath = resolveLocalBackupPath(name);
@@ -1140,7 +1452,7 @@ export function createBackupRoute(deps: BackupDeps): Hono {
       log.error("Encrypted backup package creation failed", { error: String(err) });
       return c.json({ error: "Encrypted backup package creation failed" }, 500);
     } finally {
-      operationInProgress = false;
+      releaseBackupLock();
     }
   });
 
@@ -1149,7 +1461,7 @@ export function createBackupRoute(deps: BackupDeps): Hono {
    * Decrypts and verifies an encrypted backup package without restoring it.
    */
   router.post("/backup/package/verify", async (c) => {
-    if (operationInProgress) {
+    if (isBackupLockHeld()) {
       return c.json({ error: "A backup or restore operation is already in progress" }, 409);
     }
 
@@ -1163,7 +1475,9 @@ export function createBackupRoute(deps: BackupDeps): Hono {
       return c.json({ error: "Request body must be an object" }, 400);
     }
 
-    operationInProgress = true;
+    if (!tryAcquireBackupLock()) {
+      return c.json({ error: "A backup or restore operation is already in progress" }, 409);
+    }
     const tmpVerifyDir = mkdtempSync(join(tmpdir(), "littleimp-verify-encrypted-"));
     try {
       const { path: packagePath, password } = parseEncryptedPackageRequest(body);
@@ -1191,7 +1505,7 @@ export function createBackupRoute(deps: BackupDeps): Hono {
       return c.json({ error: "Encrypted backup package verification failed" }, 500);
     } finally {
       try { rmSync(tmpVerifyDir, { recursive: true, force: true }); } catch { /* best-effort */ }
-      operationInProgress = false;
+      releaseBackupLock();
     }
   });
 
@@ -1201,7 +1515,7 @@ export function createBackupRoute(deps: BackupDeps): Hono {
   async function restoreFromBackupDirectory(
     backupRoot: string,
     options: { allowUnsafeNoChecksum?: boolean } = {}
-  ): Promise<{ bookmark_count: number; checksum_verified: boolean; rollback_path: string }> {
+  ): Promise<{ bookmark_count: number; checksum_verified: boolean; rollback_path: string; warnings: string[] }> {
     const snapshotPath = join(backupRoot, SNAPSHOT_FILE);
     const checksumPath = join(backupRoot, CHECKSUM_FILE);
     const manifestPath = join(backupRoot, MANIFEST_FILE);
@@ -1227,16 +1541,36 @@ export function createBackupRoute(deps: BackupDeps): Hono {
       checksumVerified = true;
     }
 
-    let settingsPatch: PortableSettings | null = null;
+    // Settings never block a restore: unusable parts are dropped with a warning
+    // and the library is restored anyway.
+    const warnings: string[] = [];
+    let settingsPatch: Record<string, unknown> | null = null;
     if (manifest.settings.included) {
       if (!existsSync(settingsPath)) {
         throw statusError("Backup settings file is missing");
       }
+      let parsedSettings: unknown = undefined;
       try {
-        settingsPatch = JSON.parse(readFileSync(settingsPath, "utf8")) as PortableSettings;
+        parsedSettings = JSON.parse(readFileSync(settingsPath, "utf8"));
       } catch {
-        throw statusError("Backup settings file is malformed");
+        warnings.push("The backup's settings file is malformed; settings were not restored.");
       }
+      if (parsedSettings !== undefined) {
+        // Keep this machine's backup destination, schedule and S3 connection.
+        const plan = planRestoredSettings(
+          parsedSettings,
+          settingsManager.read(),
+          settingsManager.snapshotOverrides()
+        );
+        for (const note of plan.notes) log.info(`Restore: ${note}`);
+        if (plan.error) {
+          warnings.push(`The backup's settings were not restored: ${plan.error}`);
+        } else {
+          warnings.push(...plan.warnings);
+          settingsPatch = plan.patch;
+        }
+      }
+      for (const warning of warnings) log.warn(`Restore: ${warning}`);
     }
 
     const rollbackPath = join(resolvedDataDir, "restore-rollbacks", `pre-restore-${safeTimestamp()}`);
@@ -1260,13 +1594,19 @@ export function createBackupRoute(deps: BackupDeps): Hono {
     const restoreDbDir = mkdtempSync(join(tmpdir(), "littleimp-restore-db-"));
     const restoreDbPath = join(restoreDbDir, SNAPSHOT_FILE);
     const replacementPath = join(dirname(deps.dbPath), `${basename(deps.dbPath)}.restore-${safeTimestamp()}.tmp`);
-    let previousSettings: Settings | null = null;
+    let previousSettings: Record<string, unknown> | null = null;
     let settingsApplied = false;
+    let restoredBookmarkIds = new Set<string>();
     try {
       copyFileSync(snapshotPath, restoreDbPath);
       const restoreDb = new Database(restoreDbPath);
       try {
         runMigrations(restoreDb);
+        // Live token revocations/rotations win over the snapshot.
+        carryForwardIntegrationTokens(deps.db, restoreDb);
+        restoredBookmarkIds = new Set(
+          restoreDb.query<{ id: string }, []>("SELECT id FROM bookmarks").all().map((row) => row.id)
+        );
       } finally {
         restoreDb.close();
       }
@@ -1274,13 +1614,14 @@ export function createBackupRoute(deps: BackupDeps): Hono {
       copyFileSync(restoreDbPath, replacementPath);
 
       if (settingsPatch) {
-        previousSettings = structuredClone(settingsManager.read());
+        previousSettings = settingsManager.snapshotOverrides();
         settingsManager.write(settingsPatch as unknown as Partial<Settings>);
         settingsApplied = true;
       }
 
       // From this point the daemon process is in restore maintenance mode.
       // The existing handle is intentionally closed; callers must restart.
+      deps.onDatabaseClose?.();
       deps.db.close();
 
       if (existsSync(walPath)) rmSync(walPath);
@@ -1289,7 +1630,7 @@ export function createBackupRoute(deps: BackupDeps): Hono {
     } catch (err) {
       if (settingsApplied && previousSettings) {
         try {
-          settingsManager.write(previousSettings);
+          settingsManager.restoreOverrides(previousSettings);
         } catch (rollbackErr) {
           log.error("Restore: failed to roll back settings after database replacement failure", {
             error: String(rollbackErr),
@@ -1304,20 +1645,37 @@ export function createBackupRoute(deps: BackupDeps): Hono {
 
     log.info("Restore: database file replaced", { from: snapshotPath, to: deps.dbPath, rollbackPath });
 
+    const mediaResult = applyRestoredMedia({
+      dataDir: resolvedDataDir,
+      rollbackPath,
+      restoredBookmarkIds,
+      backupRoot,
+      backupMediaFiles: existsSync(checksumPath)
+        ? parseChecksumFile(readFileSync(checksumPath, "utf8"))
+            .map((entry) => entry.relativePath)
+            .filter(isBackupMediaPath)
+        : [],
+    });
+    log.info("Restore: media cache updated", mediaResult);
+
     return {
       bookmark_count: manifest.bookmark_count,
       checksum_verified: checksumVerified,
       rollback_path: rollbackPath,
+      warnings,
     };
   }
 
-  function restoreResult(
-    bookmarkCount: number,
-    checksumVerified: boolean,
-    rollbackPath: string
-  ): RestoreResult {
+  function restoreResult(restored: {
+    bookmark_count: number;
+    checksum_verified: boolean;
+    rollback_path: string;
+    warnings: string[];
+  }): RestoreResult {
+    const { bookmark_count: bookmarkCount, checksum_verified: checksumVerified, rollback_path: rollbackPath } = restored;
     const restartCommand = restartCommandForPlatform();
     return {
+      ...(restored.warnings.length > 0 ? { warnings: restored.warnings } : {}),
       restored_at: new Date().toISOString(),
       bookmark_count: bookmarkCount,
       checksum_verified: checksumVerified,
@@ -1325,7 +1683,9 @@ export function createBackupRoute(deps: BackupDeps): Hono {
       restart_required: true,
       restart_command: restartCommand,
       health_url: localHealthUrl(Config.HOST, Config.PORT),
-      rollback_instructions: rollbackInstructions(rollbackPath, deps.dbPath, restartCommand),
+      rollback_instructions: rollbackInstructions(rollbackPath, deps.dbPath, restartCommand, {
+        mediaCacheDir: join(resolvedDataDir, "media-cache"),
+      }),
     };
   }
 
@@ -1339,10 +1699,9 @@ export function createBackupRoute(deps: BackupDeps): Hono {
    * The daemon must be restarted after a successful restore.
    */
   router.post("/restore", async (c) => {
-    if (operationInProgress) {
+    if (!tryAcquireBackupLock()) {
       return c.json({ error: "A backup or restore operation is already in progress" }, 409);
     }
-    operationInProgress = true;
 
     try {
       let body: Record<string, unknown>;
@@ -1373,11 +1732,11 @@ export function createBackupRoute(deps: BackupDeps): Hono {
             password,
           });
 
-          const { bookmark_count, checksum_verified, rollback_path } = await restoreFromBackupDirectory(
+          const restored = await restoreFromBackupDirectory(
             tmpRestoreDir
           );
 
-          return c.json(restoreResult(bookmark_count, checksum_verified, rollback_path));
+          return c.json(restoreResult(restored));
         } catch (err) {
           if (err instanceof BackupPackageError || err instanceof BackupVerificationError) {
             return c.json({ error: err.message }, 422);
@@ -1428,11 +1787,29 @@ export function createBackupRoute(deps: BackupDeps): Hono {
           writeFileSync(join(tmpRestoreDir, SNAPSHOT_FILE), snapshotData);
 
           const checksumKey = s3Key.replace(/\/snapshot\.db$/, "/checksums.sha256");
+          let checksumData: Uint8Array;
           try {
-            const checksumData = await downloadFromS3(s3cfg, checksumKey);
+            checksumData = await downloadFromS3(s3cfg, checksumKey);
             writeFileSync(join(tmpRestoreDir, CHECKSUM_FILE), checksumData);
           } catch {
             throw statusError("Remote backup checksum file is required");
+          }
+
+          // Cached media listed in the checksum file (verified below).
+          const remoteMediaFiles = parseChecksumFile(new TextDecoder().decode(checksumData))
+            .map((entry) => entry.relativePath)
+            .filter(isBackupMediaPath);
+          const remoteBackupPrefix = s3Key.replace(/snapshot\.db$/, "");
+          for (const relativePath of remoteMediaFiles) {
+            let mediaData: Uint8Array;
+            try {
+              mediaData = await downloadFromS3(s3cfg, `${remoteBackupPrefix}${relativePath}`);
+            } catch {
+              throw statusError(`Remote backup media file is missing: ${relativePath}`);
+            }
+            const target = join(tmpRestoreDir, relativePath);
+            mkdirSync(dirname(target), { recursive: true });
+            writeFileSync(target, mediaData);
           }
 
           const manifestKey = s3Key.replace(/\/snapshot\.db$/, "/manifest.json");
@@ -1452,12 +1829,12 @@ export function createBackupRoute(deps: BackupDeps): Hono {
             log.warn("Remote restore: settings file not found on S3", { settingsKey });
           }
 
-          const { bookmark_count, checksum_verified, rollback_path } = await restoreFromBackupDirectory(
+          const restored = await restoreFromBackupDirectory(
             tmpRestoreDir,
             { allowUnsafeNoChecksum: false }
           );
 
-          return c.json(restoreResult(bookmark_count, checksum_verified, rollback_path));
+          return c.json(restoreResult(restored));
         } catch (err) {
           const status = (err as { status?: number }).status;
           if (status === 422) return c.json({ error: (err as Error).message }, 422);
@@ -1504,11 +1881,11 @@ export function createBackupRoute(deps: BackupDeps): Hono {
           return c.json({ error: "Backup checksum file is required" }, 422);
         }
 
-        const { bookmark_count, checksum_verified, rollback_path } = await restoreFromBackupDirectory(
+        const restored = await restoreFromBackupDirectory(
           backupPath,
           { allowUnsafeNoChecksum: false }
         );
-        return c.json(restoreResult(bookmark_count, checksum_verified, rollback_path));
+        return c.json(restoreResult(restored));
       } catch (err) {
         const status = (err as { status?: number }).status;
         if (status === 422) return c.json({ error: (err as Error).message }, 422);
@@ -1516,7 +1893,7 @@ export function createBackupRoute(deps: BackupDeps): Hono {
         return c.json({ error: "Failed to replace database file" }, 500);
       }
     } finally {
-      operationInProgress = false;
+      releaseBackupLock();
     }
   });
 

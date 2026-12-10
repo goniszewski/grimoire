@@ -11,6 +11,7 @@
 
 import { ExtractionResult } from "./types.js";
 import { version as APP_VERSION } from "../../../package.json";
+import { abortable } from "../../lib/abortable.js";
 
 const SE_API = "https://api.stackexchange.com/2.3";
 const TIMEOUT_MS = 15_000;
@@ -55,7 +56,7 @@ async function seFetch(path: string, site: string): Promise<unknown> {
       }
     );
     if (!res.ok) throw new Error(`SE API ${res.status}: ${path}`);
-    return await res.json();
+    return await abortable(controller.signal, res.json());
   } finally {
     clearTimeout(timer);
   }

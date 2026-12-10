@@ -345,9 +345,57 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
   const [finalProgress, setFinalProgress] = useState<FinalImportProgress | null>(null);
   const [finalReport, setFinalReport] = useState<ImportResultReportView | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
+  const [progressLost, setProgressLost] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const previewRequestRef = useRef(0);
+  // Identifies the file + policy + remapping the current preview was requested for,
+  // so blurring an unchanged mapping field does not re-run the preview.
+  const previewKeyRef = useRef<string | null>(null);
+  const commitRequestRef = useRef(0);
+  // The import the dialog is showing progress for, so closing can keep watching it.
+  const activeImportIdRef = useRef<string | null>(null);
+  // Imports still running after the dialog closed: watched only to refresh the
+  // library once each one finishes.
+  const backgroundWatchesRef = useRef(new Set<() => void>());
+  const onImportRef = useRef(onImport);
+  onImportRef.current = onImport;
+
+  useEffect(() => {
+    const watches = backgroundWatchesRef.current;
+    return () => {
+      cleanupRef.current?.();
+      cleanupRef.current = null;
+      for (const stop of watches) stop();
+      watches.clear();
+    };
+  }, []);
+
+  /** Refresh the library when an import the dialog no longer shows has finished. */
+  const watchInBackground = (importId: string) => {
+    const watches = backgroundWatchesRef.current;
+    let finished = false;
+    let stop: (() => void) | null = null;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (stop) {
+        stop();
+        watches.delete(stop);
+      }
+      onImportRef.current();
+    };
+    try {
+      stop = subscribeToImportProgress(importId, (state) => {
+        if (state.done || state.error) finish();
+      }, finish);
+    } catch {
+      finish();
+      return;
+    }
+    if (finished) stop();
+    else watches.add(stop);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -380,15 +428,18 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
   ) => {
     const requestId = previewRequestRef.current + 1;
     previewRequestRef.current = requestId;
+    const remapping = buildRemappingInput(nextFolderMappings, nextTagMappings);
+    previewKeyRef.current = JSON.stringify({ policy, remapping: remapping ?? null });
+    // Keep the previous preview mounted while refreshing so focus, scroll and the
+    // footer survive; the Import button stays disabled until phase returns to "preview".
     setPhase("previewing");
     setProgress(15);
-    setPreview(null);
     setFinalProgress(null);
     setFinalReport(null);
     setErrorMsg("");
+    setProgressLost(false);
 
     try {
-      const remapping = buildRemappingInput(nextFolderMappings, nextTagMappings);
       const result = await previewImportBookmarksFile(file, policy, remapping);
       if (previewRequestRef.current !== requestId) return;
       setPreview(result.data as ImportPreviewView);
@@ -397,6 +448,8 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
       setPhase("preview");
     } catch (err) {
       if (previewRequestRef.current !== requestId) return;
+      previewKeyRef.current = null;
+      setPreview(null);
       setErrorMsg(err instanceof Error ? err.message : "Preview failed");
       setProgress(0);
       setPhase("error");
@@ -410,6 +463,7 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
     const emptyFolderMappings: Record<string, FolderRemapState> = {};
     const emptyTagMappings: Record<string, TagRemapState> = {};
     setSelectedFile(file);
+    setPreview(null);
     setDuplicatePolicy(policy);
     setFolderMappings(emptyFolderMappings);
     setTagMappings(emptyTagMappings);
@@ -420,7 +474,15 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
     void handleFile(e.target.files?.[0]);
   };
 
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+  const refreshPreviewIfChanged = () => {
+    if (!selectedFile) return;
+    const remapping = buildRemappingInput(folderMappings, tagMappings);
+    const key = JSON.stringify({ policy: duplicatePolicy, remapping: remapping ?? null });
+    if (key === previewKeyRef.current) return;
+    void runPreview(selectedFile, duplicatePolicy);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLElement>) => {
     e.preventDefault();
     void handleFile(e.dataTransfer.files?.[0]);
   };
@@ -483,15 +545,25 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
   const handleCommit = async () => {
     if (!selectedFile) return;
 
+    const commitId = commitRequestRef.current + 1;
+    commitRequestRef.current = commitId;
     setPhase("uploading");
     setProgress(20);
     setErrorMsg("");
+    setProgressLost(false);
 
     try {
       const remapping = buildRemappingInput(folderMappings, tagMappings);
       const result = await importBookmarksFile(selectedFile, duplicatePolicy, remapping);
       const { importId, total } = result.data;
+      if (commitRequestRef.current !== commitId) {
+        // The dialog was closed while uploading; the daemon keeps importing, so
+        // refresh the library when it finishes rather than now.
+        watchInBackground(importId);
+        return;
+      }
 
+      activeImportIdRef.current = importId;
       setProgress(30);
       setPhase("processing");
 
@@ -524,8 +596,15 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
           setPhase("done");
           onImport();
         }
+      }, () => {
+        cleanupRef.current = null;
+        setProgressLost(true);
+        setErrorMsg("Lost connection to import progress. The import may still be finishing in the background.");
+        setPhase("error");
+        onImport();
       });
     } catch (err) {
+      if (commitRequestRef.current !== commitId) return;
       setErrorMsg(err instanceof Error ? err.message : "Upload failed");
       setPhase("error");
     }
@@ -533,8 +612,15 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
 
   const handleClose = () => {
     previewRequestRef.current += 1;
+    commitRequestRef.current += 1;
+    previewKeyRef.current = null;
+    // Closing mid-import only stops showing progress; the daemon finishes the import
+    // and the library refreshes when it does.
+    const runningImportId = phase === "processing" && cleanupRef.current ? activeImportIdRef.current : null;
     cleanupRef.current?.();
     cleanupRef.current = null;
+    activeImportIdRef.current = null;
+    if (runningImportId) watchInBackground(runningImportId);
     setPhase("idle");
     setProgress(0);
     setSelectedFile(null);
@@ -545,10 +631,12 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
     setFinalProgress(null);
     setFinalReport(null);
     setErrorMsg("");
+    setProgressLost(false);
     if (fileRef.current) fileRef.current.value = "";
     onOpenChange(false);
   };
 
+  const refreshingPreview = phase === "previewing" && preview !== null;
   const phaseLabel = phase === "previewing"
     ? "Analyzing bookmark file..."
     : phase === "uploading"
@@ -575,11 +663,12 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
 
         {phase === "idle" && (
           <div className="flex flex-col items-center gap-4 py-6">
-            <div
+            <button
+              type="button"
               onClick={() => fileRef.current?.click()}
               onDragOver={(event) => event.preventDefault()}
               onDrop={handleDrop}
-              className="flex w-full cursor-pointer flex-col items-center gap-3 rounded-lg border-2 border-dashed border-border p-8 transition-colors hover:border-primary/50"
+              className="flex w-full cursor-pointer flex-col items-center gap-3 rounded-lg border-2 border-dashed border-border p-8 transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
               <FileText className="h-10 w-10 text-muted-foreground" />
               <div className="text-center">
@@ -588,7 +677,7 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
                   or click to browse (.html)
                 </p>
               </div>
-            </div>
+            </button>
             <input
               ref={fileRef}
               type="file"
@@ -599,14 +688,14 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
           </div>
         )}
 
-        {(phase === "previewing" || phase === "uploading" || phase === "processing") && (
+        {((phase === "previewing" && !refreshingPreview) || phase === "uploading" || phase === "processing") && (
           <div className="space-y-4 py-6">
             <p className="text-sm text-muted-foreground text-center">{phaseLabel}</p>
             <Progress value={progress} className="h-2" />
           </div>
         )}
 
-        {phase === "preview" && preview && (
+        {(phase === "preview" || refreshingPreview) && preview && (
           <div className="min-w-0 space-y-5 py-2">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
@@ -786,7 +875,7 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
                                   targetPath: event.target.value,
                                   categoryId: undefined,
                                 }, { previewImmediately: false })}
-                                onBlur={() => selectedFile && void runPreview(selectedFile, duplicatePolicy)}
+                                onBlur={refreshPreviewIfChanged}
                                 className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
                               />
                             )}
@@ -878,7 +967,7 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
                                   targetName: event.target.value,
                                   tagId: undefined,
                                 }, { previewImmediately: false })}
-                                onBlur={() => selectedFile && void runPreview(selectedFile, duplicatePolicy)}
+                                onBlur={refreshPreviewIfChanged}
                                 className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
                               />
                             ) : null}
@@ -983,7 +1072,12 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
               </div>
             )}
 
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
+              {refreshingPreview && (
+                <p className="text-xs text-muted-foreground sm:mr-auto" role="status">
+                  Updating preview...
+                </p>
+              )}
               <Button type="button" variant="outline" onClick={handleClose}>
                 Cancel
               </Button>
@@ -1130,11 +1224,13 @@ export function ImportDialog({ open, onOpenChange, onImport }: ImportDialogProps
           <div className="flex flex-col items-center gap-4 py-6">
             <AlertCircle className="h-12 w-12 text-destructive" />
             <div className="text-center">
-              <p className="font-semibold text-destructive">Import failed</p>
+              <p className="font-semibold text-destructive">
+                {progressLost ? "Import progress unavailable" : "Import failed"}
+              </p>
               <p className="text-sm text-muted-foreground mt-1">{errorMsg}</p>
             </div>
             <div className="flex gap-2">
-              {selectedFile && (
+              {selectedFile && !progressLost && (
                 <Button
                   variant="outline"
                   onClick={() => void runPreview(selectedFile, duplicatePolicy)}

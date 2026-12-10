@@ -1,13 +1,16 @@
+import { lazy, Suspense } from "react";
 import { format } from "date-fns";
 import { CalendarIcon, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Calendar } from "@/components/ui/calendar";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+
+// react-day-picker loads only when a date popover is first opened.
+const Calendar = lazy(() => import("@/components/ui/calendar").then((m) => ({ default: m.Calendar })));
 
 interface DateRangeFilterProps {
   from: Date | null;
@@ -50,16 +53,18 @@ export function DateRangeFilter({
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-auto p-0" align="end">
-          <Calendar
-            mode="range"
-            selected={from && to ? { from, to } : from ? { from, to: undefined } : undefined}
-            onSelect={(range) =>
-              onChange({ from: range?.from ?? null, to: range?.to ?? null })
-            }
-            numberOfMonths={2}
-            disabled={(date) => date > new Date()}
-            className={cn("p-3 pointer-events-auto")}
-          />
+          <Suspense fallback={<div className="p-6 text-xs text-muted-foreground">Loading calendar…</div>}>
+            <Calendar
+              mode="range"
+              selected={from && to ? { from, to } : from ? { from, to: undefined } : undefined}
+              onSelect={(range) =>
+                onChange({ from: range?.from ?? null, to: range?.to ?? null })
+              }
+              numberOfMonths={2}
+              disabled={(date) => date > new Date()}
+              className={cn("p-3 pointer-events-auto")}
+            />
+          </Suspense>
         </PopoverContent>
       </Popover>
       {hasRange && (

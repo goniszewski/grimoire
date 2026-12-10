@@ -45,6 +45,7 @@ export const LITELLM_BASE_URL = "http://localhost:4000";
 const KEYED_OPENAI_COMPATIBLE_BASE_URLS = {
   deepseek: "https://api.deepseek.com",
   cheaperinference: "https://api.cheaperinference.com/v1",
+  requesty: "https://router.requesty.ai/v1",
 } as const;
 type KeyedOpenAiCompatibleProvider = keyof typeof KEYED_OPENAI_COMPATIBLE_BASE_URLS;
 
@@ -61,6 +62,7 @@ const AI_PROVIDERS = new Set<AiProvider>([
   "openai_compatible",
   "deepseek",
   "cheaperinference",
+  "requesty",
   "litellm",
   "none",
 ]);
@@ -91,6 +93,14 @@ function selectedEmbeddingProvider(settings: Settings): EmbeddingProvider | "non
   return typeof provider === "string" && EMBEDDING_PROVIDERS.has(provider as EmbeddingProvider)
     ? (provider as EmbeddingProvider)
     : "none";
+}
+
+function isOpenAiHost(baseUrl: string): boolean {
+  try {
+    return new URL(baseUrl).hostname.toLowerCase() === new URL(OPENAI_BASE_URL).hostname;
+  } catch {
+    return false;
+  }
 }
 
 function normalizeBaseUrl(raw: string, fallback: string): string {
@@ -214,14 +224,17 @@ function resolveEmbeddingConfig(settings: Settings): EffectiveEmbeddingConfig | 
 
   if (provider === "openai") {
     const model = clean(settings.ai.embeddings.model) || Config.EMBEDDING_MODEL;
-    const apiKey =
-      cleanSecret(settings.ai.openai.api_key) ||
-      cleanSecret(Config.EMBEDDING_API_KEY) ||
-      cleanSecret(Config.LLM_API_KEY);
+    const baseUrl = normalizeBaseUrl(Config.EMBEDDING_BASE_URL, OPENAI_BASE_URL);
+    const savedKey = cleanSecret(settings.ai.openai.api_key);
+    const envKey = cleanSecret(Config.EMBEDDING_API_KEY) || cleanSecret(Config.LLM_API_KEY);
+    // The saved key is an OpenAI secret and is only ever sent to api.openai.com.
+    // When EMBEDDING_BASE_URL points at another host (a proxy or third-party
+    // endpoint), only the env key configured for that host is used.
+    const apiKey = isOpenAiHost(baseUrl) ? savedKey || envKey : envKey;
     if (!apiKey || !model) return null;
     return {
       provider: "openai",
-      baseUrl: normalizeBaseUrl(Config.EMBEDDING_BASE_URL, OPENAI_BASE_URL),
+      baseUrl,
       apiKey,
       model,
     };

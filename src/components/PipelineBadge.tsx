@@ -7,7 +7,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { getBookmarkStatus } from "@/lib/api";
 import { bookmarkKeys } from "@/hooks/use-bookmarks";
 import { PIPELINE_FAILURE_LABELS } from "@/lib/pipeline-labels";
@@ -26,10 +26,18 @@ interface PipelineBadgeProps {
   bookmarkId: string;
   initialStatus: PipelineStatus;
   className?: string;
+  /**
+   * Also fetch status when the bookmark is already indexed, so reprocess jobs and
+   * later failures show. The detail view sets this; list cards skip the request.
+   */
+  trackIndexed?: boolean;
 }
 
-export function PipelineBadge({ bookmarkId, initialStatus, className }: PipelineBadgeProps) {
+type StatusSnapshot = { bookmarkStatus: PipelineStatus; jobActive: boolean };
+
+export function PipelineBadge({ bookmarkId, initialStatus, className, trackIndexed = false }: PipelineBadgeProps) {
   const qc = useQueryClient();
+  const previous = useRef<StatusSnapshot>({ bookmarkStatus: initialStatus, jobActive: false });
 
   const { data } = useQuery({
     queryKey: ["pipeline-status", bookmarkId],
@@ -47,15 +55,26 @@ export function PipelineBadge({ bookmarkId, initialStatus, className }: Pipeline
       if (query.state.data?.last_failure) return false;
       return 3000;
     },
-    enabled: !!bookmarkId,
+    enabled: !!bookmarkId && (trackIndexed || initialStatus !== "indexed"),
+    staleTime: 5_000,
   });
 
-  // Refresh bookmark list when this bookmark finishes indexing
+  // Refresh the list and the open detail only when processing actually finishes,
+  // not every time an already-indexed badge mounts.
+  const dataStatus = data?.bookmarkStatus;
+  const dataJobStatus = data?.job?.status;
   useEffect(() => {
-    if (data?.bookmarkStatus === "indexed") {
+    if (!dataStatus) return;
+    const jobActive = dataJobStatus === "pending" || dataJobStatus === "running";
+    const before = previous.current;
+    previous.current = { bookmarkStatus: dataStatus, jobActive };
+    const becameIndexed = dataStatus === "indexed" && before.bookmarkStatus !== "indexed";
+    const jobFinished = before.jobActive && !jobActive;
+    if (becameIndexed || jobFinished) {
       qc.invalidateQueries({ queryKey: bookmarkKeys.lists() });
+      qc.invalidateQueries({ queryKey: ["bookmark-detail", bookmarkId] });
     }
-  }, [data?.bookmarkStatus, qc]);
+  }, [dataStatus, dataJobStatus, bookmarkId, qc]);
 
   const status: PipelineStatus = data?.bookmarkStatus ?? initialStatus;
   const jobStatus = data?.job?.status;

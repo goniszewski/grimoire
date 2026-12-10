@@ -75,13 +75,21 @@ The Docker image sets these runtime defaults:
 | `DATA_DIR` | `/data` | SQLite database, backups, and runtime data. |
 | `XDG_CONFIG_HOME` | `/data/config` | Persisted settings directory inside the data volume. |
 | `HOME` | `/data` | Writable home directory for the non-root container user. |
-| `CORS_ORIGINS` | built-in loopback development origins | Comma-separated exact browser origins trusted for writes through an authenticated reverse proxy or non-default browser-facing port. |
+| `CORS_ORIGINS` | none (only the daemon's own origin is trusted in production) | Comma-separated exact browser origins trusted for writes through an authenticated reverse proxy or non-default browser-facing port. |
 | `ALLOWED_HOSTS` | none | Comma-separated extra hostnames accepted in the `Host` header, for example `host.docker.internal`. `localhost`, IP addresses, and `CORS_ORIGINS` hostnames are always accepted. |
 | `NODE_ENV` | `production` | Production error responses and logging defaults. |
 | `LOG_FORMAT` | `json` | Structured container logs. |
 
 AI and embedding execution uses persisted Settings UI/API values first.
 Environment variables are only first-start or unattended defaults.
+
+`config.json` (under `XDG_CONFIG_HOME`) stores only the values you have
+changed in Settings; everything else follows the environment. Versions before
+this change saved every setting on each save, so a `config.json` written by an
+older version can still hold copies of environment values, for example
+`BACKUP_S3_*` fields or AI provider `"none"`. Those saved values keep winning
+over the environment until you change them in Settings or delete the keys from
+`config.json` and restart the container.
 
 | Variable | Description |
 |----------|-------------|
@@ -94,8 +102,8 @@ Environment variables are only first-start or unattended defaults.
 
 Additional LLM providers are configured through persisted Settings after
 startup: Anthropic, OpenRouter, custom OpenAI-compatible chat endpoints,
-DeepSeek international, and Cheaper Inference each have separate API key, base
-URL, and model fields. A LiteLLM proxy takes a base URL, a model chosen from the
+DeepSeek international, Cheaper Inference, and Requesty each have separate API
+key, base URL, and model fields. A LiteLLM proxy takes a base URL, a model chosen from the
 list the proxy serves, and an optional virtual key.
 Custom OpenAI-compatible embeddings use their own provider, API key, base URL,
 and model instead of sharing the selected LLM provider.
@@ -142,26 +150,43 @@ exposing it to the network.
 ## Data and Backups
 
 The `grimoire-data` volume contains the SQLite database, backups, and runtime
-data. Prefer the in-app backup/restore flow for portable snapshots.
+data. Prefer the in-app backup/restore flow for portable snapshots. See
+[Backups](./03-using-grimoire.md#backups) for what a snapshot contains and what
+a restore keeps.
 
-For emergency volume-level backup:
+Compose prefixes the volume with the project name (for example
+`grimoire_grimoire-data`; check with `docker volume ls`), so a bare
+`-v grimoire-data:/data` would mount a different, empty volume. The commands
+below borrow the volume from the `grimoire` container instead, so they work
+whatever the project name is. The container must exist (`docker compose stop`
+keeps it; after `docker compose down`, run `docker compose create` first).
+
+For emergency volume-level backup, stop Grimoire so the database is consistent:
 
 ```sh
+docker compose stop
 docker run --rm \
-  -v grimoire-data:/data \
+  --volumes-from grimoire \
   -v "$PWD":/backup \
   alpine tar czf /backup/grimoire-data.tar.gz /data
+docker compose start
+```
+
+Check that the archive contains the database before relying on it:
+
+```sh
+tar tzf grimoire-data.tar.gz | grep littleimp.db
 ```
 
 For emergency volume-level restore, stop Grimoire first:
 
 ```sh
-docker compose down
+docker compose stop
 docker run --rm \
-  -v grimoire-data:/data \
+  --volumes-from grimoire \
   -v "$PWD":/backup \
   alpine tar xzf /backup/grimoire-data.tar.gz -C /
-docker compose up -d
+docker compose start
 ```
 
 ## Health and Logs

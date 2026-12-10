@@ -1,5 +1,7 @@
-import { useState, useMemo } from "react";
-import { useBookmarks } from "@/hooks/use-bookmarks";
+import { useState, useMemo, useDeferredValue } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { bookmarkKeys, setStoredLibraryDomain } from "@/hooks/use-bookmarks";
+import { listDomains } from "@/lib/api";
 import { useNavigate } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -7,27 +9,41 @@ import { Button } from "@/components/ui/button";
 import { ArrowLeft, Globe, Search } from "lucide-react";
 import { generatedFavicon } from "@/lib/media-url";
 
+type DomainCount = { domain: string; count: number };
+
+const PAGE = 300;
+
 const Domains = () => {
-  const store = useBookmarks();
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
+  const [visibleCount, setVisibleCount] = useState(PAGE);
+  const deferredSearch = useDeferredValue(search);
+  const { data } = useQuery({
+    // The sidebar aggregates only carry the top domains; GET /domains is the full list.
+    queryKey: bookmarkKeys.domains,
+    queryFn: async (): Promise<DomainCount[]> => (await listDomains()).data,
+    staleTime: 30_000,
+  });
+  const domains = useMemo(() => data ?? [], [data]);
 
   const filtered = useMemo(() => {
-    if (!search.trim()) return store.domains;
-    const q = search.toLowerCase();
-    return store.domains.filter((d) => d.domain.toLowerCase().includes(q));
-  }, [store.domains, search]);
+    if (!deferredSearch.trim()) return domains;
+    const q = deferredSearch.toLowerCase();
+    return domains.filter((d) => d.domain.toLowerCase().includes(q));
+  }, [domains, deferredSearch]);
+  // Large libraries can have tens of thousands of domains; render them in pages.
+  const visible = filtered.slice(0, visibleCount);
 
   return (
     <div className="min-h-screen bg-background">
       <header className="sticky top-0 z-10 border-b bg-background/80 backdrop-blur-sm px-6 py-4">
         <div className="max-w-3xl mx-auto flex items-center gap-4">
-          <Button variant="ghost" size="icon" onClick={() => navigate("/")}>
+          <Button variant="ghost" size="icon" aria-label="Back to library" onClick={() => navigate("/")}>
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div>
             <h1 className="text-lg font-semibold">All Domains</h1>
-            <p className="text-xs text-muted-foreground font-mono">{store.domains.length} domains</p>
+            <p className="text-xs text-muted-foreground font-mono">{domains.length} domains</p>
           </div>
         </div>
       </header>
@@ -38,17 +54,17 @@ const Domains = () => {
           <Input
             placeholder="Filter domains..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setVisibleCount(PAGE); }}
             className="pl-9 font-mono text-sm"
           />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1">
-          {filtered.map((d) => (
+          {visible.map((d) => (
             <button
               key={d.domain}
               onClick={() => {
-                store.setSelectedDomain(d.domain);
+                setStoredLibraryDomain(d.domain);
                 navigate("/");
               }}
               className="w-full flex items-center gap-3 rounded-lg px-4 py-3 text-left transition-colors hover:bg-accent group"
@@ -56,6 +72,7 @@ const Domains = () => {
               <img
                 src={generatedFavicon(d.domain)}
                 alt=""
+                loading="lazy"
                 className="h-4 w-4 rounded-sm shrink-0"
               />
               <span className="text-sm font-mono truncate flex-1">{d.domain}</span>
@@ -64,13 +81,20 @@ const Domains = () => {
               </Badge>
             </button>
           ))}
-          {filtered.length === 0 && (
+          {data && filtered.length === 0 && (
             <div className="py-12 text-center">
               <Globe className="h-8 w-8 text-muted-foreground/30 mx-auto mb-2" />
-              <p className="text-sm text-muted-foreground">No domains match "{search}"</p>
+              <p className="text-sm text-muted-foreground">No domains match "{deferredSearch}"</p>
             </div>
           )}
         </div>
+        {filtered.length > visible.length && (
+          <div className="flex justify-center">
+            <Button variant="outline" size="sm" onClick={() => setVisibleCount((count) => count + PAGE)}>
+              Show more ({filtered.length - visible.length} remaining)
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );
