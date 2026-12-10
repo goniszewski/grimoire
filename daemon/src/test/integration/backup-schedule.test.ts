@@ -47,6 +47,20 @@ function restoreConfigHome(): void {
 
 // ─── Cron utilities ───────────────────────────────────────────────────────────
 
+describe("nextCronRunAt across the end of daylight saving time", () => {
+  it("never returns a time before the one given during the repeated hour", () => {
+    const originalTz = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    try {
+      // 01:01 on the second pass through the 01:00 hour.
+      const after = new Date("2026-11-01T06:01:00Z");
+      expect(nextCronRunAt("30 * * * *", after)?.toISOString()).toBe("2026-11-01T07:30:00.000Z");
+    } finally {
+      process.env.TZ = originalTz ?? "Etc/UTC";
+    }
+  });
+});
+
 describe("parseCron", () => {
   it("accepts steps, ranges and lists", () => {
     expect(isValidCron("0 */6 * * *")).toBe(true);

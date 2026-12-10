@@ -100,10 +100,9 @@ export function nextCronRunAt(cron: string, after: Date = new Date()): Date | nu
   const sortedHours = [...parsed.hours].sort((a, b) => a - b);
   const sortedMinutes = [...parsed.minutes].sort((a, b) => a - b);
 
-  // Start at the next whole minute after `after`.
-  const start = new Date(after);
-  start.setSeconds(0, 0);
-  start.setMinutes(start.getMinutes() + 1);
+  // Start at the next whole minute after `after`. Computed from the epoch
+  // because local-time setters jump back an hour during a repeated DST hour.
+  const start = new Date((Math.floor(after.getTime() / 60_000) + 1) * 60_000);
 
   const day = new Date(start);
   day.setHours(0, 0, 0, 0);
