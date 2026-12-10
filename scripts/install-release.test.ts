@@ -223,6 +223,8 @@ function runInstaller(fixture: ReturnType<typeof createReleaseFixture>, args: st
       LITTLEIMP_RELEASE_BASE_URL: fixture.releaseUrl,
       LITTLEIMP_TEST_INSTALL_MARKER: fixture.markerPath,
       LITTLEIMP_VERSION: fixture.version,
+      // Most fixtures are unsigned; signature enforcement has its own tests below.
+      LITTLEIMP_ALLOW_UNSIGNED_UPGRADE: "1",
       ...extraEnv,
     },
   });
@@ -257,8 +259,19 @@ describe("one-command release installer", () => {
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain(`Checksum verified: ${fixture.archiveName}`);
-    expect(result.stdout).toContain("No detached signature found; checksum verified only.");
+    expect(result.stdout).toContain("No detached signature found; checksum verified only");
     expect(readFileSync(fixture.markerPath, "utf8").trim()).toBe("--upgrade");
+  });
+
+  it("refuses a release without a detached signature by default", () => {
+    const fixture = createReleaseFixture();
+
+    const result = runInstaller(fixture, ["--upgrade"], { LITTLEIMP_ALLOW_UNSIGNED_UPGRADE: "" });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("No detached signature");
+    expect(result.stderr).toContain("LITTLEIMP_ALLOW_UNSIGNED_UPGRADE=1");
+    expect(existsSync(fixture.markerPath)).toBe(false);
   });
 
   it("does not run the native installer when archive checksum verification fails", () => {

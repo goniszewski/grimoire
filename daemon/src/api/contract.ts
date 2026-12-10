@@ -128,8 +128,12 @@ const bookmarkFilters = {
   domain: stringSchema("Filter by exact domain"),
   category_id: stringSchema("Filter by category ID, including its subcategories; takes precedence over category"),
   category: stringSchema("Filter by category name, including its subcategories"),
-  date_from: stringSchema("Inclusive ISO date or date-time lower bound"),
-  date_to: stringSchema("Inclusive ISO date or date-time upper bound"),
+  date_from: stringSchema(
+    "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)"
+  ),
+  date_to: stringSchema(
+    "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
+  ),
   read_later: stringSchema("Filter by read-later state; accepts boolean strings or numeric flags", {
     enum: ["true", "false", "1", "0"],
   }),
@@ -139,8 +143,12 @@ const bookmarkFilters = {
   }),
   opened_count_min: integerSchema("Filter to bookmarks opened at least this many times", { minimum: 0 }),
   opened_count_max: integerSchema("Filter to bookmarks opened no more than this many times", { minimum: 0 }),
-  last_opened_from: stringSchema("Inclusive ISO date or date-time lower bound for last opened time"),
-  last_opened_to: stringSchema("Inclusive ISO date or date-time upper bound for last opened time"),
+  last_opened_from: stringSchema(
+    "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)"
+  ),
+  last_opened_to: stringSchema(
+    "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
+  ),
 };
 
 const bookmarkSortQuery = {
@@ -1012,7 +1020,9 @@ const schemas = {
       tagsReused: integerSchema("Existing tags reused", { minimum: 0 }),
       bookmarksCreated: integerSchema("Bookmarks created", { minimum: 0 }),
       bookmarksMerged: integerSchema("Bookmarks merged into existing URLs", { minimum: 0 }),
+      bookmarksRestored: integerSchema("Subset of bookmarksMerged: bookmarks in Trash restored because --merge was passed", { minimum: 0 }),
       bookmarksSkipped: integerSchema("Bookmarks skipped", { minimum: 0 }),
+      bookmarksSkippedInTrash: integerSchema("Subset of bookmarksSkipped: URLs left in Trash because --merge was not passed", { minimum: 0 }),
       bookmarksFailed: integerSchema("Bookmarks that failed during apply", { minimum: 0 }),
       mediaImported: integerSchema("Local media files imported", { minimum: 0 }),
       mediaSkipped: integerSchema("Media files skipped", { minimum: 0 }),
@@ -1352,13 +1362,16 @@ const schemas = {
       cron: stringSchema("Five-part cron expression"),
       retention_count: integerSchema("Number of local snapshots to retain", { minimum: 1 }),
       next_run_at: nullable(stringSchema("Next scheduled run timestamp", { format: "date-time" })),
+      error: stringSchema(
+        "Present when the saved cron cannot be used (unsupported, never fires, or more often than hourly); backups then run daily at 03:00 local time and next_run_at reflects that"
+      ),
     },
     ["enabled", "cron", "retention_count", "next_run_at"]
   ),
   BackupSchedulePatch: objectSchema({
     enabled: booleanSchema("Enable scheduled snapshots"),
-    cron: stringSchema("Five-part cron expression"),
-    retention_count: integerSchema("Number of local snapshots to retain", { minimum: 1 }),
+    cron: stringSchema("Five-part cron expression; must fire at most once per hour"),
+    retention_count: integerSchema("Number of scheduled snapshots to retain; manual snapshots and encrypted packages are never pruned", { minimum: 1 }),
   }),
   BackupScheduleResponse: envelope(ref("BackupSchedule")),
   BackupDestination: objectSchema(
@@ -1386,6 +1399,17 @@ const schemas = {
       bookmark_count: integerSchema("Bookmarks included", { minimum: 0 }),
       created_at: stringSchema("Creation timestamp", { format: "date-time" }),
       remote_url: stringSchema("Remote S3 URL when uploaded"),
+      remote_error: stringSchema(
+        "Present only when S3 is configured and the upload failed; the local backup was kept"
+      ),
+      media_skipped: integerSchema(
+        "Cached media files that could not be copied and are not in this backup; the database backup is complete",
+        { minimum: 1 }
+      ),
+      media_omitted: booleanSchema(
+        "True when cached media was left out of the S3 upload because the backup exceeds 512 MiB; the local snapshot keeps it"
+      ),
+      warnings: arrayOf(stringSchema("Backup warning"), "Human-readable warnings about this backup"),
     },
     ["path", "size_bytes", "bookmark_count", "created_at"]
   ),
@@ -1440,6 +1464,10 @@ const schemas = {
       encrypted: booleanSchema("Whether the package is encrypted"),
       size_bytes: integerSchema("Encrypted package size", { minimum: 0 }),
       created_at: stringSchema("Package creation timestamp", { format: "date-time" }),
+      media_omitted: booleanSchema(
+        "True when cached media was left out because the backup exceeds 512 MiB; the source snapshot keeps it"
+      ),
+      warnings: arrayOf(stringSchema("Package warning"), "Human-readable warnings about this package"),
     },
     ["path", "source_path", "encrypted", "size_bytes", "created_at"]
   ),
@@ -1472,6 +1500,10 @@ const schemas = {
       restart_command: stringSchema("Platform-specific command for restarting littleimpd when detectable"),
       health_url: stringSchema("Local health endpoint to poll after restarting the daemon"),
       rollback_instructions: arrayOf(stringSchema("Rollback recovery instruction"), "Manual rollback instructions"),
+      warnings: arrayOf(
+        stringSchema("Restore warning"),
+        "Parts of the backup that were not restored, e.g. invalid settings sub-trees; the library was restored"
+      ),
     },
     [
       "restored_at",
@@ -2086,6 +2118,7 @@ export const apiContract = {
         "201": jsonResponse("Bookmark created", ref("BookmarkResponse")),
         "400": problemResponse("Malformed JSON"),
         "409": problemResponse("URL already exists in trash or archive"),
+        "413": legacyErrorResponse("Request body exceeds the 640 KiB bookmark JSON limit"),
         "422": problemResponse("Invalid URL or missing url field"),
       },
       examples: [
@@ -2256,7 +2289,8 @@ export const apiContract = {
         "200": jsonResponse("Updated bookmark", ref("BookmarkResponse")),
         "400": problemResponse("Malformed JSON"),
         "404": problemResponse("Bookmark not found"),
-        "422": problemResponse("Invalid patch field"),
+        "413": legacyErrorResponse("Request body exceeds the 640 KiB bookmark JSON limit"),
+        "422": problemResponse("Invalid patch field or unknown category_id"),
       },
       examples: [
         {
@@ -2519,6 +2553,8 @@ export const apiContract = {
       path: "/categories/:id",
       tag: "Categories",
       summary: "Delete a category.",
+      description:
+        "Bookmarks in the category become uncategorized. Child categories move up to the deleted category's parent; a child whose name already exists at that level is renamed with a numeric suffix such as `News (2)`.",
       request: { pathParams: idParam() },
       responses: { "204": noContentResponse("Category deleted"), "404": problemResponse("Category not found") },
     },

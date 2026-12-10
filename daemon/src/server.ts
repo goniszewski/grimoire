@@ -50,6 +50,12 @@ const LOCAL_JSON_BODY_MAX_BYTES = 64 * 1024;
 const CAPTURE_JSON_BODY_MAX_BYTES = 256 * 1024;
 /** Default cap for mutating routes that are not on the allowlist below. */
 const DEFAULT_JSON_BODY_MAX_BYTES = 256 * 1024;
+/**
+ * Bookmark create/update bodies may carry notes up to 100 000 characters.
+ * JSON escaping can take 6 bytes per character, so allow 640 KiB.
+ */
+const BOOKMARK_JSON_BODY_MAX_BYTES = 640 * 1024;
+const BOOKMARK_ITEM_PATH = /^\/bookmarks\/[^/]+$/;
 const ORIGIN_REJECTED_MESSAGE =
   "Origin is not allowed for this local daemon. Add the exact trusted browser origin to CORS_ORIGINS.";
 
@@ -76,7 +82,7 @@ const LOCAL_JSON_BODY_LIMIT_PATHS = new Set([
 /** Larger JSON mutators that still need an explicit higher cap. */
 const LARGE_JSON_BODY_LIMIT_PATHS = new Map<string, number>([
   ["/settings", 512 * 1024],
-  ["/bookmarks", LOCAL_JSON_BODY_MAX_BYTES],
+  ["/bookmarks", BOOKMARK_JSON_BODY_MAX_BYTES],
 ]);
 
 function isFrontendNavigation(c: Context): boolean {
@@ -209,6 +215,7 @@ function bodyLimitFor(path: string, method: string): number | null {
   if (LOCAL_JSON_BODY_LIMIT_PATHS.has(path)) return LOCAL_JSON_BODY_MAX_BYTES;
   const large = LARGE_JSON_BODY_LIMIT_PATHS.get(path);
   if (large != null) return large;
+  if (BOOKMARK_ITEM_PATH.test(path)) return BOOKMARK_JSON_BODY_MAX_BYTES;
   // Bookmark / category / tag patch routes use path params — apply default.
   return DEFAULT_JSON_BODY_MAX_BYTES;
 }

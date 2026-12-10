@@ -33,15 +33,18 @@ const mockedGetBookmarkStatus = api.getBookmarkStatus as unknown as MockedAsyncF
   };
 }>;
 
-function renderBadge(initialStatus: "saved" | "fetched" | "extracted" | "ai_enriched" | "indexed") {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+function renderBadge(
+  initialStatus: "saved" | "fetched" | "extracted" | "ai_enriched" | "indexed",
+  { trackIndexed = true, qc = new QueryClient({ defaultOptions: { queries: { retry: false } } }) } = {}
+) {
+  const view = render(
     <QueryClientProvider client={qc}>
       <TooltipProvider>
-        <PipelineBadge bookmarkId="bm-1" initialStatus={initialStatus} />
+        <PipelineBadge bookmarkId="bm-1" initialStatus={initialStatus} trackIndexed={trackIndexed} />
       </TooltipProvider>
     </QueryClientProvider>
   );
+  return { ...view, qc };
 }
 
 beforeEach(() => {
@@ -90,7 +93,7 @@ describe("PipelineBadge", () => {
     expect(badge).not.toHaveTextContent("AI Enriched");
   });
 
-  it("fetches status for indexed bookmarks so later reprocess failures are visible", async () => {
+  it("fetches status for indexed bookmarks in the detail view so later reprocess failures are visible", async () => {
     renderBadge("indexed");
 
     expect(await screen.findByText("Failed: Embedding")).toBeInTheDocument();
@@ -119,5 +122,35 @@ describe("PipelineBadge", () => {
     await waitFor(() => expect(mockedGetBookmarkStatus).toHaveBeenCalledWith("bm-1"));
     expect(screen.getByText("Indexed")).toBeInTheDocument();
     expect(screen.queryByText("Failed: Embedding")).not.toBeInTheDocument();
+  });
+
+  it("does not request status for already-indexed list cards", async () => {
+    renderBadge("indexed", { trackIndexed: false });
+    expect(screen.getByText("Indexed")).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mockedGetBookmarkStatus).not.toHaveBeenCalled();
+  });
+
+  it("does not invalidate the list when an indexed bookmark's status loads", async () => {
+    mockedGetBookmarkStatus.mockResolvedValue({
+      data: { bookmarkId: "bm-1", bookmarkStatus: "indexed", last_failure: null, job: null },
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    renderBadge("indexed", { qc });
+    await waitFor(() => expect(mockedGetBookmarkStatus).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the list and the open detail when processing finishes", async () => {
+    mockedGetBookmarkStatus.mockResolvedValue({
+      data: { bookmarkId: "bm-1", bookmarkStatus: "indexed", last_failure: null, job: null },
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    renderBadge("extracted", { qc, trackIndexed: false });
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["bookmark-detail", "bm-1"] }));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["bookmarks", "list"] });
   });
 });

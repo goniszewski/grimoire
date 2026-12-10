@@ -1038,15 +1038,17 @@ describe("Backup API", () => {
     expect(restored.ai.embeddings.model).toBe("nomic-embed-text");
     expect(restored.ai.embeddings.openai_compatible.model).toBe("custom-backup-embed");
     expect(restored.ai.embeddings.openai_compatible.api_key).toBe("current-embedding-secret");
+    // This device's backup schedule and S3 connection are kept on restore.
     expect(restored.backup.schedule).toEqual({
-      enabled: true,
-      cron: "30 4 * * *",
-      retention_count: 12,
+      enabled: false,
+      cron: "0 1 * * *",
+      retention_count: 3,
     });
     expect(restored.backup.s3.access_key).toBe("current-access");
     expect(restored.backup.s3.secret_key).toBe("current-secret-key");
-    expect(restored.backup.s3.bucket).toBe("backup-bucket");
-    expect(restored.backup.s3.prefix).toBe("backup-prefix/");
+    expect(restored.backup.s3.bucket).toBe("current-bucket");
+    expect(restored.backup.s3.prefix).toBe("current-prefix/");
+    expect(restored.backup.s3.endpoint).toBe("");
   });
 
   it("POST /restore returns 422 when name field is missing", async () => {

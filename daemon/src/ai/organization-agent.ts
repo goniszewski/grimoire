@@ -247,7 +247,9 @@ export class OrganizationAgent {
         const catB = categories.find((c) => c.id === idB)!;
         const value = `Consider merging "${catA.name}" and "${catB.name}" — their bookmarks are very similar`;
 
-        if (this.suggRepo.hasPending("merge_categories", value, { categoryIdA: idA, categoryIdB: idB })) continue;
+        // Any earlier suggestion for this pair (pending, accepted or rejected, in
+        // either order) is final: do not re-suggest or auto-merge it.
+        if (this.suggRepo.hasCategoryMergePair(idA, idB)) continue;
 
         const confidence = Math.min((sim - CATEGORY_MERGE_THRESHOLD) / (1 - CATEGORY_MERGE_THRESHOLD), 1.0);
         found++;

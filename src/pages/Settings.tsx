@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -690,8 +690,17 @@ const LocalSettings = () => {
   const [scheduleRetention, setScheduleRetention] = useState(7);
   const [scheduleDirty, setScheduleDirty] = useState(false);
 
+  // Read through refs so a refetch never overwrites unsaved edits, without
+  // re-syncing stale data the moment a save clears the dirty flag.
+  const scheduleDirtyRef = useRef(scheduleDirty);
+  scheduleDirtyRef.current = scheduleDirty;
+  const aiDirtyRef = useRef(dirty);
+  aiDirtyRef.current = dirty;
+  const s3DirtyRef = useRef(s3Dirty);
+  s3DirtyRef.current = s3Dirty;
+
   useEffect(() => {
-    if (!scheduleQuery.data) return;
+    if (!scheduleQuery.data || scheduleDirtyRef.current) return;
     setScheduleEnabled(scheduleQuery.data.enabled);
     setScheduleCron(scheduleQuery.data.cron);
     setScheduleRetention(scheduleQuery.data.retention_count);
@@ -702,13 +711,14 @@ const LocalSettings = () => {
   useEffect(() => {
     if (!data?.data) return;
     const s = data.data;
-    const aiSettings = s.ai as Partial<ApiSettings["ai"]> | undefined;
-    setAi(aiFormStateFromSettings(aiSettings));
-    setEmbeddings(embeddingsFormStateFromSettings(aiSettings?.embeddings));
-    setDirty(false);
+    if (!aiDirtyRef.current) {
+      const aiSettings = s.ai as Partial<ApiSettings["ai"]> | undefined;
+      setAi(aiFormStateFromSettings(aiSettings));
+      setEmbeddings(embeddingsFormStateFromSettings(aiSettings?.embeddings));
+    }
 
     // Populate S3 form from settings (credentials will be redacted "***")
-    if (s.backup.s3) {
+    if (s.backup.s3 && !s3DirtyRef.current) {
       setS3Form((prev) => ({
         ...prev,
         ...s.backup.s3,
@@ -1593,9 +1603,15 @@ const LocalSettings = () => {
                     onClick={() =>
                       createBackupMutation.mutate(undefined, {
                         onSuccess: (result) => {
-                          toast.success("Backup created", {
-                            description: `${formatBytes(result.size_bytes)} · ${result.bookmark_count} bookmarks`,
-                          });
+                          if (result.remote_error) {
+                            toast.warning("Backup saved locally, but the S3 upload failed", {
+                              description: result.remote_error,
+                            });
+                          } else {
+                            toast.success("Backup created", {
+                              description: `${formatBytes(result.size_bytes)} · ${result.bookmark_count} bookmarks`,
+                            });
+                          }
                           void qc.invalidateQueries({ queryKey: settingsKeys.diagnostics });
                         },
                         onError: (err: Error) => {
@@ -1669,7 +1685,7 @@ const LocalSettings = () => {
                                   This verifies checksums, creates a rollback copy, preserves
                                   local secrets, and replaces your current library with{" "}
                                   <strong>{entry.name}</strong>. The daemon must be restarted
-                                  after restoring.
+                                  after restoring. Backup destination, schedule and S3 settings on this device are kept.
                                 </AlertDialogDescription>
                               </AlertDialogHeader>
                               <AlertDialogFooter>
@@ -1730,7 +1746,7 @@ const LocalSettings = () => {
                             This verifies checksums, creates a rollback copy, preserves local
                             secrets, and replaces your current library with the snapshot{" "}
                             <strong className="font-mono break-all">{manualRestoreName}</strong>.
-                            The daemon must be restarted after restoring.
+                            The daemon must be restarted after restoring. Backup destination, schedule and S3 settings on this device are kept.
                           </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
@@ -1826,7 +1842,7 @@ const LocalSettings = () => {
                             This decrypts and verifies the package, creates a rollback copy,
                             preserves local secrets, and replaces your current library with{" "}
                             <strong className="font-mono break-all">{encryptedPackagePath}</strong>.
-                            The daemon must be restarted after restoring.
+                            The daemon must be restarted after restoring. Backup destination, schedule and S3 settings on this device are kept.
                           </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
@@ -2145,7 +2161,7 @@ const LocalSettings = () => {
                                           This downloads the backup, verifies checksums, creates a
                                           rollback copy, preserves local secrets, and restores{" "}
                                           <strong className="font-mono break-all">{entry.name}</strong>.
-                                          The daemon must be restarted after restoring.
+                                          The daemon must be restarted after restoring. Backup destination, schedule and S3 settings on this device are kept.
                                         </AlertDialogDescription>
                                       </AlertDialogHeader>
                                       <AlertDialogFooter>
@@ -2224,7 +2240,10 @@ const LocalSettings = () => {
                           className="h-8 text-sm font-mono max-w-xs"
                         />
                         <p className="text-xs text-muted-foreground">
-                          5-part cron: minute hour dom month dow. Default runs daily at 3 AM.
+                          5-part numeric cron: minute hour day-of-month month day-of-week
+                          (0-7, Sunday is 0 or 7). Each field accepts *, n, a-b, */n, a-b/n
+                          and comma lists; names and L, W, # are not supported. Default runs
+                          daily at 3 AM. A missed run is caught up once the daemon is running again.
                         </p>
                       </div>
 

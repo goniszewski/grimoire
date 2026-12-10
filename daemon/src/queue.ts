@@ -2,6 +2,8 @@ import { randomUUID } from "crypto";
 import type { Database } from "bun:sqlite";
 import { log } from "./logger.js";
 import { Job, JobStatus } from "./types/job.js";
+import { recordPipelineFailure } from "./pipeline/failures.js";
+import type { PipelineFailureStage } from "./db/types.js";
 
 interface StoredJobRow {
   id: string;
@@ -25,6 +27,16 @@ export interface JobQueueOptions {
 }
 
 const DEFAULT_MAX_ATTEMPTS = 3;
+const INTERRUPTED_JOB_ERROR = "Interrupted while running (daemon stopped or crashed)";
+
+/** The stage a pipeline run would have been in, from the bookmark's last committed status. */
+const STAGE_AFTER_STATUS: Record<string, PipelineFailureStage> = {
+  saved: "fetch",
+  fetched: "extract",
+  extracted: "ai_enrich",
+  ai_enriched: "embed",
+  indexed: "index",
+};
 const DEFAULT_RETRY_BASE_DELAY_MS = 5_000;
 const DEFAULT_MAX_RETRY_DELAY_MS = 5 * 60_000;
 
@@ -200,19 +212,74 @@ export class JobQueue {
     });
   }
 
+  /**
+   * Jobs left "running" were interrupted by a crash or kill (graceful shutdown
+   * waits for the current job). Count the interruption as an attempt so a job
+   * that wedges or crashes the daemon cannot be re-run forever on every start.
+   */
   private recoverInterruptedJobs(): void {
     if (!this.db) return;
+    const db = this.db;
 
-    const readyAt = this.formatDate(this.now());
-    const info = this.db.run(
-      `UPDATE jobs
-       SET status = ?, started_at = NULL, next_run_at = COALESCE(next_run_at, ?)
-       WHERE status = ?`,
-      [JobStatus.Pending, readyAt, JobStatus.Running]
-    );
-    if (info.changes > 0) {
-      log.warn("JobQueue: recovered interrupted running jobs", { count: info.changes });
+    const now = this.formatDate(this.now());
+    const { failed, recovered } = db.transaction(() => {
+      const exhausted = db
+        .query<Pick<StoredJobRow, "type" | "payload">, [JobStatus, number]>(
+          `SELECT type, payload FROM jobs
+           WHERE status = ? AND attempts + 1 >= COALESCE(NULLIF(max_attempts, 0), ?)`
+        )
+        .all(JobStatus.Running, this.maxAttempts);
+      const failedInfo = db.run(
+        `UPDATE jobs
+         SET status = ?, attempts = attempts + 1,
+             error = COALESCE(error, ?),
+             started_at = NULL, finished_at = ?
+         WHERE status = ? AND attempts + 1 >= COALESCE(NULLIF(max_attempts, 0), ?)`,
+        [JobStatus.Failed, INTERRUPTED_JOB_ERROR, now, JobStatus.Running, this.maxAttempts]
+      );
+      // A failed job alone is invisible in the library; a pipeline failure row
+      // surfaces the bookmark with a Retry action.
+      for (const job of exhausted) this.recordInterruptedPipelineFailure(db, job);
+      const recoveredInfo = db.run(
+        `UPDATE jobs
+         SET status = ?, attempts = attempts + 1, started_at = NULL,
+             next_run_at = COALESCE(next_run_at, ?)
+         WHERE status = ?`,
+        [JobStatus.Pending, now, JobStatus.Running]
+      );
+      return { failed: failedInfo.changes, recovered: recoveredInfo.changes };
+    })();
+    if (recovered > 0) {
+      log.warn("JobQueue: recovered interrupted running jobs", { count: recovered });
     }
+    if (failed > 0) {
+      log.warn("JobQueue: failed interrupted jobs that reached max attempts", { count: failed });
+    }
+  }
+
+  private recordInterruptedPipelineFailure(
+    db: Database,
+    job: Pick<StoredJobRow, "type" | "payload">
+  ): void {
+    if (job.type !== "ingest" && job.type !== "reprocess") return;
+    let payload: { bookmarkId?: unknown; mode?: unknown };
+    try {
+      payload = JSON.parse(job.payload) as typeof payload;
+    } catch {
+      return;
+    }
+    if (typeof payload.bookmarkId !== "string") return;
+    const bookmark = db
+      .query<{ status: string }, [string]>("SELECT status FROM bookmarks WHERE id = ?")
+      .get(payload.bookmarkId);
+    if (!bookmark) return;
+    const stage: PipelineFailureStage =
+      payload.mode === "embeddings_only" ? "embed" : STAGE_AFTER_STATUS[bookmark.status] ?? "fetch";
+    recordPipelineFailure(db, {
+      bookmarkId: payload.bookmarkId,
+      stage,
+      message: INTERRUPTED_JOB_ERROR,
+    });
   }
 
   private nextReadyRow(): StoredJobRow | null {

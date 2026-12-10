@@ -129,3 +129,37 @@ export class IntegrationTokenRepository {
     })();
   }
 }
+
+/**
+ * Replaces every integration token in `target` with the rows from `source`.
+ * Used on restore so that the live revocation/rotation state wins over the
+ * snapshot: a token revoked (or rotated away) after the backup was taken must
+ * not become valid again when that backup is restored.
+ */
+export function carryForwardIntegrationTokens(source: Database, target: Database): void {
+  const selectAll = `SELECT id, name, token_hash, token_prefix, created_at, last_used_at, revoked_at
+       FROM integration_tokens ORDER BY id`;
+  const rows = source.query<IntegrationTokenRow, []>(selectAll).all();
+  const existing = target.query<IntegrationTokenRow, []>(selectAll).all();
+  // Leave the restored file untouched when the token state already matches.
+  if (JSON.stringify(rows) === JSON.stringify(existing)) return;
+  const insert = target.query(
+    `INSERT INTO integration_tokens
+       (id, name, token_hash, token_prefix, created_at, last_used_at, revoked_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  );
+  target.transaction(() => {
+    target.run("DELETE FROM integration_tokens");
+    for (const row of rows) {
+      insert.run(
+        row.id,
+        row.name,
+        row.token_hash,
+        row.token_prefix,
+        row.created_at,
+        row.last_used_at,
+        row.revoked_at
+      );
+    }
+  })();
+}

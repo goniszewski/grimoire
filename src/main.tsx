@@ -9,7 +9,9 @@ async function bootstrap(): Promise<void> {
     const { installDemoTransport } = await import("./demo/api/bootstrap");
     installDemoTransport();
   } else {
-    await import("./normal-fonts.css");
+    // Web fonts are cosmetic: offline or with Google Fonts blocked the CSS chunk
+    // fails to preload, and that must not stop the app from rendering.
+    await import("./normal-fonts.css").catch(() => undefined);
   }
 
   createRoot(document.getElementById("root")!).render(<App />);

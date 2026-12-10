@@ -334,7 +334,7 @@ describe("bookmark media cache", () => {
       `INSERT INTO bookmark_media
          (id, bookmark_id, kind, source_url, cache_path, media_type, size_bytes, alt, display_order)
        VALUES (?, ?, 'image', 'https://cdn.example.com/live.png', 'media-cache/bookmarks/l/b.png', 'image/png', ?, NULL, 0)`,
-      [crypto.randomUUID(), live.id, MEDIA_CACHE_LIMITS.maxTotalBytes]
+      [crypto.randomUUID(), live.id, MEDIA_CACHE_LIMITS.maxTotalBytes + 1]
     );
 
     await enforceTotalCacheLimit(db, dataDir);
@@ -351,6 +351,34 @@ describe("bookmark media cache", () => {
       .get()?.c;
     expect(legacyLeft).toBe(1);
     expect(liveLeft).toBe(0);
+  });
+
+  it("keeps live media when migrated legacy:// media alone exceeds the budget", async () => {
+    const migrated = repo.create("https://example.com/migrated-big", "Migrated");
+    const live = repo.create("https://example.com/live-small", "Live");
+    const { enforceTotalCacheLimit } = await import("../media/bookmark-media.js");
+
+    db.run(
+      `INSERT INTO bookmark_media
+         (id, bookmark_id, kind, source_url, cache_path, media_type, size_bytes, alt, display_order)
+       VALUES (?, ?, 'image', 'legacy://1/image/big/shot.png', 'media-cache/bookmarks/m/big.png', 'image/png', ?, NULL, 0)`,
+      [crypto.randomUUID(), migrated.id, MEDIA_CACHE_LIMITS.maxTotalBytes + 50 * 1024 * 1024]
+    );
+    db.run(
+      `INSERT INTO bookmark_media
+         (id, bookmark_id, kind, source_url, cache_path, media_type, size_bytes, alt, display_order)
+       VALUES (?, ?, 'favicon', 'https://cdn.example.com/fav.png', 'media-cache/bookmarks/l/fav.png', 'image/png', 1024, NULL, 0)`,
+      [crypto.randomUUID(), live.id]
+    );
+
+    await enforceTotalCacheLimit(db, dataDir);
+
+    const liveLeft = db
+      .query<{ c: number }, []>(
+        `SELECT COUNT(*) AS c FROM bookmark_media WHERE source_url LIKE 'https://%'`
+      )
+      .get()?.c;
+    expect(liveLeft).toBe(1);
   });
 
   it("preserves legacy:// media while filling missing live candidates", async () => {

@@ -208,16 +208,27 @@ export class RevisitRepository {
       const row = this.latestRound();
       if (!row?.last_undo) return false;
       const previous = JSON.parse(row.last_undo) as PreviousState;
-      this.db.query(
-        "UPDATE bookmarks SET read_later = ?, read_at = ?, is_trashed = ?, trashed_at = ? WHERE id = ?"
-      ).run(previous.read_later, previous.read_at, previous.is_trashed, previous.trashed_at, previous.bookmark_id);
-      this.db.query(
-        "UPDATE revisit_bookmarks SET available_after = ?, last_presented_at = ? WHERE bookmark_id = ?"
-      ).run(previous.available_after, previous.last_presented_at, previous.bookmark_id);
+      const decisions = JSON.parse(row.decisions) as RevisitDecision[];
+      const action = decisions.pop();
+      // Restore only the columns the undone action wrote, so changes made
+      // elsewhere after the decision (e.g. trashing from the library) survive.
+      if (action === "read") {
+        this.db.query("UPDATE bookmarks SET read_later = ?, read_at = ? WHERE id = ?")
+          .run(previous.read_later, previous.read_at, previous.bookmark_id);
+      } else if (action === "done") {
+        this.db.query("UPDATE bookmarks SET read_later = ? WHERE id = ?")
+          .run(previous.read_later, previous.bookmark_id);
+      } else if (action === "trashed") {
+        this.db.query("UPDATE bookmarks SET is_trashed = ?, trashed_at = ? WHERE id = ?")
+          .run(previous.is_trashed, previous.trashed_at, previous.bookmark_id);
+      } else if (action === "postponed") {
+        this.db.query("UPDATE revisit_bookmarks SET available_after = ? WHERE bookmark_id = ?")
+          .run(previous.available_after, previous.bookmark_id);
+      }
+      this.db.query("UPDATE revisit_bookmarks SET last_presented_at = ? WHERE bookmark_id = ?")
+        .run(previous.last_presented_at, previous.bookmark_id);
       this.db.query("UPDATE revisit_pass SET presented = 0 WHERE bookmark_id = ?")
         .run(previous.bookmark_id);
-      const decisions = JSON.parse(row.decisions) as RevisitDecision[];
-      decisions.pop();
       this.db.query(
         "UPDATE revisit_round SET decisions = ?, position = ?, completed_at = NULL, last_undo = NULL WHERE id = ?"
       ).run(JSON.stringify(decisions), previous.position, row.id);

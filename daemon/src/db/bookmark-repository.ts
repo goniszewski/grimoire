@@ -6,6 +6,7 @@ import {
   appendCategoryFilterCondition,
   appendTagFilterCondition,
   buildBookmarkOrderBy,
+  normalizeDateLowerBound,
   normalizeDateUpperBound,
 } from "./bookmark-filters.js";
 import type { BookmarkParityFilters, BookmarkSortOptions, BookmarkTagFilters } from "./bookmark-filters.js";
@@ -302,7 +303,7 @@ export class BookmarkRepository {
 
     const tags = this.db
       .query<{ name: string; count: number }, (string | number)[]>(
-        `SELECT t.name, COUNT(DISTINCT b.id) AS count
+        `SELECT t.name, COUNT(*) AS count
          FROM bookmarks b
          JOIN bookmark_tags bt ON bt.bookmark_id = b.id
          JOIN tags t ON t.id = bt.tag_id
@@ -581,9 +582,13 @@ export class BookmarkRepository {
     return info.changes;
   }
 
-  /** Upsert a tag by name (case-insensitive) and link it to a bookmark. */
+  /**
+   * Upsert a tag by name (case-insensitive) and link it to a bookmark.
+   * Names are trimmed; blank names are ignored.
+   */
   addTag(bookmarkId: string, tagName: string): void {
-    const normalised = tagName.toLowerCase();
+    const normalised = tagName.trim().toLowerCase();
+    if (!normalised) return;
     // INSERT OR IGNORE ensures we never duplicate; RETURNING gives us the id
     // whether the row is new or already existed (SELECT fallback handles the
     // case where INSERT was a no-op and nothing is returned).
@@ -661,7 +666,7 @@ export class BookmarkRepository {
     appendCategoryFilterCondition(conditions, params, filters);
     if (filters.date_from) {
       conditions.push("b.created_at >= ?");
-      params.push(filters.date_from);
+      params.push(normalizeDateLowerBound(filters.date_from));
     }
     if (filters.date_to) {
       conditions.push("b.created_at <= ?");

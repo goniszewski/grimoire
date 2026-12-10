@@ -115,28 +115,52 @@ function applyBookmarkFilters(state: DemoState, source: DemoState["bookmarks"], 
     rows = rows.filter((bookmark) => bookmark.category_id !== null && matchingIds.has(bookmark.category_id));
   }
 
-  const tag = url.searchParams.get("tag")?.toLowerCase();
-  if (tag) rows = rows.filter((bookmark) => bookmark.tags.some((item) => item.toLowerCase() === tag));
+  // Repeated `tag` params with `tag_match` (default "all"), matching the daemon.
+  const tags = url.searchParams.getAll("tag").map((item) => item.toLowerCase()).filter(Boolean);
+  if (tags.length > 0) {
+    const matchAny = url.searchParams.get("tag_match") === "any";
+    rows = rows.filter((bookmark) => {
+      const bookmarkTags = new Set(bookmark.tags.map((item) => item.toLowerCase()));
+      return matchAny ? tags.some((item) => bookmarkTags.has(item)) : tags.every((item) => bookmarkTags.has(item));
+    });
+  }
 
   const domain = url.searchParams.get("domain")?.toLowerCase();
   if (domain) rows = rows.filter((bookmark) => bookmark.domain.toLowerCase() === domain);
 
-  const dateFrom = url.searchParams.get("date_from");
-  if (dateFrom) rows = rows.filter((bookmark) => bookmark.created_at.slice(0, 10) >= dateFrom);
-  const dateTo = url.searchParams.get("date_to");
-  if (dateTo) rows = rows.filter((bookmark) => bookmark.created_at.slice(0, 10) <= dateTo);
+  const dateFrom = dateBoundMs(url.searchParams.get("date_from"), "start");
+  if (dateFrom !== null) rows = rows.filter((bookmark) => Date.parse(bookmark.created_at) >= dateFrom);
+  const dateTo = dateBoundMs(url.searchParams.get("date_to"), "end");
+  if (dateTo !== null) rows = rows.filter((bookmark) => Date.parse(bookmark.created_at) <= dateTo);
 
   const openedMin = Number.parseInt(url.searchParams.get("opened_count_min") ?? "", 10);
   if (Number.isFinite(openedMin)) rows = rows.filter((bookmark) => bookmark.opened_count >= openedMin);
   const openedMax = Number.parseInt(url.searchParams.get("opened_count_max") ?? "", 10);
   if (Number.isFinite(openedMax)) rows = rows.filter((bookmark) => bookmark.opened_count <= openedMax);
 
-  const lastOpenedFrom = url.searchParams.get("last_opened_from");
-  if (lastOpenedFrom) rows = rows.filter((bookmark) => (bookmark.last_opened_at ?? "") >= lastOpenedFrom);
-  const lastOpenedTo = url.searchParams.get("last_opened_to");
-  if (lastOpenedTo) rows = rows.filter((bookmark) => (bookmark.last_opened_at ?? "") <= `${lastOpenedTo}T23:59:59.999Z`);
+  const lastOpenedFrom = dateBoundMs(url.searchParams.get("last_opened_from"), "start");
+  if (lastOpenedFrom !== null) {
+    rows = rows.filter((bookmark) => bookmark.last_opened_at !== null && Date.parse(bookmark.last_opened_at) >= lastOpenedFrom);
+  }
+  const lastOpenedTo = dateBoundMs(url.searchParams.get("last_opened_to"), "end");
+  if (lastOpenedTo !== null) {
+    rows = rows.filter((bookmark) => bookmark.last_opened_at !== null && Date.parse(bookmark.last_opened_at) <= lastOpenedTo);
+  }
 
   return rows;
+}
+
+/**
+ * A date filter bound in milliseconds. The app sends UTC instants of local-day bounds;
+ * a plain YYYY-MM-DD (older clients) covers the whole UTC day, as in the daemon.
+ */
+function dateBoundMs(value: string | null, edge: "start" | "end"): number | null {
+  if (!value) return null;
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const ms = Date.parse(dateOnly ? `${value}T${edge === "start" ? "00:00:00.000" : "23:59:59.999"}Z` : value);
+  if (Number.isNaN(ms)) return null;
+  // Upper instants are whole seconds; include that whole second, as the daemon does.
+  return edge === "end" && !dateOnly ? ms + 999 : ms;
 }
 
 function sortBookmarks<T extends { title: string | null; domain: string; created_at: string; updated_at: string; opened_count: number; last_opened_at: string | null }>(
@@ -198,8 +222,10 @@ function parseBookmarkId(pathname: string): string | null {
 }
 
 function csvField(value: string | number | null): string {
-  const text = String(value ?? "");
-  return text.includes(",") || text.includes('"') || text.includes("\n")
+  const raw = String(value ?? "");
+  // Defang spreadsheet formulas (CWE-1236), same as the daemon's CSV export.
+  const text = typeof value === "string" && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return text.includes(",") || text.includes('"') || text.includes("\n") || text !== raw
     ? `"${text.replace(/"/g, '""')}"`
     : text;
 }

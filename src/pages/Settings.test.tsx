@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import React from "react";
 import Settings from "./Settings";
 
 vi.mock("sonner", () => ({
-  toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() },
+  toast: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }));
 
 vi.mock("@/lib/api", () => ({
@@ -386,6 +386,47 @@ describe("Settings backup verification", () => {
     await waitFor(() => {
       expect(mockedGetDiagnostics).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it("warns when a backup was saved locally but the S3 upload failed", async () => {
+    const { toast } = await import("sonner");
+    const createMutate = vi.fn((
+      _variables: undefined,
+      options: { onSuccess: (result: Record<string, unknown>) => void }
+    ) => {
+      options.onSuccess({
+        path: "/tmp/backups/2026-05-31T11-30-20-798Z",
+        size_bytes: 2048,
+        bookmark_count: 1,
+        created_at: "2026-05-31T11:30:20.798Z",
+        remote_error: "Remote upload failed: AccessDenied",
+      });
+    });
+    mockedUseCreateBackup.mockReturnValue({ mutate: createMutate, isPending: false });
+    vi.mocked(toast.success).mockClear();
+
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Create backup now" }));
+
+    await waitFor(() => {
+      expect(toast.warning).toHaveBeenCalledWith(
+        "Backup saved locally, but the S3 upload failed",
+        { description: "Remote upload failed: AccessDenied" }
+      );
+    });
+    expect(toast.success).not.toHaveBeenCalledWith("Backup created", expect.anything());
+  });
+
+  it("tells the user this device's backup setup is kept on restore", async () => {
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    await screen.findByText("Recent backups");
+    fireEvent.click(screen.getByTitle("Restore this backup"));
+
+    expect(
+      await screen.findByText(/Backup destination, schedule and S3 settings on this device are kept\./)
+    ).toBeInTheDocument();
   });
 
   it("offers a verify action for local backup rows", async () => {
@@ -937,5 +978,72 @@ describe("Settings AI providers", () => {
 
     expect(await screen.findByDisplayValue("https://embeddings.example.test/v1")).toBeInTheDocument();
     expect(screen.getByDisplayValue("custom-embed")).toBeInTheDocument();
+  });
+});
+
+describe("Settings form sync", () => {
+  it("keeps unsaved AI edits when settings are refetched with changed server data", async () => {
+    mockedGetSettings.mockResolvedValue(settingsResponse({
+      provider: "anthropic" as const,
+      anthropic: { api_key: "***", base_url: "https://api.anthropic.com", model: "claude-sonnet-4-6" },
+    }));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={qc}>
+          <Settings />
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+
+    const baseUrl = await screen.findByDisplayValue("https://api.anthropic.com");
+    fireEvent.change(baseUrl, { target: { value: "https://proxy.local" } });
+    expect(screen.getByDisplayValue("https://proxy.local")).toBeInTheDocument();
+
+    const refreshed = settingsResponse({
+      provider: "anthropic" as const,
+      anthropic: { api_key: "***", base_url: "https://api.anthropic.com", model: "claude-opus-4" },
+    });
+    refreshed.data.backup.s3.bucket = "refetched-bucket";
+    mockedGetSettings.mockResolvedValue(refreshed);
+    await act(async () => {
+      await qc.refetchQueries();
+    });
+    // The clean S3 section proves the refetched data reached the form sync effect.
+    expect(await screen.findByDisplayValue("refetched-bucket")).toBeInTheDocument();
+
+    expect(screen.getByDisplayValue("https://proxy.local")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("claude-opus-4")).not.toBeInTheDocument();
+  });
+  it("keeps unsaved S3 edits when settings are refetched after an AI save", async () => {
+    mockedGetSettings.mockResolvedValue(settingsResponse({
+      provider: "anthropic" as const,
+      anthropic: { api_key: "***", base_url: "https://api.anthropic.com", model: "claude-sonnet-4-6" },
+    }));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={qc}>
+          <Settings />
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+
+    await screen.findByDisplayValue("https://api.anthropic.com");
+    fireEvent.change(screen.getByPlaceholderText("my-backup-bucket"), { target: { value: "draft-bucket" } });
+
+    const refreshed = settingsResponse({
+      provider: "anthropic" as const,
+      anthropic: { api_key: "***", base_url: "https://api.anthropic.com", model: "claude-opus-4" },
+    });
+    refreshed.data.backup.s3.bucket = "server-bucket";
+    mockedGetSettings.mockResolvedValue(refreshed);
+    await act(async () => {
+      await qc.refetchQueries();
+    });
+
+    // The clean AI section proves the refetched data reached the form sync effect.
+    expect(await screen.findByDisplayValue("claude-opus-4")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("my-backup-bucket")).toHaveValue("draft-bucket");
   });
 });

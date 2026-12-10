@@ -34,14 +34,18 @@ usage() {
 Usage: install.sh [--upgrade]
 
 Downloads the ${APP_NAME} release archive for this platform, verifies the
-published checksum, verifies a detached signature when one is published, and
-runs the native installer from the verified archive.
+published checksum, verifies its detached signature against the pinned Grimoire
+release key, and runs the native installer from the verified archive. A release
+without a signature is refused.
 
 Environment:
   LITTLEIMP_VERSION            Release version (default: ${VERSION})
-  LITTLEIMP_RELEASE_BASE_URL   Base URL containing archive, .sha256, optional .asc, and grimoire-release-key.asc
+  LITTLEIMP_RELEASE_BASE_URL   Base URL containing archive, .sha256, .asc, and grimoire-release-key.asc
   LITTLEIMP_RELEASE_SIGNING_KEY_FINGERPRINT
                                Override the pinned release signing key fingerprint (forks and tests)
+  LITTLEIMP_ALLOW_UNSIGNED_UPGRADE=1
+                               Emergency escape hatch: install with checksum verification only
+                               when no signature is published or gpg is unavailable
 EOF
 }
 
@@ -206,18 +210,34 @@ verify_checksum() {
   info "Checksum verified: ${archive_name}"
 }
 
-verify_signature_if_present() {
+allow_unsigned() {
+  case "$(printf '%s' "${LITTLEIMP_ALLOW_UNSIGNED_UPGRADE:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
+    1|true|yes) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+verify_signature() {
   local archive_name="$1"
   local archive_path="$2"
   local signature_path="$3"
   local key_url="$4"
 
   if [[ ! -f "${signature_path}" ]]; then
-    warn "No detached signature found; checksum verified only."
-    return 0
+    if allow_unsigned; then
+      warn "No detached signature found; checksum verified only (LITTLEIMP_ALLOW_UNSIGNED_UPGRADE is set)."
+      return 0
+    fi
+    die "No detached signature (${archive_name}.asc) is published for this release. Refusing to run an unverified installer. Set LITTLEIMP_ALLOW_UNSIGNED_UPGRADE=1 to install with checksum verification only."
   fi
 
-  require_command gpg "A detached signature was published, but gpg is not installed. Install gpg and retry."
+  if ! command -v gpg >/dev/null 2>&1; then
+    if allow_unsigned; then
+      warn "gpg is not installed; signature not verified, checksum verified only (LITTLEIMP_ALLOW_UNSIGNED_UPGRADE is set)."
+      return 0
+    fi
+    die "gpg is required to verify the release signature. Install gpg (macOS: brew install gnupg; Debian/Ubuntu: sudo apt install gnupg) and retry, or set LITTLEIMP_ALLOW_UNSIGNED_UPGRADE=1 to install with checksum verification only."
+  fi
 
   # Verify against the published key in an isolated keyring, so the result does
   # not depend on (or modify) the user's own GnuPG state.
@@ -356,9 +376,9 @@ main() {
   verify_checksum "${archive_name}" "${archive_path}" "${checksum_path}"
 
   if download_optional_signature "${signature_url}" "${signature_path}"; then
-    verify_signature_if_present "${archive_name}" "${archive_path}" "${signature_path}" "${key_url}"
+    verify_signature "${archive_name}" "${archive_path}" "${signature_path}" "${key_url}"
   else
-    verify_signature_if_present "${archive_name}" "${archive_path}" "" "${key_url}"
+    verify_signature "${archive_name}" "${archive_path}" "" "${key_url}"
   fi
 
   extract_archive "${archive_path}" "${archive_root}" "${WORK_DIR}"

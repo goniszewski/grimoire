@@ -192,9 +192,12 @@ describe("Backup S3 API", () => {
     const res = await app.request("/backup", { method: "POST" });
     expect(res.status).toBe(201);
 
-    const json = await res.json() as { remote_url?: string; path: string };
+    const json = await res.json() as { remote_url?: string; remote_error?: string; path: string };
     expect(json.remote_url).toBeUndefined();
     expect(json.path).toBeString();
+    // The failure must be distinguishable from "S3 not configured".
+    expect(json.remote_error).toBeString();
+    expect(json.remote_error).toInclude("mock S3");
   });
 
   // ─── GET /backup/list?include_remote=true ─────────────────────────────────

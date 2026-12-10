@@ -238,6 +238,16 @@
               }
             }
           },
+          "413": {
+            "description": "Request body exceeds the 640 KiB bookmark JSON limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Invalid URL or missing url field",
             "content": {
@@ -316,20 +326,20 @@
             "name": "date_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound",
+            "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound"
+              "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "date_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound",
+            "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound"
+              "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
@@ -404,20 +414,20 @@
             "name": "last_opened_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound for last opened time",
+            "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound for last opened time"
+              "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "last_opened_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound for last opened time",
+            "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound for last opened time"
+              "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
@@ -747,20 +757,20 @@
             "name": "date_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound",
+            "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound"
+              "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "date_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound",
+            "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound"
+              "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
@@ -835,20 +845,20 @@
             "name": "last_opened_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound for last opened time",
+            "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound for last opened time"
+              "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "last_opened_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound for last opened time",
+            "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound for last opened time"
+              "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
             }
           }
         ],
@@ -978,8 +988,18 @@
               }
             }
           },
+          "413": {
+            "description": "Request body exceeds the 640 KiB bookmark JSON limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          },
           "422": {
-            "description": "Invalid patch field",
+            "description": "Invalid patch field or unknown category_id",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1637,20 +1657,20 @@
             "name": "date_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound",
+            "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound"
+              "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "date_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound",
+            "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound"
+              "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
@@ -1725,20 +1745,20 @@
             "name": "last_opened_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound for last opened time",
+            "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound for last opened time"
+              "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "last_opened_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound for last opened time",
+            "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound for last opened time"
+              "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
@@ -1999,6 +2019,7 @@
           "Categories"
         ],
         "summary": "Delete a category.",
+        "description": "Bookmarks in the category become uncategorized. Child categories move up to the deleted category's parent; a child whose name already exists at that level is renamed with a numeric suffix such as `News (2)`.",
         "operationId": "deleteCategoriesId",
         "parameters": [
           {
@@ -3869,20 +3890,20 @@
             "name": "date_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound",
+            "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound"
+              "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "date_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound",
+            "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound"
+              "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
@@ -3957,20 +3978,20 @@
             "name": "last_opened_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound for last opened time",
+            "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound for last opened time"
+              "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "last_opened_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound for last opened time",
+            "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound for last opened time"
+              "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
             }
           }
         ],
@@ -8093,9 +8114,19 @@
             "description": "Bookmarks merged into existing URLs",
             "minimum": 0
           },
+          "bookmarksRestored": {
+            "type": "integer",
+            "description": "Subset of bookmarksMerged: bookmarks in Trash restored because --merge was passed",
+            "minimum": 0
+          },
           "bookmarksSkipped": {
             "type": "integer",
             "description": "Bookmarks skipped",
+            "minimum": 0
+          },
+          "bookmarksSkippedInTrash": {
+            "type": "integer",
+            "description": "Subset of bookmarksSkipped: URLs left in Trash because --merge was not passed",
             "minimum": 0
           },
           "bookmarksFailed": {
@@ -9175,6 +9206,10 @@
             "description": "Next scheduled run timestamp",
             "format": "date-time",
             "nullable": true
+          },
+          "error": {
+            "type": "string",
+            "description": "Present when the saved cron cannot be used (unsupported, never fires, or more often than hourly); backups then run daily at 03:00 local time and next_run_at reflects that"
           }
         },
         "required": [
@@ -9194,11 +9229,11 @@
           },
           "cron": {
             "type": "string",
-            "description": "Five-part cron expression"
+            "description": "Five-part cron expression; must fire at most once per hour"
           },
           "retention_count": {
             "type": "integer",
-            "description": "Number of local snapshots to retain",
+            "description": "Number of scheduled snapshots to retain; manual snapshots and encrypted packages are never pruned",
             "minimum": 1
           }
         },
@@ -9301,6 +9336,27 @@
           "remote_url": {
             "type": "string",
             "description": "Remote S3 URL when uploaded"
+          },
+          "remote_error": {
+            "type": "string",
+            "description": "Present only when S3 is configured and the upload failed; the local backup was kept"
+          },
+          "media_skipped": {
+            "type": "integer",
+            "description": "Cached media files that could not be copied and are not in this backup; the database backup is complete",
+            "minimum": 1
+          },
+          "media_omitted": {
+            "type": "boolean",
+            "description": "True when cached media was left out of the S3 upload because the backup exceeds 512 MiB; the local snapshot keeps it"
+          },
+          "warnings": {
+            "type": "array",
+            "description": "Human-readable warnings about this backup",
+            "items": {
+              "type": "string",
+              "description": "Backup warning"
+            }
           }
         },
         "required": [
@@ -9495,6 +9551,18 @@
             "type": "string",
             "description": "Package creation timestamp",
             "format": "date-time"
+          },
+          "media_omitted": {
+            "type": "boolean",
+            "description": "True when cached media was left out because the backup exceeds 512 MiB; the source snapshot keeps it"
+          },
+          "warnings": {
+            "type": "array",
+            "description": "Human-readable warnings about this package",
+            "items": {
+              "type": "string",
+              "description": "Package warning"
+            }
           }
         },
         "required": [
@@ -9624,6 +9692,14 @@
             "items": {
               "type": "string",
               "description": "Rollback recovery instruction"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "description": "Parts of the backup that were not restored, e.g. invalid settings sub-trees; the library was restored",
+            "items": {
+              "type": "string",
+              "description": "Restore warning"
             }
           }
         },

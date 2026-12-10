@@ -5,6 +5,7 @@ import { mkdir } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { isPrivateHost, resolvesToPrivateAddress } from "../lib/network.js";
 import { isRedirectStatus as isFetchRedirectStatus } from "../lib/safe-fetch.js";
+import { abortable } from "../lib/abortable.js";
 import { version as APP_VERSION } from "../../package.json";
 import type { BookmarkMediaKind, BookmarkMediaRow } from "../db/types.js";
 
@@ -241,18 +242,31 @@ function sourceHash(sourceUrl: string): string {
   return createHash("sha256").update(sourceUrl).digest("hex").slice(0, 16);
 }
 
-async function readResponseBytes(response: Response, limit: number): Promise<Uint8Array | null> {
+async function readResponseBytes(
+  response: Response,
+  limit: number,
+  signal: AbortSignal
+): Promise<Uint8Array | null> {
   const reader = response.body?.getReader();
   if (!reader) return null;
 
   const chunks: Uint8Array[] = [];
   let total = 0;
   while (true) {
-    const { done, value } = await reader.read();
+    let chunk: Awaited<ReturnType<typeof reader.read>>;
+    try {
+      // The request deadline also covers the body: a server that sends headers
+      // and then stalls must not hang the single-job worker.
+      chunk = await abortable(signal, reader.read());
+    } catch {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    const { done, value } = chunk;
     if (done) break;
     total += value.byteLength;
     if (total > limit) {
-      await reader.cancel();
+      await reader.cancel().catch(() => undefined);
       return null;
     }
     chunks.push(value);
@@ -277,51 +291,59 @@ async function fetchMedia(candidate: BookmarkMediaCandidate): Promise<{
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), MEDIA_FETCH_TIMEOUT_MS);
-  let response: Response | null = null;
   try {
-    for (let redirectCount = 0; redirectCount <= MEDIA_FETCH_MAX_REDIRECTS; redirectCount += 1) {
-      if (await resolvesToPrivateAddress(source.hostname, undefined, controller.signal)) return null;
-      response = await fetch(source.toString(), {
-        headers: {
-          Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,image/x-icon,*/*;q=0.2",
-          "User-Agent": `Mozilla/5.0 (compatible; Grimoire/${APP_VERSION}; +https://github.com/goniszewski/grimoire)`,
-        },
-        redirect: "manual",
-        signal: controller.signal,
-      });
+    let response: Response | null = null;
+    try {
+      for (let redirectCount = 0; redirectCount <= MEDIA_FETCH_MAX_REDIRECTS; redirectCount += 1) {
+        if (await resolvesToPrivateAddress(source.hostname, undefined, controller.signal)) return null;
+        response = await fetch(source.toString(), {
+          headers: {
+            Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,image/x-icon,*/*;q=0.2",
+            "User-Agent": `Mozilla/5.0 (compatible; Grimoire/${APP_VERSION}; +https://github.com/goniszewski/grimoire)`,
+          },
+          redirect: "manual",
+          signal: controller.signal,
+        });
 
-      if (!isRedirectStatus(response.status)) break;
+        if (!isRedirectStatus(response.status)) break;
 
-      const nextUrl = safeHttpMediaUrl(response.headers.get("location") ?? "", source);
-      await response.body?.cancel();
-      if (!nextUrl) return null;
-      source = nextUrl;
+        const nextUrl = safeHttpMediaUrl(response.headers.get("location") ?? "", source);
+        await response.body?.cancel().catch(() => undefined);
+        if (!nextUrl) return null;
+        source = nextUrl;
+      }
+    } catch {
+      return null;
     }
-  } catch {
-    return null;
+
+    if (!response) return null;
+
+    const finalUrl = safeHttpMediaUrl(response.url || source.toString());
+    if (!finalUrl || !response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
+
+    const mediaType = response.headers.get("content-type") ?? "";
+    const normalizedType = mediaType.split(";")[0]?.toLowerCase().trim() ?? "";
+    const limit = maxBytesFor(candidate.kind);
+    const contentLength = response.headers.get("content-length");
+    if (
+      !isAllowedCachedImageType(normalizedType) ||
+      (contentLength && Number(contentLength) > limit)
+    ) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
+
+    const bytes = await readResponseBytes(response, limit, controller.signal);
+    if (!bytes || bytes.byteLength === 0) return null;
+
+    return { bytes, mediaType: normalizedType, finalUrl: finalUrl.toString() };
   } finally {
+    // Keep the deadline armed until the body has been read.
     clearTimeout(timer);
   }
-
-  if (!response) return null;
-
-  const finalUrl = safeHttpMediaUrl(response.url || source.toString());
-  if (!finalUrl) return null;
-
-  if (!response.ok) return null;
-
-  const mediaType = response.headers.get("content-type") ?? "";
-  const normalizedType = mediaType.split(";")[0]?.toLowerCase().trim() ?? "";
-  if (!isAllowedCachedImageType(normalizedType)) return null;
-
-  const limit = maxBytesFor(candidate.kind);
-  const contentLength = response.headers.get("content-length");
-  if (contentLength && Number(contentLength) > limit) return null;
-
-  const bytes = await readResponseBytes(response, limit);
-  if (!bytes || bytes.byteLength === 0) return null;
-
-  return { bytes, mediaType: normalizedType, finalUrl: finalUrl.toString() };
 }
 
 function removeMediaRowsSync(db: Database, dataDir: string, rows: BookmarkMediaRow[]): void {
@@ -385,23 +407,21 @@ function deleteLiveBookmarkMediaCache(
 }
 
 export async function enforceTotalCacheLimit(db: Database, dataDir: string): Promise<void> {
+  // The budget applies to live-fetched cache entries only. Migrated
+  // `legacy://` media are user-curated copies from v0.5 uploads: they are never
+  // evicted, so counting them would let a large migrated library push the live
+  // total permanently over budget and evict every newly fetched file.
   const rows = db
-    .query<BookmarkMediaRow, []>("SELECT * FROM bookmark_media ORDER BY created_at ASC")
+    .query<BookmarkMediaRow, []>(
+      `SELECT * FROM bookmark_media
+       WHERE source_url NOT LIKE 'legacy://%'
+       ORDER BY created_at ASC`
+    )
     .all();
   let total = rows.reduce((sum, row) => sum + row.size_bytes, 0);
   const toRemove: BookmarkMediaRow[] = [];
-  // Prefer evicting live-fetched cache entries. Never delete migrated
-  // `legacy://` media — those are user-curated copies from v0.5 uploads.
-  const evictionOrder = [
-    ...rows.filter((row) => !row.source_url.startsWith("legacy://")),
-    ...rows.filter((row) => row.source_url.startsWith("legacy://")),
-  ];
-  for (const row of evictionOrder) {
+  for (const row of rows) {
     if (total <= MEDIA_CACHE_LIMITS.maxTotalBytes) break;
-    if (row.source_url.startsWith("legacy://")) {
-      // Migrated media is protected even if the cache is over budget.
-      continue;
-    }
     toRemove.push(row);
     total -= row.size_bytes;
   }

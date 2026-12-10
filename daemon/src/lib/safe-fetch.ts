@@ -3,7 +3,7 @@
  */
 
 import { isPrivateHost, resolvesToPrivateAddress, type HostResolver } from "./network.js";
-import { parsePublicHttpUrl } from "./public-url.js";
+import { parsePublicHttpUrl, redactUrlForLog } from "./public-url.js";
 
 const DEFAULT_MAX_REDIRECTS = 10;
 
@@ -54,11 +54,11 @@ export async function fetchFollowingSafeRedirects(
   try {
     current = new URL(inputUrl);
   } catch {
-    throw new Error(`Invalid URL: ${inputUrl}`);
+    throw new Error(`Invalid URL: ${redactUrlForLog(inputUrl)}`);
   }
 
   if (!options.skipInitialHostCheck && isPrivateHost(current.hostname)) {
-    throw new Error(`Fetch to private host blocked: ${inputUrl}`);
+    throw new Error(`Fetch to private host blocked: ${redactUrlForLog(inputUrl)}`);
   }
 
   const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
@@ -66,7 +66,7 @@ export async function fetchFollowingSafeRedirects(
 
   for (let redirectCount = 0; redirectCount <= maxRedirects; redirectCount += 1) {
     if (await resolvesToPrivateAddress(current.hostname, options.resolveHost, options.signal)) {
-      throw new Error(`Fetch to private host blocked: ${current.toString()}`);
+      throw new Error(`Fetch to private host blocked: ${redactUrlForLog(current.toString())}`);
     }
     response = await fetch(current.toString(), {
       headers: options.headers,
@@ -81,10 +81,10 @@ export async function fetchFollowingSafeRedirects(
     const next = resolveSafeRedirectUrl(response.headers.get("location"), current);
     await response.body?.cancel().catch(() => undefined);
     if (!next) {
-      throw new Error(`Redirect to private or invalid host blocked from: ${current.toString()}`);
+      throw new Error(`Redirect to private or invalid host blocked from: ${redactUrlForLog(current.toString())}`);
     }
     current = next;
   }
 
-  throw new Error(`Too many redirects fetching ${inputUrl}`);
+  throw new Error(`Too many redirects fetching ${redactUrlForLog(inputUrl)}`);
 }

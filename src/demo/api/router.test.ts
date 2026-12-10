@@ -99,4 +99,46 @@ describe("public demo API", () => {
     expect(exportResponse.headers.get("content-disposition")).toContain("grimoire-demo.json");
     await expect(exportResponse.json()).resolves.toHaveLength(26);
   });
+  it("applies every repeated tag filter with tag_match all or any", async () => {
+    type Row = { id: string; tags: string[] };
+    const all = await json<{ data: Row[] }>("/bookmarks?limit=100");
+    const counts = new Map<string, number>();
+    for (const bookmark of all.data) for (const tag of bookmark.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    const [first, second] = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([tag]) => tag);
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+
+    const expectedAll = all.data.filter((b) => b.tags.includes(first) && b.tags.includes(second)).map((b) => b.id);
+    const expectedAny = all.data.filter((b) => b.tags.includes(first) || b.tags.includes(second)).map((b) => b.id);
+    const q = `tag=${encodeURIComponent(first)}&tag=${encodeURIComponent(second)}`;
+
+    const matchAll = await json<{ data: Row[] }>(`/bookmarks?limit=100&${q}`);
+    expect(matchAll.data.map((b) => b.id).sort()).toEqual([...expectedAll].sort());
+    const matchAny = await json<{ data: Row[] }>(`/bookmarks?limit=100&${q}&tag_match=any`);
+    expect(matchAny.data.map((b) => b.id).sort()).toEqual([...expectedAny].sort());
+    expect(expectedAny.length).toBeGreaterThan(expectedAll.length);
+  });
+
+  it("filters saved and last-opened dates by the UTC instants the app sends", async () => {
+    type Rows = { data: Array<{ created_at: string; last_opened_at: string | null }> };
+    const window = await json<Rows>(
+      `/bookmarks?limit=100&date_from=${encodeURIComponent("2026-08-20T12:00:00Z")}&date_to=${encodeURIComponent("2026-08-20T23:59:59Z")}`
+    );
+    expect(window.data.length).toBeGreaterThan(0);
+    for (const row of window.data) {
+      expect(Date.parse(row.created_at)).toBeGreaterThanOrEqual(Date.parse("2026-08-20T12:00:00Z"));
+      expect(Date.parse(row.created_at)).toBeLessThanOrEqual(Date.parse("2026-08-20T23:59:59.999Z"));
+    }
+    expect(window.data.map((row) => row.created_at)).toContain("2026-08-20T15:20:00.000Z");
+
+    // Plain dates from older clients still cover the whole UTC day.
+    const day = await json<Rows>("/bookmarks?limit=100&date_from=2026-08-20&date_to=2026-08-20");
+    expect(day.data.map((row) => row.created_at)).toContain("2026-08-20T15:20:00.000Z");
+    expect(day.data.every((row) => row.created_at.startsWith("2026-08-20"))).toBe(true);
+
+    const opened = await json<Rows>(
+      `/bookmarks?limit=100&last_opened_from=${encodeURIComponent("2026-08-20T16:00:00Z")}&last_opened_to=${encodeURIComponent("2026-08-20T16:05:00Z")}`
+    );
+    expect(opened.data.map((row) => row.last_opened_at)).toEqual(["2026-08-20T16:05:00.000Z"]);
+  });
 });

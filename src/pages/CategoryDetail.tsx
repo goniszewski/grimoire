@@ -126,8 +126,7 @@ function CategoryBookmarkRow({
   );
 }
 
-const CategoryDetail = () => {
-  const { id } = useParams<{ id: string }>();
+const CategoryDetailContent = ({ id }: { id: string | undefined }) => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const categoryId = id ?? null;
@@ -633,6 +632,13 @@ const CategoryDetail = () => {
       />
     </div>
   );
+};
+
+// The route reuses one instance across /categories/:id changes; keying by id
+// remounts it so in-progress metadata edits never carry over to another category.
+const CategoryDetail = () => {
+  const { id } = useParams<{ id: string }>();
+  return <CategoryDetailContent key={id ?? ""} id={id} />;
 };
 
 export default CategoryDetail;

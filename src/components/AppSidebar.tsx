@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useMemo, type CSSProperties } from "react";
+import { memo, useEffect, useState, useRef, useMemo, type CSSProperties } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { listSuggestions, createCategory, updateCategory, deleteCategory, listCategories, type ApiCategory } from "@/lib/api";
 import { suggestionKeys } from "@/hooks/use-suggestions";
@@ -342,7 +342,7 @@ interface AppSidebarProps {
   totalCount: number;
 }
 
-export function AppSidebar({
+function AppSidebarView({
   categories,
   categoriesLoading = false,
   categoriesError = false,
@@ -1180,3 +1180,6 @@ export function AppSidebar({
     </>
   );
 }
+
+/** Memoized so typing in the library search does not re-render the whole sidebar. */
+export const AppSidebar = memo(AppSidebarView);

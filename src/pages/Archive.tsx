@@ -1,13 +1,13 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { useState, useMemo } from "react";
 import { listBookmarks, updateBookmark } from "@/lib/api";
-import type { ApiBookmark } from "@/lib/api";
-import { UIBookmark, bookmarkKeys } from "@/hooks/use-bookmarks";
+import type { ApiBookmark, ListResult } from "@/lib/api";
+import { UIBookmark, bookmarkKeys, invalidateLibrary } from "@/hooks/use-bookmarks";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { ArrowLeft, Archive as ArchiveIcon, Search, ArchiveRestore, ExternalLink } from "lucide-react";
+import { AlertCircle, ArrowLeft, Archive as ArchiveIcon, Search, ArchiveRestore, ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { ToastAction } from "@/components/ui/toast";
 import { formatDistanceToNow } from "date-fns";
@@ -15,18 +15,42 @@ import { openBookmarkExternal } from "@/lib/bookmark-open";
 import { bookmarkFavicon } from "@/lib/media-url";
 
 const archiveQueryKey = bookmarkKeys.archive;
+// The daemon caps archived list requests at 500 rows; page through the rest.
+const ARCHIVE_PAGE_SIZE = 200;
+type ArchivePage = ListResult<ApiBookmark>;
+
+async function fetchArchivePage(offset: number): Promise<ArchivePage> {
+  const page = await listBookmarks({ archived: true, limit: ARCHIVE_PAGE_SIZE, offset });
+  return page as unknown as ArchivePage;
+}
 
 const Archive = () => {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
 
-  const { data, isLoading } = useQuery({
+  const {
+    data,
+    isLoading,
+    isError,
+    refetch,
+    isRefetching,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+  } = useInfiniteQuery<ArchivePage, Error, InfiniteData<ArchivePage, number>, typeof archiveQueryKey, number>({
     queryKey: archiveQueryKey,
-    queryFn: () => listBookmarks({ archived: true, limit: 500 }),
+    queryFn: ({ pageParam }) => fetchArchivePage(pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) =>
+      lastPage.pagination?.has_more ? lastPage.pagination.offset + lastPage.pagination.limit : undefined,
   });
 
-  const archivedRows = data?.data as unknown as ApiBookmark[] | undefined;
+  const archivedRows = useMemo(
+    () => data?.pages.flatMap((page) => page.data),
+    [data]
+  );
+  const totalArchived = data?.pages[data.pages.length - 1]?.pagination?.total ?? archivedRows?.length ?? 0;
   const bookmarks = useMemo<UIBookmark[]>(() => {
     return (archivedRows ?? []).map((bm) => ({
       id: bm.id,
@@ -56,8 +80,8 @@ const Archive = () => {
     mutationFn: (id: string) => updateBookmark(id, { is_archived: 0 }),
     onSuccess: (_data, id) => {
       const bm = bookmarks.find((b) => b.id === id);
-      qc.invalidateQueries({ queryKey: archiveQueryKey });
-      qc.invalidateQueries({ queryKey: bookmarkKeys.lists() });
+      // Unarchiving changes lists, search results and sidebar counts, not only the archive.
+      invalidateLibrary(qc);
       toast({
         title: "Restored to library",
         description: bm?.title,
@@ -66,10 +90,7 @@ const Archive = () => {
             altText="Undo"
             onClick={() =>
               updateBookmark(id, { is_archived: 1 })
-                .then(() => {
-                  qc.invalidateQueries({ queryKey: archiveQueryKey });
-                  qc.invalidateQueries({ queryKey: bookmarkKeys.lists() });
-                })
+                .then(() => invalidateLibrary(qc))
                 .catch(() => toast({ title: "Failed to undo", variant: "destructive" }))
             }
           >
@@ -109,7 +130,7 @@ const Archive = () => {
               Archive
             </h1>
             <p className="text-xs text-muted-foreground font-mono">
-              {bookmarks.length} archived bookmark{bookmarks.length !== 1 ? "s" : ""}
+              {totalArchived} archived bookmark{totalArchived !== 1 ? "s" : ""}
             </p>
           </div>
           <div className="relative w-56">
@@ -127,7 +148,19 @@ const Archive = () => {
       <main className="max-w-4xl mx-auto px-6 py-6">
         {isLoading ? (
           <div className="text-sm text-muted-foreground">Loading…</div>
-        ) : filtered.length === 0 ? (
+        ) : isError && !data ? (
+          <div className="flex flex-col items-center justify-center py-20 text-center" role="alert">
+            <AlertCircle className="h-12 w-12 text-destructive/60 mb-4" />
+            <h3 className="font-medium mb-1">Couldn't load the archive</h3>
+            <p className="text-sm text-muted-foreground/60 mb-4">
+              The local daemon did not respond. Your bookmarks are not affected.
+            </p>
+            <Button variant="outline" size="sm" onClick={() => void refetch()} disabled={isRefetching}>
+              <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+              Retry
+            </Button>
+          </div>
+        ) : filtered.length === 0 && !hasNextPage ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <ArchiveIcon className="h-12 w-12 text-muted-foreground/30 mb-4" />
             <h3 className="font-medium text-muted-foreground mb-1">
@@ -189,6 +222,24 @@ const Archive = () => {
                 </div>
               </div>
             ))}
+            {hasNextPage && (
+              <div className="flex flex-col items-center gap-1 pt-2">
+                {search.trim() && (
+                  <p className="text-xs text-muted-foreground">
+                    Filtering the {bookmarks.length} loaded of {totalArchived} archived bookmarks.
+                  </p>
+                )}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void fetchNextPage()}
+                  disabled={isFetchingNextPage}
+                >
+                  {isFetchingNextPage && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
+                  Load more ({totalArchived - bookmarks.length} remaining)
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </main>

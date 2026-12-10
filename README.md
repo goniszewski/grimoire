@@ -178,7 +178,9 @@ cd daemon
 ./install.sh --uninstall
 ```
 
-Purge data only when you intentionally want to remove the local library:
+Purge data only when you intentionally want to remove the local library. Purge
+also deletes `~/.config/littleimp/config.json` (provider API keys, S3
+credentials, PIN hash), which a Homebrew install for the same user shares:
 
 ```sh
 cd daemon
@@ -219,7 +221,7 @@ Native installs keep user data under `~/.local/share/littleimp/`.
 | Path | Contents |
 | --- | --- |
 | `~/.local/share/littleimp/littleimp.db` | SQLite database |
-| `~/.local/share/littleimp/.env` | Install-time daemon defaults |
+| `~/.local/share/littleimp/.env` | Daemon environment overrides, read at startup |
 | `~/.local/share/littleimp/dist/` | Built frontend served by the daemon |
 | `~/.local/share/littleimp/backups/` | Local snapshots and encrypted packages |
 | `~/.local/share/littleimp/restore-rollbacks/` | Pre-restore rollback copies |
@@ -246,17 +248,25 @@ See [SECURITY.md](./SECURITY.md) for the supported network boundary.
 
 ## Configuration
 
-The daemon reads install-time defaults from `~/.local/share/littleimp/.env`.
+The installed daemon (native, Homebrew, or Docker, all of which run with
+`NODE_ENV=production`) reads environment variables at startup and, for any
+variable that is not already set, falls back to `<DATA_DIR>/.env` (`~/.local/share/littleimp/.env`
+for native installs, `$(brew --prefix)/var/little-imp/.env` for Homebrew). Edit
+that file and restart the daemon to apply changes. Variables set by the service
+definition or the environment win over the file: the native LaunchAgent and
+systemd unit, the Homebrew service, and the Docker image pin `HOST`, `PORT`,
+`DATA_DIR`, `NODE_ENV`, and `LOG_FORMAT`, so change those in the service
+environment instead (native service files are rewritten on upgrade).
 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Bind address. Keep localhost for security. |
 | `PORT` | `3210` | Daemon HTTP port. |
-| `DATA_DIR` | `~/.local/share/littleimp` | Database, backups, and logs. |
-| `CORS_ORIGINS` | local development origins | Comma-separated exact browser origins trusted for writes. Required for an authenticated reverse proxy or a non-default browser-facing port, for example `https://grimoire.example.com`. Paths, credentials, and wildcards are not accepted. |
+| `DATA_DIR` | `~/.local/share/littleimp` | Database, backups, and logs. Not read from the `.env` file itself. |
+| `CORS_ORIGINS` | none in production; the Vite dev-server origins (`:8080`, `:5173`) otherwise | Comma-separated exact browser origins trusted for writes, in addition to the daemon's own origin. Required for an authenticated reverse proxy or a non-default browser-facing port, for example `https://grimoire.example.com`. Paths, credentials, and wildcards are not accepted. |
 | `ALLOWED_HOSTS` | none | Comma-separated extra hostnames accepted in the `Host` header. `localhost`, IP addresses, and the hostnames in `CORS_ORIGINS` are always accepted. |
-| `NODE_ENV` | `production` | Use `development` for local development logging. |
-| `LOG_FORMAT` | `json` | `json` or `pretty`. |
+| `NODE_ENV` | `development` (installed services set `production`) | Use `development` for local development logging. |
+| `LOG_FORMAT` | `pretty` in development, `json` in production | `json` or `pretty`. |
 
 AI and embedding settings are managed in Settings and persisted in
 `~/.config/littleimp/config.json`. Secret fields are redacted in API responses,
@@ -272,6 +282,8 @@ available as a compatibility alias. Each normal snapshot contains:
 - `manifest.json`
 - `checksums.sha256`
 - `data/settings.json`
+- `media-cache/` files for bookmarks with cached media (so snapshots can be
+  much larger than the database)
 
 CLI examples:
 
@@ -293,7 +305,9 @@ LITTLEIMP_BACKUP_PASSWORD='use-a-long-unique-password' \
 ```
 
 Restores verify checksums, create a rollback directory, replace local data, and
-return a restart command plus `/health` URL.
+return a restart command plus `/health` URL. They keep this device's local
+secrets and its backup destination, schedule, and S3 settings; see
+[Backups](./docs/03-using-grimoire.md#backups).
 
 ## Migration From v0.5
 

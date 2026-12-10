@@ -485,6 +485,11 @@ export async function checkHealth(): Promise<boolean> {
   return (await fetchHealth(`${DAEMON_URL}/health`)) !== null;
 }
 
+/** The running daemon's version from /health, or null when it is unreachable. */
+export async function getDaemonVersion(): Promise<string | null> {
+  return (await fetchHealth(`${DAEMON_URL}/health`))?.version ?? null;
+}
+
 export async function checkHealthAfterRestore(restoredAt: string, healthUrl: string): Promise<boolean> {
   const health = await fetchHealth(healthUrl);
   if (!health) return false;
@@ -900,7 +905,8 @@ export async function importBookmarksFile(
 /** Subscribe to import progress via SSE. Returns a cleanup function. */
 export function subscribeToImportProgress(
   importId: string,
-  onProgress: (state: ImportProgressEventDto) => void
+  onProgress: (state: ImportProgressEventDto) => void,
+  onError?: () => void
 ): () => void {
   if (isDemoMode) {
     throw new ApiError(
@@ -917,8 +923,17 @@ export function subscribeToImportProgress(
       // Ignore malformed progress events; the stream can continue.
     }
   });
-  es.onerror = () => es.close();
-  return () => es.close();
+  let closed = false;
+  es.onerror = () => {
+    if (closed) return;
+    closed = true;
+    es.close();
+    onError?.();
+  };
+  return () => {
+    closed = true;
+    es.close();
+  };
 }
 
 // ─── Domains ──────────────────────────────────────────────────────────────────
@@ -1126,6 +1141,8 @@ export interface ApiBackupResult {
   bookmark_count: BackupResultDto["bookmark_count"];
   created_at: BackupResultDto["created_at"];
   remote_url?: BackupResultDto["remote_url"];
+  /** Set when S3 is configured but the upload failed; the local backup was kept. */
+  remote_error?: string;
 }
 
 export interface ApiRestoreResult {
@@ -1167,8 +1184,14 @@ export interface ApiEncryptedBackupPackageVerificationResult {
   created_at: EncryptedBackupPackageVerificationResultDto["created_at"];
 }
 
-export async function createBackup(): Promise<BackupResultDto> {
-  return apiFetch<BackupResultDto>("/backup", { method: "POST" });
+/**
+ * Result of POST /backup. `remote_error` is present only when S3 is configured,
+ * the upload failed and the local backup was kept.
+ */
+export type BackupCreateResult = BackupResultDto & { remote_error?: string };
+
+export async function createBackup(): Promise<BackupCreateResult> {
+  return apiFetch<BackupCreateResult>("/backup", { method: "POST" });
 }
 
 export async function listBackups(includeRemote = false): Promise<BackupListResponseDto> {

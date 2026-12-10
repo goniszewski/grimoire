@@ -138,6 +138,7 @@ Responses:
 | `201` | application/json | `BookmarkResponse` | Bookmark created |
 | `400` | application/problem+json | `ProblemDetails` | Malformed JSON |
 | `409` | application/problem+json | `ProblemDetails` | URL already exists in trash or archive |
+| `413` | application/json | `LegacyError` | Request body exceeds the 640 KiB bookmark JSON limit |
 | `422` | application/problem+json | `ProblemDetails` | Invalid URL or missing url field |
 
 Examples:
@@ -288,15 +289,15 @@ Query parameters:
 | `domain` | string | no | Filter by exact domain |
 | `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
 | `category` | string | no | Filter by category name, including its subcategories |
-| `date_from` | string | no | Inclusive ISO date or date-time lower bound |
-| `date_to` | string | no | Inclusive ISO date or date-time upper bound |
+| `date_from` | string | no | Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant) |
+| `date_to` | string | no | Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |
 | `read_state` | "read" \| "unread" | no | Filter by read state |
 | `is_pinned` | "true" \| "false" \| "1" \| "0" | no | Filter by pinned/starred state; accepts boolean strings or numeric flags |
 | `opened_count_min` | integer | no | Filter to bookmarks opened at least this many times |
 | `opened_count_max` | integer | no | Filter to bookmarks opened no more than this many times |
-| `last_opened_from` | string | no | Inclusive ISO date or date-time lower bound for last opened time |
-| `last_opened_to` | string | no | Inclusive ISO date or date-time upper bound for last opened time |
+| `last_opened_from` | string | no | Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant) |
+| `last_opened_to` | string | no | Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
 | `sort` | "created_at" \| "updated_at" \| "title" \| "domain" \| "opened_count" \| "last_opened_at" | no | Sort key applied before pagination |
 | `direction` | "asc" \| "desc" | no | Sort direction; requires sort and defaults to desc when omitted |
 | `limit` | integer | no | Maximum number of results to return |
@@ -379,15 +380,15 @@ Query parameters:
 | `domain` | string | no | Filter by exact domain |
 | `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
 | `category` | string | no | Filter by category name, including its subcategories |
-| `date_from` | string | no | Inclusive ISO date or date-time lower bound |
-| `date_to` | string | no | Inclusive ISO date or date-time upper bound |
+| `date_from` | string | no | Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant) |
+| `date_to` | string | no | Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |
 | `read_state` | "read" \| "unread" | no | Filter by read state |
 | `is_pinned` | "true" \| "false" \| "1" \| "0" | no | Filter by pinned/starred state; accepts boolean strings or numeric flags |
 | `opened_count_min` | integer | no | Filter to bookmarks opened at least this many times |
 | `opened_count_max` | integer | no | Filter to bookmarks opened no more than this many times |
-| `last_opened_from` | string | no | Inclusive ISO date or date-time lower bound for last opened time |
-| `last_opened_to` | string | no | Inclusive ISO date or date-time upper bound for last opened time |
+| `last_opened_from` | string | no | Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant) |
+| `last_opened_to` | string | no | Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
 
 Responses:
 
@@ -595,7 +596,8 @@ Responses:
 | `200` | application/json | `BookmarkResponse` | Updated bookmark |
 | `400` | application/problem+json | `ProblemDetails` | Malformed JSON |
 | `404` | application/problem+json | `ProblemDetails` | Bookmark not found |
-| `422` | application/problem+json | `ProblemDetails` | Invalid patch field |
+| `413` | application/json | `LegacyError` | Request body exceeds the 640 KiB bookmark JSON limit |
+| `422` | application/problem+json | `ProblemDetails` | Invalid patch field or unknown category_id |
 
 Examples:
 
@@ -882,15 +884,15 @@ Query parameters:
 | `domain` | string | no | Filter by exact domain |
 | `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
 | `category` | string | no | Filter by category name, including its subcategories |
-| `date_from` | string | no | Inclusive ISO date or date-time lower bound |
-| `date_to` | string | no | Inclusive ISO date or date-time upper bound |
+| `date_from` | string | no | Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant) |
+| `date_to` | string | no | Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |
 | `read_state` | "read" \| "unread" | no | Filter by read state |
 | `is_pinned` | "true" \| "false" \| "1" \| "0" | no | Filter by pinned/starred state; accepts boolean strings or numeric flags |
 | `opened_count_min` | integer | no | Filter to bookmarks opened at least this many times |
 | `opened_count_max` | integer | no | Filter to bookmarks opened no more than this many times |
-| `last_opened_from` | string | no | Inclusive ISO date or date-time lower bound for last opened time |
-| `last_opened_to` | string | no | Inclusive ISO date or date-time upper bound for last opened time |
+| `last_opened_from` | string | no | Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant) |
+| `last_opened_to` | string | no | Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
 | `sort` | "created_at" \| "updated_at" \| "title" \| "domain" \| "opened_count" \| "last_opened_at" | no | Sort key applied before pagination |
 | `direction` | "asc" \| "desc" | no | Sort direction; requires sort and defaults to desc when omitted |
 | `limit` | integer | no | Maximum number of results to return |
@@ -1115,6 +1117,8 @@ Responses:
 #### DELETE /categories/:id
 
 Delete a category.
+
+Bookmarks in the category become uncategorized. Child categories move up to the deleted category's parent; a child whose name already exists at that level is renamed with a numeric suffix such as `News (2)`.
 
 Path parameters:
 
@@ -2040,8 +2044,8 @@ Request body:
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `enabled` | boolean | no | Enable scheduled snapshots |
-| `cron` | string | no | Five-part cron expression |
-| `retention_count` | integer | no | Number of local snapshots to retain |
+| `cron` | string | no | Five-part cron expression; must fire at most once per hour |
+| `retention_count` | integer | no | Number of scheduled snapshots to retain; manual snapshots and encrypted packages are never pruned |
 
 Responses:
 
@@ -2381,15 +2385,15 @@ Query parameters:
 | `domain` | string | no | Filter by exact domain |
 | `category_id` | string | no | Filter by category ID, including its subcategories; takes precedence over category |
 | `category` | string | no | Filter by category name, including its subcategories |
-| `date_from` | string | no | Inclusive ISO date or date-time lower bound |
-| `date_to` | string | no | Inclusive ISO date or date-time upper bound |
+| `date_from` | string | no | Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant) |
+| `date_to` | string | no | Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
 | `read_later` | "true" \| "false" \| "1" \| "0" | no | Filter by read-later state; accepts boolean strings or numeric flags |
 | `read_state` | "read" \| "unread" | no | Filter by read state |
 | `is_pinned` | "true" \| "false" \| "1" \| "0" | no | Filter by pinned/starred state; accepts boolean strings or numeric flags |
 | `opened_count_min` | integer | no | Filter to bookmarks opened at least this many times |
 | `opened_count_max` | integer | no | Filter to bookmarks opened no more than this many times |
-| `last_opened_from` | string | no | Inclusive ISO date or date-time lower bound for last opened time |
-| `last_opened_to` | string | no | Inclusive ISO date or date-time upper bound for last opened time |
+| `last_opened_from` | string | no | Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant) |
+| `last_opened_to` | string | no | Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
 
 Responses:
 
@@ -4250,7 +4254,9 @@ Response data
 | `tagsReused` | integer | yes | Existing tags reused |
 | `bookmarksCreated` | integer | yes | Bookmarks created |
 | `bookmarksMerged` | integer | yes | Bookmarks merged into existing URLs |
+| `bookmarksRestored` | integer | no | Subset of bookmarksMerged: bookmarks in Trash restored because --merge was passed |
 | `bookmarksSkipped` | integer | yes | Bookmarks skipped |
+| `bookmarksSkippedInTrash` | integer | no | Subset of bookmarksSkipped: URLs left in Trash because --merge was not passed |
 | `bookmarksFailed` | integer | yes | Bookmarks that failed during apply |
 | `mediaImported` | integer | yes | Local media files imported |
 | `mediaSkipped` | integer | yes | Media files skipped |
@@ -4279,7 +4285,9 @@ Response data
 | `data.tagsReused` | integer | yes | Existing tags reused |
 | `data.bookmarksCreated` | integer | yes | Bookmarks created |
 | `data.bookmarksMerged` | integer | yes | Bookmarks merged into existing URLs |
+| `data.bookmarksRestored` | integer | no | Subset of bookmarksMerged: bookmarks in Trash restored because --merge was passed |
 | `data.bookmarksSkipped` | integer | yes | Bookmarks skipped |
+| `data.bookmarksSkippedInTrash` | integer | no | Subset of bookmarksSkipped: URLs left in Trash because --merge was not passed |
 | `data.bookmarksFailed` | integer | yes | Bookmarks that failed during apply |
 | `data.mediaImported` | integer | yes | Local media files imported |
 | `data.mediaSkipped` | integer | yes | Media files skipped |
@@ -4621,14 +4629,15 @@ AI model catalog response
 | `cron` | string | yes | Five-part cron expression |
 | `retention_count` | integer | yes | Number of local snapshots to retain |
 | `next_run_at` | string \| null | yes | Next scheduled run timestamp |
+| `error` | string | no | Present when the saved cron cannot be used (unsupported, never fires, or more often than hourly); backups then run daily at 03:00 local time and next_run_at reflects that |
 
 ### BackupSchedulePatch
 
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `enabled` | boolean | no | Enable scheduled snapshots |
-| `cron` | string | no | Five-part cron expression |
-| `retention_count` | integer | no | Number of local snapshots to retain |
+| `cron` | string | no | Five-part cron expression; must fire at most once per hour |
+| `retention_count` | integer | no | Number of scheduled snapshots to retain; manual snapshots and encrypted packages are never pruned |
 
 ### BackupScheduleResponse
 
@@ -4641,6 +4650,7 @@ Response data
 | `data.cron` | string | yes | Five-part cron expression |
 | `data.retention_count` | integer | yes | Number of local snapshots to retain |
 | `data.next_run_at` | string \| null | yes | Next scheduled run timestamp |
+| `data.error` | string | no | Present when the saved cron cannot be used (unsupported, never fires, or more often than hourly); backups then run daily at 03:00 local time and next_run_at reflects that |
 
 ### BackupDestination
 
@@ -4682,6 +4692,10 @@ Response data
 | `bookmark_count` | integer | yes | Bookmarks included |
 | `created_at` | string | yes | Creation timestamp |
 | `remote_url` | string | no | Remote S3 URL when uploaded |
+| `remote_error` | string | no | Present only when S3 is configured and the upload failed; the local backup was kept |
+| `media_skipped` | integer | no | Cached media files that could not be copied and are not in this backup; the database backup is complete |
+| `media_omitted` | boolean | no | True when cached media was left out of the S3 upload because the backup exceeds 512 MiB; the local snapshot keeps it |
+| `warnings` | array<string> | no | Human-readable warnings about this backup |
 
 ### BackupEntry
 
@@ -4743,6 +4757,8 @@ Response data
 | `encrypted` | boolean | yes | Whether the package is encrypted |
 | `size_bytes` | integer | yes | Encrypted package size |
 | `created_at` | string | yes | Package creation timestamp |
+| `media_omitted` | boolean | no | True when cached media was left out because the backup exceeds 512 MiB; the source snapshot keeps it |
+| `warnings` | array<string> | no | Human-readable warnings about this package |
 
 ### EncryptedBackupPackageVerificationResult
 
@@ -4778,6 +4794,7 @@ Response data
 | `restart_command` | string | yes | Platform-specific command for restarting littleimpd when detectable |
 | `health_url` | string | yes | Local health endpoint to poll after restarting the daemon |
 | `rollback_instructions` | array<string> | yes | Manual rollback instructions |
+| `warnings` | array<string> | no | Parts of the backup that were not restored, e.g. invalid settings sub-trees; the library was restored |
 
 ### TimelineEvent
 
@@ -4950,6 +4967,7 @@ Redacted local diagnostics payload for user-shared support bundles
 | `backup.schedule.cron` | string | yes | Five-part cron expression |
 | `backup.schedule.retention_count` | integer | yes | Number of local snapshots to retain |
 | `backup.schedule.next_run_at` | string \| null | yes | Next scheduled run timestamp |
+| `backup.schedule.error` | string | no | Present when the saved cron cannot be used (unsupported, never fires, or more often than hourly); backups then run daily at 03:00 local time and next_run_at reflects that |
 | `backup.s3` | object | yes |  |
 | `backup.s3.configured` | boolean | yes | Whether enough non-secret S3 fields and stored credentials are present |
 | `backup.s3.endpoint` | string | yes | S3-compatible endpoint URL with credentials, query strings, and fragments removed; empty string for AWS |
@@ -5017,6 +5035,7 @@ Response data
 | `data.backup.schedule.cron` | string | yes | Five-part cron expression |
 | `data.backup.schedule.retention_count` | integer | yes | Number of local snapshots to retain |
 | `data.backup.schedule.next_run_at` | string \| null | yes | Next scheduled run timestamp |
+| `data.backup.schedule.error` | string | no | Present when the saved cron cannot be used (unsupported, never fires, or more often than hourly); backups then run daily at 03:00 local time and next_run_at reflects that |
 | `data.backup.s3` | object | yes |  |
 | `data.backup.s3.configured` | boolean | yes | Whether enough non-secret S3 fields and stored credentials are present |
 | `data.backup.s3.endpoint` | string | yes | S3-compatible endpoint URL with credentials, query strings, and fragments removed; empty string for AWS |

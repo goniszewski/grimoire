@@ -4,6 +4,7 @@ import { randomUUID } from "crypto";
 import { JobQueue } from "../queue.js";
 import { BookmarkRepository } from "../db/bookmark-repository.js";
 import { SearchRepository } from "../db/search-repository.js";
+import { CategoryRepository } from "../db/category-repository.js";
 import { log } from "../logger.js";
 import {
   parsePublicHttpUrl,
@@ -97,6 +98,7 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
   const router = new Hono();
   const repo = new BookmarkRepository(deps.db, { dataDir: deps.dataDir ?? Config.DATA_DIR });
   const searchRepo = new SearchRepository(deps.db);
+  const categoryRepo = new CategoryRepository(deps.db);
 
   // POST /bookmarks — ingest a URL
   router.post("/bookmarks", async (c) => {
@@ -129,9 +131,11 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
     if (!parsedUrl.ok) {
       return problem(c, 422, "Unprocessable Entity", urlValidationDetail(url));
     }
+    // Store and dedupe on the trimmed URL, matching /capture.
+    const normalizedUrl = parsedUrl.href;
 
     // Idempotency: return existing active (not archived, not trashed) bookmark if URL already saved
-    const existing = repo.findByUrl(url);
+    const existing = repo.findByUrl(normalizedUrl);
     if (existing) {
       if (existing.is_trashed) {
         // URL exists but is in trash — inserting would violate the UNIQUE constraint.
@@ -163,7 +167,7 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
     let bookmark;
     try {
       bookmark = deps.db.transaction(() => {
-        const created = repo.create(url, titleStr);
+        const created = repo.create(normalizedUrl, titleStr);
         if (read_later === 1 || notes !== undefined) {
           repo.update(created.id, {
             ...(read_later === 1 ? { read_later: 1 as const } : {}),
@@ -177,7 +181,7 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
       })();
     } catch (err) {
       // Concurrent create race: another request inserted the same URL first.
-      const raced = repo.findByUrl(url);
+      const raced = repo.findByUrl(normalizedUrl);
       if (raced) {
         if (raced.is_trashed) {
           return problem(c, 409, "Conflict",
@@ -201,7 +205,7 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
 
     log.info("Bookmark ingested", {
       bookmarkId: bookmark.id,
-      url: redactUrlForLog(url),
+      url: redactUrlForLog(normalizedUrl),
       jobId: job.id,
     });
 
@@ -318,6 +322,9 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
     if ("category_id" in patch) {
       if (patch.category_id !== null && typeof patch.category_id !== "string") {
         return problem(c, 422, "Unprocessable Entity", "`category_id` must be a string or null");
+      }
+      if (typeof patch.category_id === "string" && !categoryRepo.findById(patch.category_id)) {
+        return problem(c, 422, "Unprocessable Entity", "Category not found");
       }
       allowed.category_id = patch.category_id as string | null;
     }

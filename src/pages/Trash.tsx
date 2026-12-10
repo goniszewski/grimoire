@@ -2,12 +2,13 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { useState, useMemo } from "react";
 import {
+  ApiError,
   listTrashedBookmarks,
   restoreBookmark,
   permanentDeleteBookmark,
 } from "@/lib/api";
 import type { ApiBookmark } from "@/lib/api";
-import { bookmarkKeys } from "@/hooks/use-bookmarks";
+import { bookmarkKeys, invalidateLibrary } from "@/hooks/use-bookmarks";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -22,7 +23,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { ArrowLeft, Trash2, ArchiveRestore, ExternalLink, Search } from "lucide-react";
+import { AlertCircle, ArrowLeft, Trash2, ArchiveRestore, ExternalLink, RefreshCw, Search } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { formatDistanceToNow, differenceInDays, addDays, parseISO } from "date-fns";
 import { openBookmarkExternal } from "@/lib/bookmark-open";
@@ -48,26 +49,60 @@ function DaysRemainingBadge({ days }: { days: number | null }) {
 }
 
 const trashQueryKey = bookmarkKeys.trash;
+// GET /trash returns at most this many rows per request.
+const TRASH_LIST_CAP = 500;
+
+interface EmptyTrashResult {
+  deleted: number;
+  failed: number;
+}
+
+/** Delete trashed bookmarks batch by batch until the trash is empty or only failures remain. */
+async function emptyTrash(): Promise<EmptyTrashResult> {
+  let deleted = 0;
+  const failedIds = new Set<string>();
+  for (;;) {
+    // Fetch fresh each round so we never operate on a stale cache snapshot.
+    const fresh = await listTrashedBookmarks();
+    const rows = fresh.data as unknown as ApiBookmark[];
+    const ids = rows.map((b) => b.id).filter((id) => !failedIds.has(id));
+    if (ids.length === 0) break;
+    // allSettled: one failure doesn't abort the rest of the batch.
+    const results = await Promise.allSettled(ids.map((id) => permanentDeleteBookmark(id)));
+    results.forEach((result, index) => {
+      // A 404 means the item was already purged, which is the outcome we want.
+      if (result.status === "fulfilled" || (result.reason instanceof ApiError && result.reason.status === 404)) {
+        deleted += 1;
+      } else {
+        failedIds.add(ids[index]);
+      }
+    });
+    if (rows.length < TRASH_LIST_CAP) break;
+  }
+  return { deleted, failed: failedIds.size };
+}
 
 const Trash = () => {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch, isRefetching } = useQuery({
     queryKey: trashQueryKey,
     queryFn: listTrashedBookmarks,
   });
 
   const bookmarks = useMemo(() => (data?.data ?? []) as unknown as ApiBookmark[], [data]);
+  const atListCap = bookmarks.length >= TRASH_LIST_CAP;
+  const countLabel = `${bookmarks.length}${atListCap ? "+" : ""}`;
 
   const restoreMutation = useMutation({
     mutationFn: (id: string) => restoreBookmark(id),
     onSuccess: (_data, id) => {
       const cached = qc.getQueryData<{ data: ApiBookmark[] }>(trashQueryKey);
       const bm = cached?.data.find((b) => b.id === id);
-      qc.invalidateQueries({ queryKey: trashQueryKey });
-      qc.invalidateQueries({ queryKey: bookmarkKeys.lists() });
+      // Restoring changes lists, search results and sidebar counts, not only the trash.
+      invalidateLibrary(qc);
       toast({ title: "Restored", description: bm?.title ?? undefined });
     },
     onError: () => toast({ title: "Restore failed", variant: "destructive" }),
@@ -82,18 +117,22 @@ const Trash = () => {
   });
 
   const emptyTrashMutation = useMutation({
-    mutationFn: async () => {
-      // Fetch fresh list so we don't operate on a stale cache snapshot.
-      const fresh = await listTrashedBookmarks();
-      const ids = (fresh.data as unknown as ApiBookmark[]).map((b) => b.id);
-      // allSettled: individual 404s (already-purged) don't abort the rest.
-      await Promise.allSettled(ids.map((id) => permanentDeleteBookmark(id)));
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: trashQueryKey });
-      toast({ title: "Trash emptied" });
+    mutationFn: emptyTrash,
+    onSuccess: ({ deleted, failed }) => {
+      if (failed > 0) {
+        toast({
+          title: "Some items could not be deleted",
+          description: `${failed} of ${deleted + failed} item${deleted + failed !== 1 ? "s" : ""} remain in trash.`,
+          variant: "destructive",
+        });
+      } else {
+        toast({ title: "Trash emptied" });
+      }
     },
     onError: () => toast({ title: "Failed to empty trash", variant: "destructive" }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: trashQueryKey });
+    },
   });
 
   const filtered = useMemo(() => {
@@ -120,7 +159,7 @@ const Trash = () => {
               Trash
             </h1>
             <p className="text-xs text-muted-foreground font-mono">
-              {bookmarks.length} item{bookmarks.length !== 1 ? "s" : ""} · auto-deleted after {RETENTION_DAYS} days
+              {countLabel} item{bookmarks.length !== 1 ? "s" : ""} · auto-deleted after {RETENTION_DAYS} days
             </p>
           </div>
           <div className="relative w-56">
@@ -143,7 +182,7 @@ const Trash = () => {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Empty trash?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    This will permanently delete all {bookmarks.length} item{bookmarks.length !== 1 ? "s" : ""} in trash. This cannot be undone.
+                    This will permanently delete all {countLabel} item{bookmarks.length !== 1 ? "s" : ""} in trash. This cannot be undone.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -164,6 +203,18 @@ const Trash = () => {
       <main className="max-w-4xl mx-auto px-6 py-6">
         {isLoading ? (
           <div className="text-sm text-muted-foreground">Loading…</div>
+        ) : isError && !data ? (
+          <div className="flex flex-col items-center justify-center py-20 text-center" role="alert">
+            <AlertCircle className="h-12 w-12 text-destructive/60 mb-4" />
+            <h3 className="font-medium mb-1">Couldn't load the trash</h3>
+            <p className="text-sm text-muted-foreground/60 mb-4">
+              The local daemon did not respond. Your bookmarks are not affected.
+            </p>
+            <Button variant="outline" size="sm" onClick={() => void refetch()} disabled={isRefetching}>
+              <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+              Retry
+            </Button>
+          </div>
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <Trash2 className="h-12 w-12 text-muted-foreground/30 mb-4" />

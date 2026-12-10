@@ -76,6 +76,10 @@ export function createTagsRoute(deps: TagsDeps): Hono {
       return problem(c, 400, "Bad Request", "Request body must be valid JSON");
     }
 
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      return problem(c, 422, "Unprocessable Entity", "Request body must be a JSON object");
+    }
+
     const b = body as Record<string, unknown>;
 
     if (typeof b.name !== "string" || !b.name.trim()) {
@@ -194,6 +198,10 @@ export function createTagsRoute(deps: TagsDeps): Hono {
       body = await c.req.json();
     } catch {
       return problem(c, 400, "Bad Request", "Request body must be valid JSON");
+    }
+
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      return problem(c, 422, "Unprocessable Entity", "Request body must be a JSON object");
     }
 
     const b = body as Record<string, unknown>;

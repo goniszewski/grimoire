@@ -197,7 +197,7 @@ a custom script, or an Android share action:
 http://127.0.0.1:3210/add?url=https%3A%2F%2Fexample.com%2Fpost&title=Nice%20post&note=Read%20later&tags=reading,rust
 ```
 
-`127.0.0.1:3210` is the default address of the installed app and the Docker image. When running the Vite dev server (`npm run dev`), use `http://localhost:5173` instead.
+`127.0.0.1:3210` is the default address of the installed app and the Docker image. When running the Vite dev server (`npm run dev`), use `http://127.0.0.1:8080` instead.
 
 | Parameter | Meaning | Limits |
 |-----------|---------|--------|
@@ -226,6 +226,53 @@ backups. Clearing site data removes them.
 ## Backups
 
 From Settings or the `grimoire` CLI you can create, list, verify, and restore local snapshots. The legacy `littleimp` command remains available as a compatibility alias. Encrypted packages and optional scheduled/S3 targets are available in Settings when configured. Restores verify checksums and create a rollback copy first.
+
+- **Contents.** A snapshot holds the database, a manifest, checksums, portable
+  settings (secrets omitted), and the cached media files (`media-cache/`) of
+  your bookmarks. Because of the media, snapshots can be much larger than the
+  database alone. Media that has not changed since the previous snapshot in
+  the same folder is hard-linked rather than copied, so it takes no extra
+  space (on file systems without hard links it is copied). A media file that
+  cannot be read is skipped and counted (`media_skipped` in the API response);
+  the database backup is still made.
+- **Encrypted packages and S3 uploads** include the media only while the whole
+  backup stays under 512 MiB. Above that they carry the database and settings
+  only, and the result reports `media_omitted` with a warning; the local
+  snapshot still has the media.
+- **Restore keeps this device's backup setup.** A restore replaces the library
+  and the portable AI and app settings, but keeps the backup destination,
+  schedule, and S3 connection configured on this device, as well as all local
+  secrets. Those backup settings are taken from the snapshot only when they are
+  not set here, and a destination folder that does not exist on this device is
+  skipped. A settings section in the snapshot that fails validation (for
+  example an unknown AI provider) is left out and listed in the restore
+  result's `warnings`; the library is restored anyway.
+- **Schedule.** The schedule is a 5-part numeric cron expression: minute, hour,
+  day of month, month, day of week (0-7; Sunday is 0 or 7). Each field accepts
+  `*`, `n`, `a-b`, `*/n`, `a-b/n`, and comma lists of those. Month and day
+  names and the `L`, `W`, and `#` operators are not supported, and a schedule
+  may run at most once per hour (the minute field must be a single value); the
+  API rejects other expressions with `422`. If a saved schedule cannot be used
+  (for example one edited by hand in `config.json` or set through
+  `BACKUP_SCHEDULE_CRON`), the daemon logs an error, `GET /backup/schedule`
+  reports it in `error`, and backups run daily at 03:00 local time until it is
+  fixed. A scheduled run that was missed while the daemon was stopped
+  or the machine was asleep is caught up shortly after the daemon is running
+  again. A manual backup counts as the last run, so it can postpone the next
+  scheduled one. Scheduled runs are skipped while another backup or a restore
+  is in progress.
+- **Retention** keeps the newest *scheduled* snapshots up to the configured
+  count. Manual snapshots, encrypted packages, and snapshots made before this
+  marking existed are never deleted automatically.
+- **Restarting after a restore on macOS.** The LaunchAgent restarts the daemon
+  whenever it stops, so the restore result tells you to use
+  `launchctl unload -w ~/Library/LaunchAgents/com.littleimp.daemon.plist` to
+  stop it and `launchctl load -w` on the same file to start it again. Homebrew
+  installs use `brew services stop grimoire` / `brew services restart grimoire`.
+- **S3 upload failures.** When S3 is configured and the upload fails, the local
+  snapshot is kept. Settings shows a warning, the API response includes
+  `remote_error`, and `grimoire backup create` prints a warning and exits with
+  status `1`.
 
 The already-published v1.1.0 archive predates the CLI rename and uses
 `littleimp` when invoked directly; current source installs and future

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import ReactMarkdown from "react-markdown";
-import { ArrowLeft, BookOpenCheck, ExternalLink, MoreHorizontal, RotateCcw, SkipForward } from "lucide-react";
+import { AlertCircle, ArrowLeft, BookOpenCheck, ExternalLink, MoreHorizontal, RefreshCw, RotateCcw, SkipForward } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -12,26 +12,23 @@ import { getBookmark, getRevisitState, startRevisitRound, actOnRevisit, undoRevi
 import { normaliseDaemonMediaUrl } from "@/lib/media-url";
 import { openBookmarkExternal } from "@/lib/bookmark-open";
 import { bookmarkKeys } from "@/hooks/use-bookmarks";
-import { useAppLock } from "@/hooks/use-app-lock";
-import { LockScreen } from "@/components/LockScreen";
 
 const revisitKey = ["revisit"];
 
 export default function Revisit(): JSX.Element {
   const qc = useQueryClient();
-  const appLock = useAppLock();
   const [readerOpen, setReaderOpen] = useState(false);
   const [roundSize, setRoundSize] = useState<5 | 10 | 20>(5);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const { data, isLoading } = useQuery({ queryKey: revisitKey, queryFn: getRevisitState, enabled: !appLock.locked });
+  const { data, isLoading, isError, refetch, isRefetching } = useQuery({ queryKey: revisitKey, queryFn: getRevisitState });
   const state = data?.data;
   const round = state?.round;
   const card = round?.current;
   const { data: detail, isLoading: readerLoading } = useQuery({
     queryKey: ["revisit-reader", card?.id],
     queryFn: () => getBookmark(card!.id),
-    enabled: readerOpen && !!card?.id && !appLock.locked,
+    enabled: readerOpen && !!card?.id,
   });
 
   const apply = async (operation: () => Promise<{ data: RevisitState }>): Promise<void> => {
@@ -49,8 +46,6 @@ export default function Revisit(): JSX.Element {
       setBusy(false);
     }
   };
-
-  if (appLock.locked) return <LockScreen onUnlock={appLock.unlock} />;
 
   const counts = (round?.decisions ?? []).reduce<Record<RevisitDecision, number>>(
     (value, decision) => ({ ...value, [decision]: value[decision] + 1 }),
@@ -75,6 +70,19 @@ export default function Revisit(): JSX.Element {
       <main className="mx-auto max-w-4xl px-4 pb-28 pt-8 sm:px-8">
         {error && <p role="alert" className="mb-5 rounded-md border border-destructive/40 p-3 text-sm text-destructive">{error}</p>}
         {isLoading && <p className="text-sm text-muted-foreground">Loading Later…</p>}
+        {!isLoading && isError && !data && (
+          <div className="flex flex-col items-center justify-center py-20 text-center" role="alert">
+            <AlertCircle className="mb-4 h-12 w-12 text-destructive/60" />
+            <h3 className="mb-1 font-medium">Couldn't load Later</h3>
+            <p className="mb-4 text-sm text-muted-foreground/60">
+              The local daemon did not respond. Your bookmarks are not affected.
+            </p>
+            <Button variant="outline" size="sm" onClick={() => void refetch()} disabled={isRefetching}>
+              <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+              Retry
+            </Button>
+          </div>
+        )}
         {!isLoading && state && (!round || round.completed) && (
           <section className="mx-auto max-w-xl space-y-5 rounded-xl border bg-card p-6 sm:p-8">
             <div>
@@ -140,7 +148,7 @@ export default function Revisit(): JSX.Element {
                   </Button>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  <Select disabled={busy} onValueChange={(value) => void apply(() => actOnRevisit(card.id, "postponed", value as "day" | "week" | "month"))}>
+                  <Select key={card.id} value="" disabled={busy} onValueChange={(value) => void apply(() => actOnRevisit(card.id, "postponed", value as "day" | "week" | "month"))}>
                     <SelectTrigger aria-label="Postpone for" className="w-full"><SelectValue placeholder="Postpone for…" /></SelectTrigger>
                     <SelectContent><SelectItem value="day">1 day</SelectItem><SelectItem value="week">1 week</SelectItem><SelectItem value="month">1 month</SelectItem></SelectContent>
                   </Select>

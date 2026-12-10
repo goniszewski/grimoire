@@ -93,6 +93,14 @@ function selectedEmbeddingProvider(settings: Settings): EmbeddingProvider | "non
     : "none";
 }
 
+function isOpenAiHost(baseUrl: string): boolean {
+  try {
+    return new URL(baseUrl).hostname.toLowerCase() === new URL(OPENAI_BASE_URL).hostname;
+  } catch {
+    return false;
+  }
+}
+
 function normalizeBaseUrl(raw: string, fallback: string): string {
   return (clean(raw) || fallback).replace(/\/+$/, "");
 }
@@ -214,14 +222,17 @@ function resolveEmbeddingConfig(settings: Settings): EffectiveEmbeddingConfig | 
 
   if (provider === "openai") {
     const model = clean(settings.ai.embeddings.model) || Config.EMBEDDING_MODEL;
-    const apiKey =
-      cleanSecret(settings.ai.openai.api_key) ||
-      cleanSecret(Config.EMBEDDING_API_KEY) ||
-      cleanSecret(Config.LLM_API_KEY);
+    const baseUrl = normalizeBaseUrl(Config.EMBEDDING_BASE_URL, OPENAI_BASE_URL);
+    const savedKey = cleanSecret(settings.ai.openai.api_key);
+    const envKey = cleanSecret(Config.EMBEDDING_API_KEY) || cleanSecret(Config.LLM_API_KEY);
+    // The saved key is an OpenAI secret and is only ever sent to api.openai.com.
+    // When EMBEDDING_BASE_URL points at another host (a proxy or third-party
+    // endpoint), only the env key configured for that host is used.
+    const apiKey = isOpenAiHost(baseUrl) ? savedKey || envKey : envKey;
     if (!apiKey || !model) return null;
     return {
       provider: "openai",
-      baseUrl: normalizeBaseUrl(Config.EMBEDDING_BASE_URL, OPENAI_BASE_URL),
+      baseUrl,
       apiKey,
       model,
     };

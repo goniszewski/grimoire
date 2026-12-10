@@ -35,6 +35,7 @@ export function PipelineRecoveryPanel({ bookmarkId }: PipelineRecoveryPanelProps
     onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["pipeline-status", bookmarkId] });
       qc.invalidateQueries({ queryKey: bookmarkKeys.lists() });
+      qc.invalidateQueries({ queryKey: ["bookmark-detail", bookmarkId] });
       toast.success("Retry queued", {
         description: `${result.data.enqueued} job${result.data.enqueued === 1 ? "" : "s"} queued`,
       });
@@ -49,6 +50,7 @@ export function PipelineRecoveryPanel({ bookmarkId }: PipelineRecoveryPanelProps
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["pipeline-status", bookmarkId] });
       qc.invalidateQueries({ queryKey: bookmarkKeys.lists() });
+      qc.invalidateQueries({ queryKey: ["bookmark-detail", bookmarkId] });
     },
     onError: (err: Error) => {
       toast.error("Dismiss failed", { description: err.message });
