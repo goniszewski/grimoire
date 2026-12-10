@@ -10,6 +10,7 @@ import { runEmbeddingRefresh, runPipeline } from "./pipeline/pipeline.js";
 import { shouldPreserveExistingOnReprocess } from "./pipeline/reprocess-preserve.js";
 import { OrganizationAgent } from "./ai/organization-agent.js";
 import { BookmarkRepository } from "./db/bookmark-repository.js";
+import { pruneFinishedJobs } from "./db/job-retention.js";
 import type { IngestJobPayload, ReprocessJobPayload } from "./types/job.js";
 import { join } from "path";
 import { createScheduledBackupTask } from "./backup/scheduled.js";
@@ -77,6 +78,20 @@ scheduler.register(
   { persistLastRun: true }
 );
 
+// Finished jobs older than JOB_RETENTION_DAYS are pruned daily (the newest
+// job per bookmark is always kept). First run comes shortly after the first
+// start with this task so existing installs shed their backlog promptly.
+const JOB_RETENTION_INTERVAL_MS = 24 * 60 * 60_000;
+scheduler.register(
+  "job-retention",
+  JOB_RETENTION_INTERVAL_MS,
+  async (signal) => {
+    const { deleted, stopped } = await pruneFinishedJobs(db, { signal });
+    if (deleted > 0 || stopped) log.info("Job retention: deleted finished jobs", { count: deleted, stopped });
+  },
+  { persistLastRun: true, firstRunDelayMs: 2 * 60_000 }
+);
+
 // ─── Backup snapshot scheduler ────────────────────────────────────────────────
 // Ticks every minute and reads live settings each time, so enabling/disabling
 // the schedule, changing the cron expression or the destination folder takes
@@ -89,7 +104,17 @@ scheduler.register("backup-snapshot", BACKUP_CHECK_INTERVAL_MS, async () => {
   await runScheduledBackup();
 });
 
-const app = createApp({ db, queue, startTime, version: VERSION });
+// A restore closes the database handle; stop scheduled tasks (e.g. a job
+// retention prune between batches) before it does. The daemon must restart.
+const app = createApp({
+  db,
+  queue,
+  startTime,
+  version: VERSION,
+  onDatabaseClose: () => {
+    void scheduler.stop();
+  },
+});
 
 // --- Start ---
 worker.start();

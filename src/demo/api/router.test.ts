@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleDemoRequest } from "./router";
-import { resetDemoState } from "./state";
+import { getDemoState, resetDemoState } from "./state";
 
 async function request(path: string, init?: RequestInit): Promise<Response> {
   return handleDemoRequest(new Request(`http://demo.test/__api${path}`, init));
@@ -25,6 +25,60 @@ describe("public demo API", () => {
     expect(response.pagination).toEqual({ total: 26, limit: 2, offset: 0, has_more: true });
     expect(response.data).toHaveLength(2);
     expect(response.data.every((bookmark) => bookmark.id !== "demo-029")).toBe(true);
+  });
+
+  it("mirrors the daemon aggregate list caps and the trash total", async () => {
+    type Aggregates = {
+      data: {
+        tags: Array<{ name: string; count: number }>;
+        tags_total: number;
+        tags_truncated: boolean;
+        domains: Array<{ domain: string; count: number }>;
+        domains_total: number;
+        domains_truncated: boolean;
+      };
+    };
+    const full = await json<Aggregates>("/bookmarks/aggregates");
+    expect(full.data.tags_truncated).toBe(false);
+    expect(full.data.tags).toHaveLength(full.data.tags_total);
+    const counts = full.data.tags.map((tag) => tag.count);
+    expect(counts).toEqual([...counts].sort((left, right) => right - left));
+
+    // `limit` is the listing page size and must not cap the lists.
+    const forwarded = await json<Aggregates>("/bookmarks/aggregates?limit=1");
+    expect(forwarded.data).toEqual(full.data);
+
+    const capped = await json<Aggregates>("/bookmarks/aggregates?list_limit=1");
+    expect(capped.data.tags).toEqual(full.data.tags.slice(0, 1));
+    expect(capped.data.tags_total).toBe(full.data.tags_total);
+    expect(capped.data.tags_truncated).toBe(full.data.tags_total > 1);
+    expect(capped.data.domains).toHaveLength(1);
+    expect(capped.data.domains_truncated).toBe(full.data.domains_total > 1);
+
+    await request("/bookmarks/demo-001", { method: "DELETE" });
+    const trash = await json<{ data: Array<{ id: string }>; pagination: { total: number; has_more: boolean } }>("/trash");
+    expect(trash.pagination.total).toBe(trash.data.length);
+    expect(trash.data.map((bookmark) => bookmark.id)).toContain("demo-001");
+    expect(trash.pagination.has_more).toBe(false);
+  });
+
+  it("breaks aggregate count ties in SQLite BINARY order, not locale order", async () => {
+    const state = getDemoState();
+    state.bookmarks = state.bookmarks.filter((bookmark) => bookmark.is_trashed === 0).slice(0, 3);
+    state.bookmarks[0].tags = ["beta", "Zulu"];
+    state.bookmarks[1].tags = ["alpha", "Zulu"];
+    state.bookmarks[2].tags = ["alpha", "beta"];
+    state.bookmarks.forEach((bookmark, index) => {
+      bookmark.is_archived = 0;
+      bookmark.domain = ["same.example", "Upper.example", "zzz.example"][index];
+    });
+
+    const result = await json<{ data: { tags: Array<{ name: string }>; domains: Array<{ domain: string }> } }>(
+      "/bookmarks/aggregates"
+    );
+    // localeCompare would give alpha, beta, Zulu.
+    expect(result.data.tags.map((tag) => tag.name)).toEqual(["Zulu", "alpha", "beta"]);
+    expect(result.data.domains.map((row) => row.domain)).toEqual(["Upper.example", "same.example", "zzz.example"]);
   });
 
   it("searches fixture metadata and returns readable bookmark detail content", async () => {

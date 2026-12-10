@@ -367,6 +367,51 @@ describe("AppSidebar — renders category tree", () => {
 
     expect(screen.getByTestId("location")).toHaveTextContent("/tags");
   });
+
+  it("links to the full tag and domain pages when the aggregates lists are capped", () => {
+    render(<AppSidebar {...defaultProps} tagsTotal={5432} domainsTotal={987} />, {
+      wrapper: makeWrapperWithLocation(),
+    });
+
+    expect(screen.getByRole("button", { name: "View all 987 domains" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "Show all 5,432 tags" }));
+    expect(screen.getByTestId("location")).toHaveTextContent("/tags");
+  });
+
+  it("pins a selected domain and tags that fall outside the capped top lists", () => {
+    const onSelectDomain = vi.fn();
+    render(
+      <AppSidebar
+        {...defaultProps}
+        selectedDomain="rare.example"
+        selectedTag="niche"
+        selectedTags={["niche", "react"]}
+        onSelectDomain={onSelectDomain}
+        tagsTotal={5432}
+        domainsTotal={987}
+      />,
+      { wrapper: makeWrapper() }
+    );
+
+    const domainButton = screen.getByText("rare.example").closest("button")!;
+    expect(domainButton).toHaveClass("bg-accent");
+    fireEvent.click(domainButton);
+    expect(onSelectDomain).toHaveBeenCalledWith(null);
+
+    expect(screen.getByRole("button", { name: "niche" })).toHaveAttribute("aria-pressed", "true");
+    // Already-listed selections are not duplicated.
+    expect(screen.getAllByRole("button", { name: /^react/ })).toHaveLength(1);
+    expect(screen.getAllByText("github.com")).toHaveLength(1);
+  });
+
+  it("does not offer a show-all tag link when the tag list is complete", () => {
+    render(<AppSidebar {...defaultProps} tagsTotal={tags.length} domainsTotal={domains.length} />, {
+      wrapper: makeWrapper(),
+    });
+
+    expect(screen.queryByText(/Show all .* tags/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/View all/)).not.toBeInTheDocument();
+  });
 });
 
 describe("AppSidebar — delete category", () => {

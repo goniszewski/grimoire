@@ -11,6 +11,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
 import { runMigrations } from "../db/migrations.js";
+import { replaceBookmarkFtsRow } from "../db/search-repository.js";
 import { LEGACY_MIGRATE_MEDIA_LIMITS, legacyMediaSourceUrl } from "../migrate/legacy-apply.js";
 import {
   findLegacyOwner,
@@ -3379,12 +3380,12 @@ describe("v0.5 migration dirty user-data cases", () => {
           "SELECT id FROM bookmarks WHERE url = 'https://example.com/keep-summary-fts'"
         )
         .get()!.id;
-      target.db.run(`DELETE FROM bookmarks_fts WHERE bookmark_id = ?`, [id]);
-      target.db.run(
-        `INSERT INTO bookmarks_fts(bookmark_id, title, summary, tags, content)
-         VALUES (?, 'Summary', 'legacydescmergefts llmsummarymergefts token', '', 'legacy body markdown')`,
-        [id]
-      );
+      replaceBookmarkFtsRow(target.db, id, {
+        title: "Summary",
+        summary: "legacydescmergefts llmsummarymergefts token",
+        tags: "",
+        content: "legacy body markdown",
+      });
 
       await migrateLegacyV05Source(
         { dataDir: fixture.dataDir },

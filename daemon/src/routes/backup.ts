@@ -67,6 +67,11 @@ interface BackupDeps {
    * touching the settingsManager singleton.
    */
   s3Config?: import("../settings.js").BackupS3Settings;
+  /**
+   * Called right before a restore closes `db`, so background work using the
+   * handle (scheduled tasks) can stop instead of failing on a closed database.
+   */
+  onDatabaseClose?: () => void;
 }
 
 const BACKUP_FORMAT_VERSION = 1;
@@ -1481,6 +1486,7 @@ export function createBackupRoute(deps: BackupDeps): Hono {
 
       // From this point the daemon process is in restore maintenance mode.
       // The existing handle is intentionally closed; callers must restart.
+      deps.onDatabaseClose?.();
       deps.db.close();
 
       if (existsSync(walPath)) rmSync(walPath);

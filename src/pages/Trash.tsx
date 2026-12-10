@@ -61,12 +61,19 @@ interface EmptyTrashResult {
 async function emptyTrash(): Promise<EmptyTrashResult> {
   let deleted = 0;
   const failedIds = new Set<string>();
+  // Failed rows stay in the trash; once a page holds only failures, read past it.
+  let offset = 0;
   for (;;) {
     // Fetch fresh each round so we never operate on a stale cache snapshot.
-    const fresh = await listTrashedBookmarks();
+    const fresh = await listTrashedBookmarks({ limit: TRASH_LIST_CAP, offset });
     const rows = fresh.data as unknown as ApiBookmark[];
+    if (rows.length === 0) break;
     const ids = rows.map((b) => b.id).filter((id) => !failedIds.has(id));
-    if (ids.length === 0) break;
+    if (ids.length === 0) {
+      if (!fresh.pagination?.has_more) break;
+      offset += rows.length;
+      continue;
+    }
     // allSettled: one failure doesn't abort the rest of the batch.
     const results = await Promise.allSettled(ids.map((id) => permanentDeleteBookmark(id)));
     results.forEach((result, index) => {
@@ -77,7 +84,7 @@ async function emptyTrash(): Promise<EmptyTrashResult> {
         failedIds.add(ids[index]);
       }
     });
-    if (rows.length < TRASH_LIST_CAP) break;
+    if (!fresh.pagination?.has_more && rows.length < TRASH_LIST_CAP) break;
   }
   return { deleted, failed: failedIds.size };
 }
@@ -89,12 +96,13 @@ const Trash = () => {
 
   const { data, isLoading, isError, refetch, isRefetching } = useQuery({
     queryKey: trashQueryKey,
-    queryFn: listTrashedBookmarks,
+    queryFn: () => listTrashedBookmarks(),
   });
 
   const bookmarks = useMemo(() => (data?.data ?? []) as unknown as ApiBookmark[], [data]);
-  const atListCap = bookmarks.length >= TRASH_LIST_CAP;
-  const countLabel = `${bookmarks.length}${atListCap ? "+" : ""}`;
+  // The list holds the newest page only; pagination.total is the exact trash size.
+  const totalCount = data?.pagination?.total ?? bookmarks.length;
+  const countLabel = `${totalCount.toLocaleString()} item${totalCount !== 1 ? "s" : ""}`;
 
   const restoreMutation = useMutation({
     mutationFn: (id: string) => restoreBookmark(id),
@@ -110,9 +118,9 @@ const Trash = () => {
 
   const permanentDeleteMutation = useMutation({
     mutationFn: (id: string) => permanentDeleteBookmark(id),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: trashQueryKey });
-    },
+    // Same refresh as restore: every library view, Domains included (the trash
+    // list sits under bookmarkKeys.all).
+    onSuccess: () => invalidateLibrary(qc),
     onError: () => toast({ title: "Delete failed", variant: "destructive" }),
   });
 
@@ -130,9 +138,7 @@ const Trash = () => {
       }
     },
     onError: () => toast({ title: "Failed to empty trash", variant: "destructive" }),
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: trashQueryKey });
-    },
+    onSettled: () => invalidateLibrary(qc),
   });
 
   const filtered = useMemo(() => {
@@ -159,7 +165,8 @@ const Trash = () => {
               Trash
             </h1>
             <p className="text-xs text-muted-foreground font-mono">
-              {countLabel} item{bookmarks.length !== 1 ? "s" : ""} · auto-deleted after {RETENTION_DAYS} days
+              {countLabel} · auto-deleted after {RETENTION_DAYS} days
+              {totalCount > bookmarks.length && ` · showing newest ${bookmarks.length.toLocaleString()}`}
             </p>
           </div>
           <div className="relative w-56">
@@ -182,7 +189,7 @@ const Trash = () => {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Empty trash?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    This will permanently delete all {countLabel} item{bookmarks.length !== 1 ? "s" : ""} in trash. This cannot be undone.
+                    This will permanently delete all {countLabel} in trash. This cannot be undone.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>

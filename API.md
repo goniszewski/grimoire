@@ -369,7 +369,7 @@ Content-Type: application/json
 
 Return page-independent active-library aggregate counts.
 
-Counts categories, tags, domains, read state, pinned/starred state, and read-later state for active bookmarks under the same approved library filter context as bookmark listing. Pagination and sorting are intentionally ignored.
+Counts categories, tags, domains, read state, pinned/starred state, and read-later state for active bookmarks under the same approved library filter context as bookmark listing. Pagination and sorting are intentionally ignored, including `limit`. The tag and domain lists are complete unless `list_limit` is given; then each is capped at that many rows and `tags_total`/`domains_total` with the `*_truncated` flags report the uncapped size. GET /tags and GET /domains also return complete lists.
 
 Query parameters:
 
@@ -389,6 +389,7 @@ Query parameters:
 | `opened_count_max` | integer | no | Filter to bookmarks opened no more than this many times |
 | `last_opened_from` | string | no | Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant) |
 | `last_opened_to` | string | no | Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant) |
+| `list_limit` | integer | no | Maximum tag rows and domain rows to return, each list capped separately (default: no cap) |
 
 Responses:
 
@@ -438,6 +439,8 @@ Content-Type: application/json
         "count": 4
       }
     ],
+    "tags_total": 2,
+    "tags_truncated": false,
     "domains": [
       {
         "domain": "example.com",
@@ -448,6 +451,8 @@ Content-Type: application/json
         "count": 4
       }
     ],
+    "domains_total": 2,
+    "domains_truncated": false,
     "read": {
       "read": 3,
       "unread": 9
@@ -718,13 +723,22 @@ Responses:
 
 #### GET /trash
 
-List trashed bookmarks.
+List trashed bookmarks with the exact trash total.
+
+Returns trashed bookmarks newest first. `pagination.total` is the exact number of bookmarks in the trash even when it exceeds one page.
+
+Query parameters:
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `limit` | integer | no | Page size (default 500) |
+| `offset` | integer | no | Rows to skip (default 0) |
 
 Responses:
 
 | Status | Content type | Schema | Description |
 |---|---|---|---|
-| `200` | application/json | `BookmarkArrayResponse` | Trashed bookmarks |
+| `200` | application/json | `BookmarkListResponse` | Trashed bookmarks |
 
 #### GET /bookmarks/:id/related
 
@@ -3231,8 +3245,12 @@ Page-independent active-library aggregate counts
 |---|---|---:|---|
 | `total` | integer | yes | Total active bookmarks matching the requested library filter context |
 | `categories` | array<BookmarkAggregateCategory> | yes | Category counts |
-| `tags` | array<BookmarkAggregateTag> | yes | Tag counts |
-| `domains` | array<BookmarkAggregateDomain> | yes | Domain counts |
+| `tags` | array<BookmarkAggregateTag> | yes | Tag counts ordered by count desc then name; capped only when `list_limit` is given |
+| `tags_total` | integer | yes | Distinct tags matching the filter context before `list_limit` |
+| `tags_truncated` | boolean | yes | Whether tags was cut at `list_limit`; use GET /tags for the full list |
+| `domains` | array<BookmarkAggregateDomain> | yes | Domain counts ordered by count desc then domain; capped only when `list_limit` is given |
+| `domains_total` | integer | yes | Distinct domains matching the filter context before `list_limit` |
+| `domains_truncated` | boolean | yes | Whether domains was cut at `list_limit`; use GET /domains for the full list |
 | `read` | BookmarkReadAggregate | yes |  |
 | `read.read` | integer | yes | Matching active bookmarks marked read |
 | `read.unread` | integer | yes | Matching active bookmarks not marked read |
@@ -3252,8 +3270,12 @@ Bookmark aggregate counts response
 | `data` | BookmarkAggregates | yes |  |
 | `data.total` | integer | yes | Total active bookmarks matching the requested library filter context |
 | `data.categories` | array<BookmarkAggregateCategory> | yes | Category counts |
-| `data.tags` | array<BookmarkAggregateTag> | yes | Tag counts |
-| `data.domains` | array<BookmarkAggregateDomain> | yes | Domain counts |
+| `data.tags` | array<BookmarkAggregateTag> | yes | Tag counts ordered by count desc then name; capped only when `list_limit` is given |
+| `data.tags_total` | integer | yes | Distinct tags matching the filter context before `list_limit` |
+| `data.tags_truncated` | boolean | yes | Whether tags was cut at `list_limit`; use GET /tags for the full list |
+| `data.domains` | array<BookmarkAggregateDomain> | yes | Domain counts ordered by count desc then domain; capped only when `list_limit` is given |
+| `data.domains_total` | integer | yes | Distinct domains matching the filter context before `list_limit` |
+| `data.domains_truncated` | boolean | yes | Whether domains was cut at `list_limit`; use GET /domains for the full list |
 | `data.read` | BookmarkReadAggregate | yes |  |
 | `data.read.read` | integer | yes | Matching active bookmarks marked read |
 | `data.read.unread` | integer | yes | Matching active bookmarks not marked read |

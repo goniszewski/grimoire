@@ -162,7 +162,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   results.
 - Trash and Archive show an error with Retry when loading fails instead of
   looking empty. Empty trash now deletes more than 500 items and reports ones it
-  couldn't, and Archive loads beyond the first 500.
+  couldn't, and Archive loads beyond the first 500. The Trash header and the
+  Empty trash dialog show the exact number of items.
 - Renaming or deleting a tag, or merging categories, no longer leaves the
   library stuck on a filter that no longer exists. A tag filter picked just
   after creating the tag is kept.
@@ -214,6 +215,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   are decoded with their declared charset instead of showing garbled text.
 
 ### Performance
+- Search-index updates no longer scan the whole index. Deleting a tag used on
+  thousands of bookmarks, editing tags, renaming and deleting bookmarks are
+  60–1,000× faster on large libraries (a tag on 8,000 bookmarks in a 100k
+  library: 102 s → 85 ms). The upgrade migrates the index in place, and the
+  daemon repairs it at startup if an older version wrote to it after a rollback.
+- Finished background jobs older than 30 days are pruned daily (the latest job
+  of each bookmark is always kept), so the database no longer grows without
+  limit.
+- The sidebar loads the 200 most used tags and domains instead of all of them,
+  with "Show all" linking to the Tags and Domains pages (about 2× faster and
+  20× smaller at 100k bookmarks). The API returns full lists unless a client
+  asks for `list_limit`.
 - Converting large pages to Markdown now takes linear time. Very large pages
   with unclosed list or paragraph tags could freeze the daemon for minutes.
 - "Reprocess failed" and "Reprocess all" no longer freeze the daemon on large

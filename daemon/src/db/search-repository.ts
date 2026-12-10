@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { BookmarkRow } from "./types.js";
 import { BookmarkWithTags } from "./bookmark-repository.js";
 import { EmbeddingRepository } from "./embedding-repository.js";
+import { NEXT_BOOKMARK_FTS_ROWID_SQL } from "./fts-rowid-repair.js";
 import { getEmbedding, EmbeddingConfig } from "../ai/embeddings.js";
 import {
   appendBookmarkParityFilterConditions,
@@ -93,6 +94,51 @@ function sanitizeFtsQuery(raw: string): string {
     .split(/\s+/)
     .map((token) => `"${token.replace(/"/g, '""')}"`)
     .join(" ");
+}
+
+// ─── FTS row writes ───────────────────────────────────────────────────────────
+
+export interface BookmarkFtsColumns {
+  title: string;
+  summary: string;
+  tags: string;
+  content: string;
+}
+
+/**
+ * Replace a bookmark's bookmarks_fts row with the given column values.
+ *
+ * FTS rows are located by rowid through bookmark_fts_rowid (migration 0026),
+ * because bookmarks_fts.bookmark_id is UNINDEXED and filtering on it scans the
+ * whole FTS table. Every writer must go through the mapping: an FTS row
+ * inserted without its mapped rowid is invisible to the sync triggers.
+ *
+ * Returns false (and writes nothing) when the bookmark no longer exists, so a
+ * late pipeline run cannot leave an orphan FTS row behind.
+ */
+export function replaceBookmarkFtsRow(
+  db: Database,
+  bookmarkId: string,
+  columns: BookmarkFtsColumns
+): boolean {
+  db.run(
+    `INSERT OR IGNORE INTO bookmark_fts_rowid (fts_rowid, bookmark_id)
+     SELECT ${NEXT_BOOKMARK_FTS_ROWID_SQL}, id FROM bookmarks WHERE id = ?`,
+    [bookmarkId]
+  );
+  const mapped = db
+    .query<{ fts_rowid: number }, [string]>(
+      "SELECT fts_rowid FROM bookmark_fts_rowid WHERE bookmark_id = ?"
+    )
+    .get(bookmarkId);
+  if (!mapped) return false;
+  db.run("DELETE FROM bookmarks_fts WHERE rowid = ?", [mapped.fts_rowid]);
+  db.run(
+    `INSERT INTO bookmarks_fts (rowid, bookmark_id, title, summary, tags, content)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [mapped.fts_rowid, bookmarkId, columns.title, columns.summary, columns.tags, columns.content]
+  );
+  return true;
 }
 
 // ─── Repository ───────────────────────────────────────────────────────────────

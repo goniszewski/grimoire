@@ -807,7 +807,12 @@ describe("Backup API", () => {
   });
 
   it("POST /restore closes the live database handle until restart", async () => {
-    const localOnlyApp = createBackupRoute({ db, dbPath, dataDir, s3Config: EMPTY_S3_CONFIG });
+    // Background work is told to stop while the handle is still open.
+    const dbOpenAtNotice: boolean[] = [];
+    const onDatabaseClose = () => {
+      dbOpenAtNotice.push((() => { try { db.query("SELECT 1").get(); return true; } catch { return false; } })());
+    };
+    const localOnlyApp = createBackupRoute({ db, dbPath, dataDir, s3Config: EMPTY_S3_CONFIG, onDatabaseClose });
     const backupRes = await localOnlyApp.request("/backup", { method: "POST" });
     const { path: backupPath } = await backupRes.json() as { path: string };
     const backupName = backupPath.split("/").at(-1)!;
@@ -820,6 +825,7 @@ describe("Backup API", () => {
     expect(res.status).toBe(200);
 
     expect(() => db.exec("CREATE TABLE _write_after_restore (id INTEGER PRIMARY KEY)")).toThrow();
+    expect(dbOpenAtNotice).toEqual([true]);
   });
 
   it("POST /restore refuses a backup without checksums", async () => {

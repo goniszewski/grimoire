@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import Trash from "./Trash";
+import { bookmarkKeys } from "@/hooks/use-bookmarks";
 
 vi.mock("@/lib/api", () => {
   class ApiError extends Error {
@@ -134,5 +135,77 @@ describe("Trash", () => {
     const keys = invalidate.mock.calls.map(([filters]) => JSON.stringify(filters?.queryKey));
     // ["bookmarks"] covers lists, trash, archive and sidebar aggregates.
     expect(keys).toEqual(expect.arrayContaining([JSON.stringify(["bookmarks"]), JSON.stringify(["search"])]));
+  });
+
+  it("marks the Domains page query stale after a permanent delete and after emptying the trash", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const seedDomains = () => qc.setQueryData(bookmarkKeys.domains, [{ domain: "example.com", count: 1 }]);
+    const domainsStale = () => qc.getQueryState(bookmarkKeys.domains)?.isInvalidated;
+    mockedList.mockResolvedValue({ data: [row("a")] });
+    mockedDelete.mockResolvedValue(undefined);
+    seedDomains();
+    renderTrash(qc);
+
+    fireEvent.click(await screen.findByTitle("Delete permanently"));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete permanently" }));
+    await waitFor(() => expect(domainsStale()).toBe(true));
+
+    seedDomains();
+    expect(domainsStale()).toBe(false);
+    mockedList.mockResolvedValueOnce({ data: [row("b")] }).mockResolvedValue({ data: [] });
+    fireEvent.click(await screen.findByRole("button", { name: "Empty trash" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Empty trash" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Trash emptied" }));
+    await waitFor(() => expect(domainsStale()).toBe(true));
+  });
+
+  it("shows the exact trash total from pagination instead of a capped count", async () => {
+    mockedList.mockResolvedValue({
+      data: [row("p0"), row("p1")],
+      pagination: { total: 1234, limit: 500, offset: 0, has_more: true },
+    });
+    renderTrash();
+
+    expect(await screen.findByText(/1,234 items · auto-deleted after 30 days/)).toBeInTheDocument();
+    expect(screen.getByText(/showing newest 2/)).toBeInTheDocument();
+    expect(screen.queryByText(/500\+/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Empty trash" }));
+    expect(
+      await screen.findByText("This will permanently delete all 1,234 items in trash. This cannot be undone.")
+    ).toBeInTheDocument();
+  });
+
+  it("reads past a full page of undeletable items so the rest of the trash is still emptied", async () => {
+    // A small server page keeps the render fast; the loop only relies on has_more.
+    const PAGE = 2;
+    const stuck = Array.from({ length: PAGE }, (_, i) => row(`s${i}`));
+    const rest = Array.from({ length: 3 }, (_, i) => row(`r${i}`));
+    mockedList.mockImplementation(async (params?: { offset?: number }) => {
+      const offset = params?.offset ?? 0;
+      const remaining = [...stuck, ...rest.filter((r) => !deletedIds.has(r.id))];
+      const data = remaining.slice(offset, offset + PAGE);
+      return {
+        data,
+        pagination: { total: remaining.length, limit: PAGE, offset, has_more: offset + data.length < remaining.length },
+      };
+    });
+    const deletedIds = new Set<string>();
+    mockedDelete.mockImplementation((id: string) => {
+      if (id.startsWith("s")) return Promise.reject(new Error("locked"));
+      deletedIds.add(id);
+      return Promise.resolve();
+    });
+    renderTrash();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Empty trash" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Empty trash" }));
+
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Some items could not be deleted", description: "2 of 5 items remain in trash." })
+      )
+    );
+    expect(deletedIds).toEqual(new Set(["r0", "r1", "r2"]));
   });
 });

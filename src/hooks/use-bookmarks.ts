@@ -443,6 +443,9 @@ function toLibrarySortParams(sortBy: SortOption): LibrarySortParams {
 
 // ─── Query keys ───────────────────────────────────────────────────────────────
 
+/** Tag and domain rows the sidebar requests from GET /bookmarks/aggregates. */
+export const SIDEBAR_AGGREGATE_LIST_LIMIT = 200;
+
 export const bookmarkKeys = {
   all: ["bookmarks"] as const,
   lists: () => [...bookmarkKeys.all, "list"] as const,
@@ -452,7 +455,8 @@ export const bookmarkKeys = {
   search: (q: string, filters: object) => ["search", q, filters] as const,
   categories: ["categories"] as const,
   tags: ["tags"] as const,
-  domains: ["domains"] as const,
+  // Under `all`, so anything that refreshes the library also refreshes the Domains page.
+  domains: ["bookmarks", "domains"] as const,
   aggregates: (filters: object) => [...bookmarkKeys.all, "aggregates", filters] as const,
 };
 
@@ -769,7 +773,8 @@ export function useBookmarks() {
     [selectedTags, selectedTag, tagMatch]
   );
 
-  const aggregateParams = useMemo<LibraryAggregatesParams>(() => ({}), []);
+  // The sidebar shows the top tags/domains; the Tags and Domains pages read full lists.
+  const aggregateParams = useMemo<LibraryAggregatesParams>(() => ({ list_limit: SIDEBAR_AGGREGATE_LIST_LIMIT }), []);
 
   const aggregatesQuery = useQuery({
     queryKey: bookmarkKeys.aggregates(aggregateParams),
@@ -1033,6 +1038,8 @@ export function useBookmarks() {
       qc.invalidateQueries({ queryKey: ["search"] });
       qc.invalidateQueries({ queryKey: bookmarkKeys.trash });
       qc.invalidateQueries({ queryKey: [...bookmarkKeys.all, "aggregates"] });
+      // The Domains page reads GET /domains, which the aggregates key does not cover.
+      qc.invalidateQueries({ queryKey: bookmarkKeys.domains });
       // Tags applied on save may be new; the full tag list backs the stale-filter check.
       qc.invalidateQueries({ queryKey: bookmarkKeys.tags });
     },
@@ -1134,6 +1141,7 @@ export function useBookmarks() {
       qc.invalidateQueries({ queryKey: bookmarkKeys.archive });
       qc.invalidateQueries({ queryKey: bookmarkKeys.categories });
       qc.invalidateQueries({ queryKey: bookmarkKeys.tags });
+      qc.invalidateQueries({ queryKey: bookmarkKeys.domains });
       qc.invalidateQueries({ queryKey: [...bookmarkKeys.all, "aggregates"] });
     },
   });
@@ -1332,7 +1340,11 @@ export function useBookmarks() {
     categoriesLoading: categoriesQuery.isLoading,
     categoriesError: categoriesQuery.isError,
     tags,
+    /** Uncapped tag count; the aggregates list carries only the top tags. */
+    tagsTotal: aggregatesQuery.data?.data.tags_total ?? tags.length,
     domains,
+    /** Uncapped domain count; the aggregates list carries only the top domains. */
+    domainsTotal: aggregatesQuery.data?.data.domains_total ?? domains.length,
     searchQuery,
     setSearchQuery,
     searchMode,

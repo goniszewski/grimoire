@@ -1063,7 +1063,7 @@ describe("useBookmarks — tag / category / domain aggregates", () => {
 
     const { result } = renderHook(() => useBookmarks(), { wrapper: makeWrapper() });
     await waitFor(() => expect(result.current.isLoading).toBe(false), { timeout: 3000 });
-    await waitFor(() => expect(mockedListLibraryAggregates).toHaveBeenCalledWith({}));
+    await waitFor(() => expect(mockedListLibraryAggregates).toHaveBeenCalledWith({ list_limit: 200 }));
 
     act(() => {
       result.current.setSelectedTag("typescript");
@@ -1081,7 +1081,7 @@ describe("useBookmarks — tag / category / domain aggregates", () => {
       }))
     );
     expect(
-      mockedListLibraryAggregates.mock.calls.every(([params]) => Object.keys(params ?? {}).length === 0)
+      mockedListLibraryAggregates.mock.calls.every(([params]) => JSON.stringify(params) === JSON.stringify({ list_limit: 200 }))
     ).toBe(true);
   });
 

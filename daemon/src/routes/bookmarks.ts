@@ -56,6 +56,9 @@ function urlValidationDetail(raw: string): string {
   return publicUrlRejectionMessage(parsed.reason).replace(/^`url` /, "Invalid URL - ");
 }
 
+/** GET /trash returns at most this many rows per request. */
+const TRASH_PAGE_MAX = 500;
+
 function parseIntParam(val: string | null | undefined, fallback: number, min = 0): number {
   if (!val) return fallback;
   const n = parseInt(val, 10);
@@ -260,6 +263,10 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
       return problem(c, 422, "Unprocessable Entity", parsedFilters.detail);
     }
 
+    // `limit` is the listing page size, which clients forward with the filters;
+    // only `list_limit` caps the tag and domain lists (unparseable: no cap).
+    const listLimit = parseIntParam(c.req.query("list_limit"), Number.NaN, 1);
+
     return ok(c, repo.aggregates({
       domain: c.req.query("domain") ?? undefined,
       category_id: c.req.query("category_id") ?? undefined,
@@ -267,7 +274,7 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
       date_from: c.req.query("date_from") ?? undefined,
       date_to: c.req.query("date_to") ?? undefined,
       ...parsedFilters.filters,
-    }));
+    }, { listLimit }));
   });
 
   // GET /bookmarks/:id — single bookmark with content
@@ -430,10 +437,21 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
     return c.body(null, 204);
   });
 
-  // GET /trash — list trashed bookmarks
+  // GET /trash — list trashed bookmarks (newest first) with the exact trash total
   router.get("/trash", (c) => {
-    const items = repo.listTrashed();
-    return ok(c, items);
+    const limit = Math.min(parseIntParam(c.req.query("limit"), TRASH_PAGE_MAX, 1), TRASH_PAGE_MAX);
+    const offset = parseIntParam(c.req.query("offset"), 0);
+    const total = repo.countTrashed();
+    const items = repo.listTrashed(limit, offset);
+    return c.json({
+      data: items,
+      pagination: {
+        total,
+        limit,
+        offset,
+        has_more: offset + items.length < total,
+      },
+    });
   });
 
   // GET /bookmarks/:id/related — semantically similar bookmarks

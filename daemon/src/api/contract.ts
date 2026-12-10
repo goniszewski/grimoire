@@ -351,13 +351,35 @@ const schemas = {
     {
       total: integerSchema("Total active bookmarks matching the requested library filter context", { minimum: 0 }),
       categories: arrayOf(ref("BookmarkAggregateCategory"), "Category counts"),
-      tags: arrayOf(ref("BookmarkAggregateTag"), "Tag counts"),
-      domains: arrayOf(ref("BookmarkAggregateDomain"), "Domain counts"),
+      tags: arrayOf(
+        ref("BookmarkAggregateTag"),
+        "Tag counts ordered by count desc then name; capped only when `list_limit` is given"
+      ),
+      tags_total: integerSchema("Distinct tags matching the filter context before `list_limit`", { minimum: 0 }),
+      tags_truncated: booleanSchema("Whether tags was cut at `list_limit`; use GET /tags for the full list"),
+      domains: arrayOf(
+        ref("BookmarkAggregateDomain"),
+        "Domain counts ordered by count desc then domain; capped only when `list_limit` is given"
+      ),
+      domains_total: integerSchema("Distinct domains matching the filter context before `list_limit`", { minimum: 0 }),
+      domains_truncated: booleanSchema("Whether domains was cut at `list_limit`; use GET /domains for the full list"),
       read: ref("BookmarkReadAggregate"),
       pinned: ref("BookmarkPinnedAggregate"),
       read_later: ref("BookmarkReadLaterAggregate"),
     },
-    ["total", "categories", "tags", "domains", "read", "pinned", "read_later"],
+    [
+      "total",
+      "categories",
+      "tags",
+      "tags_total",
+      "tags_truncated",
+      "domains",
+      "domains_total",
+      "domains_truncated",
+      "read",
+      "pinned",
+      "read_later",
+    ],
     "Page-independent active-library aggregate counts"
   ),
   BookmarkAggregatesResponse: envelope(ref("BookmarkAggregates"), "Bookmark aggregate counts response"),
@@ -1992,10 +2014,14 @@ const exampleBookmarkAggregates = {
     { name: "rag", count: 6 },
     { name: "typescript", count: 4 },
   ],
+  tags_total: 2,
+  tags_truncated: false,
   domains: [
     { domain: "example.com", count: 8 },
     { domain: "docs.example.com", count: 4 },
   ],
+  domains_total: 2,
+  domains_truncated: false,
   read: { read: 3, unread: 9 },
   pinned: { pinned: 2, unpinned: 10 },
   read_later: { yes: 5, no: 7 },
@@ -2207,10 +2233,14 @@ export const apiContract = {
       tag: "Bookmarks",
       summary: "Return page-independent active-library aggregate counts.",
       description:
-        "Counts categories, tags, domains, read state, pinned/starred state, and read-later state for active bookmarks under the same approved library filter context as bookmark listing. Pagination and sorting are intentionally ignored.",
+        "Counts categories, tags, domains, read state, pinned/starred state, and read-later state for active bookmarks under the same approved library filter context as bookmark listing. Pagination and sorting are intentionally ignored, including `limit`. The tag and domain lists are complete unless `list_limit` is given; then each is capped at that many rows and `tags_total`/`domains_total` with the `*_truncated` flags report the uncapped size. GET /tags and GET /domains also return complete lists.",
       request: {
         query: objectSchema({
           ...bookmarkFilters,
+          list_limit: integerSchema(
+            "Maximum tag rows and domain rows to return, each list capped separately (default: no cap)",
+            { minimum: 1 }
+          ),
         }),
       },
       responses: {
@@ -2357,8 +2387,16 @@ export const apiContract = {
       method: "GET",
       path: "/trash",
       tag: "Bookmarks",
-      summary: "List trashed bookmarks.",
-      responses: { "200": jsonResponse("Trashed bookmarks", ref("BookmarkArrayResponse")) },
+      summary: "List trashed bookmarks with the exact trash total.",
+      description:
+        "Returns trashed bookmarks newest first. `pagination.total` is the exact number of bookmarks in the trash even when it exceeds one page.",
+      request: {
+        query: objectSchema({
+          limit: integerSchema("Page size (default 500)", { minimum: 1, maximum: 500 }),
+          offset: integerSchema("Rows to skip (default 0)", { minimum: 0 }),
+        }),
+      },
+      responses: { "200": jsonResponse("Trashed bookmarks", ref("BookmarkListResponse")) },
     },
     {
       method: "GET",

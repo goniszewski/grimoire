@@ -58,6 +58,8 @@ async function requestJson<T>(request: Request): Promise<T> {
   }
 }
 
+const TRASH_PAGE_MAX = 500;
+
 function parsePaging(url: URL): { limit: number; offset: number } {
   const parsedLimit = Number.parseInt(url.searchParams.get("limit") ?? "20", 10);
   const parsedOffset = Number.parseInt(url.searchParams.get("offset") ?? "0", 10);
@@ -239,6 +241,23 @@ async function handleBookmarks(request: Request, state: DemoState, pathname: str
     const filtered = applyBookmarkFilters(state, activeBookmarks(state), url);
     if (filtered === "invalid-read-later") return problem(422, "Invalid read_later filter", "`read_later` must be true, false, 1, or 0");
     const rows = filtered as typeof state.bookmarks;
+    // Mirrors the daemon: tag/domain lists ordered by count desc then name (SQLite
+    // BINARY order, so raw code-unit comparison), capped only by `list_limit`.
+    const parsedListLimit = Number.parseInt(url.searchParams.get("list_limit") ?? "", 10);
+    const listLimit = Number.isFinite(parsedListLimit) ? Math.max(1, parsedListLimit) : Infinity;
+    const byCountThenName = <T extends { count: number }>(key: (row: T) => string) =>
+      (left: T, right: T) => {
+        if (left.count !== right.count) return right.count - left.count;
+        const a = key(left);
+        const b = key(right);
+        return a < b ? -1 : a > b ? 1 : 0;
+      };
+    const tags = [...new Set(rows.flatMap((bookmark) => bookmark.tags))]
+      .map((name) => ({ name, count: rows.filter((bookmark) => bookmark.tags.includes(name)).length }))
+      .sort(byCountThenName((row) => row.name));
+    const domains = [...new Set(rows.map((bookmark) => bookmark.domain))]
+      .map((domain) => ({ domain, count: rows.filter((bookmark) => bookmark.domain === domain).length }))
+      .sort(byCountThenName((row) => row.domain));
     return json({
       data: {
         total: rows.length,
@@ -247,14 +266,12 @@ async function handleBookmarks(request: Request, state: DemoState, pathname: str
           name: category.name,
           count: rows.filter((bookmark) => bookmark.category_id === category.id).length,
         })),
-        tags: [...new Set(rows.flatMap((bookmark) => bookmark.tags))].sort((left, right) => left.localeCompare(right)).map((name) => ({
-          name,
-          count: rows.filter((bookmark) => bookmark.tags.includes(name)).length,
-        })),
-        domains: [...new Set(rows.map((bookmark) => bookmark.domain))].sort((left, right) => left.localeCompare(right)).map((domain) => ({
-          domain,
-          count: rows.filter((bookmark) => bookmark.domain === domain).length,
-        })),
+        tags: tags.slice(0, listLimit),
+        tags_total: tags.length,
+        tags_truncated: tags.length > listLimit,
+        domains: domains.slice(0, listLimit),
+        domains_total: domains.length,
+        domains_truncated: domains.length > listLimit,
         read: { read: rows.filter((bookmark) => bookmark.read_at !== null).length, unread: rows.filter((bookmark) => bookmark.read_at === null).length },
         pinned: { pinned: rows.filter((bookmark) => bookmark.is_pinned === 1).length, unpinned: rows.filter((bookmark) => bookmark.is_pinned === 0).length },
         read_later: { yes: rows.filter((bookmark) => bookmark.read_later === 1).length, no: rows.filter((bookmark) => bookmark.read_later === 0).length },
@@ -452,7 +469,16 @@ export async function handleDemoRequest(request: Request): Promise<Response> {
   }
   if (pathname.startsWith("/bookmarks")) return handleBookmarks(request, state, pathname, url);
   if (pathname === "/trash" && method === "GET") {
-    return json({ data: state.bookmarks.filter((bookmark) => bookmark.is_trashed === 1).map(bookmarkResponse) });
+    const trashed = state.bookmarks
+      .filter((bookmark) => bookmark.is_trashed === 1)
+      .sort((left, right) => (right.trashed_at ?? "").localeCompare(left.trashed_at ?? ""))
+      .map(bookmarkResponse);
+    const parsedLimit = Number.parseInt(url.searchParams.get("limit") ?? "", 10);
+    const parsedOffset = Number.parseInt(url.searchParams.get("offset") ?? "", 10);
+    const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(TRASH_PAGE_MAX, parsedLimit)) : TRASH_PAGE_MAX;
+    const offset = Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0;
+    const data = trashed.slice(offset, offset + limit);
+    return json({ data, pagination: { total: trashed.length, limit, offset, has_more: offset + data.length < trashed.length } });
   }
   if (pathname === "/search" && method === "GET") return handleSearch(state, url);
   if (pathname === "/categories" && method === "GET") return json({ data: categoryTreeWithCounts(state) });

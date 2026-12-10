@@ -512,7 +512,9 @@ const Index = () => {
           categoriesLoading={store.categoriesLoading}
           categoriesError={store.categoriesError}
           tags={store.tags}
+          tagsTotal={store.tagsTotal}
           domains={store.domains}
+          domainsTotal={store.domainsTotal}
           selectedCategory={store.selectedCategory}
           selectedCategoryId={store.selectedCategoryId}
           selectedTag={store.selectedTag}

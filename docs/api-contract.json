@@ -757,17 +757,35 @@
         },
         "tags": {
           "type": "array",
-          "description": "Tag counts",
+          "description": "Tag counts ordered by count desc then name; capped only when `list_limit` is given",
           "items": {
             "ref": "BookmarkAggregateTag"
           }
         },
+        "tags_total": {
+          "type": "integer",
+          "description": "Distinct tags matching the filter context before `list_limit`",
+          "minimum": 0
+        },
+        "tags_truncated": {
+          "type": "boolean",
+          "description": "Whether tags was cut at `list_limit`; use GET /tags for the full list"
+        },
         "domains": {
           "type": "array",
-          "description": "Domain counts",
+          "description": "Domain counts ordered by count desc then domain; capped only when `list_limit` is given",
           "items": {
             "ref": "BookmarkAggregateDomain"
           }
+        },
+        "domains_total": {
+          "type": "integer",
+          "description": "Distinct domains matching the filter context before `list_limit`",
+          "minimum": 0
+        },
+        "domains_truncated": {
+          "type": "boolean",
+          "description": "Whether domains was cut at `list_limit`; use GET /domains for the full list"
         },
         "read": {
           "ref": "BookmarkReadAggregate"
@@ -783,7 +801,11 @@
         "total",
         "categories",
         "tags",
+        "tags_total",
+        "tags_truncated",
         "domains",
+        "domains_total",
+        "domains_truncated",
         "read",
         "pinned",
         "read_later"
@@ -6779,7 +6801,7 @@
       "path": "/bookmarks/aggregates",
       "tag": "Bookmarks",
       "summary": "Return page-independent active-library aggregate counts.",
-      "description": "Counts categories, tags, domains, read state, pinned/starred state, and read-later state for active bookmarks under the same approved library filter context as bookmark listing. Pagination and sorting are intentionally ignored.",
+      "description": "Counts categories, tags, domains, read state, pinned/starred state, and read-later state for active bookmarks under the same approved library filter context as bookmark listing. Pagination and sorting are intentionally ignored, including `limit`. The tag and domain lists are complete unless `list_limit` is given; then each is capped at that many rows and `tags_total`/`domains_total` with the `*_truncated` flags report the uncapped size. GET /tags and GET /domains also return complete lists.",
       "request": {
         "query": {
           "type": "object",
@@ -6861,6 +6883,11 @@
             "last_opened_to": {
               "type": "string",
               "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
+            },
+            "list_limit": {
+              "type": "integer",
+              "description": "Maximum tag rows and domain rows to return, each list capped separately (default: no cap)",
+              "minimum": 1
             }
           },
           "required": [],
@@ -6915,6 +6942,8 @@
                     "count": 4
                   }
                 ],
+                "tags_total": 2,
+                "tags_truncated": false,
                 "domains": [
                   {
                     "domain": "example.com",
@@ -6925,6 +6954,8 @@
                     "count": 4
                   }
                 ],
+                "domains_total": 2,
+                "domains_truncated": false,
                 "read": {
                   "read": 3,
                   "unread": 9
@@ -7327,13 +7358,34 @@
       "method": "GET",
       "path": "/trash",
       "tag": "Bookmarks",
-      "summary": "List trashed bookmarks.",
+      "summary": "List trashed bookmarks with the exact trash total.",
+      "description": "Returns trashed bookmarks newest first. `pagination.total` is the exact number of bookmarks in the trash even when it exceeds one page.",
+      "request": {
+        "query": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "description": "Page size (default 500)",
+              "minimum": 1,
+              "maximum": 500
+            },
+            "offset": {
+              "type": "integer",
+              "description": "Rows to skip (default 0)",
+              "minimum": 0
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
       "responses": {
         "200": {
           "description": "Trashed bookmarks",
           "contentType": "application/json",
           "schema": {
-            "ref": "BookmarkArrayResponse"
+            "ref": "BookmarkListResponse"
           }
         }
       }

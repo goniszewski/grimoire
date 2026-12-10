@@ -10,13 +10,22 @@ export interface ScheduledTaskOptions {
    * that restarts the daemon more often than once a day.
    */
   persistLastRun?: boolean;
+  /**
+   * Persisted tasks only: when the task has no recorded run yet (first start
+   * with this task), fire it after this delay instead of a full interval.
+   */
+  firstRunDelayMs?: number;
 }
+
+/** Task body. The signal aborts when the scheduler stops; long tasks should check it. */
+export type ScheduledTaskFn = (signal: AbortSignal) => void | Promise<void>;
 
 interface ScheduledTask {
   name: string;
   intervalMs: number;
-  fn: () => void | Promise<void>;
+  fn: ScheduledTaskFn;
   persistLastRun: boolean;
+  firstRunDelayMs: number | null;
   timer: ReturnType<typeof setInterval> | null;
   currentRun: Promise<void> | null;
 }
@@ -44,6 +53,7 @@ export class Scheduler {
   private readonly checkIntervalMs: number;
   private readonly now: () => number;
   private state: SchedulerState = {};
+  private stopController = new AbortController();
 
   constructor(options: SchedulerOptions = {}) {
     this.statePath = options.statePath ?? null;
@@ -54,7 +64,7 @@ export class Scheduler {
   register(
     name: string,
     intervalMs: number,
-    fn: () => void | Promise<void>,
+    fn: ScheduledTaskFn,
     options: ScheduledTaskOptions = {}
   ): void {
     if (this.started) {
@@ -71,6 +81,10 @@ export class Scheduler {
       intervalMs,
       fn,
       persistLastRun: options.persistLastRun === true && this.statePath !== null,
+      firstRunDelayMs:
+        options.firstRunDelayMs !== undefined && options.firstRunDelayMs >= 0
+          ? Math.min(options.firstRunDelayMs, intervalMs)
+          : null,
       timer: null,
       currentRun: null,
     });
@@ -79,13 +93,19 @@ export class Scheduler {
   start(): void {
     if (this.started) return;
     this.started = true;
+    this.stopController = new AbortController();
     this.state = this.loadState();
     let stateChanged = false;
     for (const task of this.tasks.values()) {
       if (task.persistLastRun) {
         if (!this.lastRunAt(task.name)) {
-          // First start with this task: count the interval from now.
-          this.state[task.name] = { last_run_at: new Date(this.now()).toISOString() };
+          // First start with this task: count the interval from now, or back-date
+          // the seed so the first run happens after firstRunDelayMs.
+          const seed =
+            task.firstRunDelayMs === null
+              ? this.now()
+              : this.now() - task.intervalMs + task.firstRunDelayMs;
+          this.state[task.name] = { last_run_at: new Date(seed).toISOString() };
           stateChanged = true;
         }
         const check = () => {
@@ -111,7 +131,7 @@ export class Scheduler {
     const ts = new Date().toISOString();
     log.info("Scheduler task running", { name: task.name, ts });
     task.currentRun = Promise.resolve()
-      .then(() => task.fn())
+      .then(() => task.fn(this.stopController.signal))
       .catch((err) => {
         const msg = err instanceof Error ? err.message : String(err);
         log.error("Scheduler task error", { name: task.name, error: msg });
@@ -154,8 +174,12 @@ export class Scheduler {
     }
   }
 
-  /** Clears all timers and waits for any in-flight task executions to finish. */
+  /**
+   * Clears all timers, aborts the signal passed to running tasks and waits for
+   * them to finish.
+   */
   async stop(): Promise<void> {
+    this.stopController.abort();
     for (const task of this.tasks.values()) {
       if (task.timer) {
         clearInterval(task.timer);

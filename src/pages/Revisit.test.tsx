@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import Revisit from "./Revisit";
+import { bookmarkKeys } from "@/hooks/use-bookmarks";
 
 vi.mock("react-markdown", () => ({ default: ({ children }: { children: string }) => <div>{children}</div> }));
 
@@ -94,5 +95,23 @@ describe("Revisit", () => {
     fireEvent.click(screen.getByRole("button", { name: /retry/i }));
     expect(await screen.findByText("First card")).toBeInTheDocument();
     expect(screen.queryByText("Couldn't load Later")).not.toBeInTheDocument();
+  });
+
+  it("marks the Domains page query stale after a decision", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(bookmarkKeys.domains, [{ domain: "example.com", count: 3 }]);
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={qc}>
+          <Revisit />
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("First card")).toBeInTheDocument();
+    expect(qc.getQueryState(bookmarkKeys.domains)?.isInvalidated).toBe(false);
+    await postponeOneDay();
+    expect(await screen.findByText("Second card")).toBeInTheDocument();
+    expect(qc.getQueryState(bookmarkKeys.domains)?.isInvalidated).toBe(true);
   });
 });

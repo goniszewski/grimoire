@@ -696,7 +696,7 @@
           "Bookmarks"
         ],
         "summary": "Return page-independent active-library aggregate counts.",
-        "description": "Counts categories, tags, domains, read state, pinned/starred state, and read-later state for active bookmarks under the same approved library filter context as bookmark listing. Pagination and sorting are intentionally ignored.",
+        "description": "Counts categories, tags, domains, read state, pinned/starred state, and read-later state for active bookmarks under the same approved library filter context as bookmark listing. Pagination and sorting are intentionally ignored, including `limit`. The tag and domain lists are complete unless `list_limit` is given; then each is capped at that many rows and `tags_total`/`domains_total` with the `*_truncated` flags report the uncapped size. GET /tags and GET /domains also return complete lists.",
         "operationId": "getBookmarksAggregates",
         "parameters": [
           {
@@ -859,6 +859,17 @@
             "schema": {
               "type": "string",
               "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
+            }
+          },
+          {
+            "name": "list_limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum tag rows and domain rows to return, each list capped separately (default: no cap)",
+            "schema": {
+              "type": "integer",
+              "description": "Maximum tag rows and domain rows to return, each list capped separately (default: no cap)",
+              "minimum": 1
             }
           }
         ],
@@ -1243,15 +1254,41 @@
         "tags": [
           "Bookmarks"
         ],
-        "summary": "List trashed bookmarks.",
+        "summary": "List trashed bookmarks with the exact trash total.",
+        "description": "Returns trashed bookmarks newest first. `pagination.total` is the exact number of bookmarks in the trash even when it exceeds one page.",
         "operationId": "getTrash",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 500)",
+            "schema": {
+              "type": "integer",
+              "description": "Page size (default 500)",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Rows to skip (default 0)",
+            "schema": {
+              "type": "integer",
+              "description": "Rows to skip (default 0)",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Trashed bookmarks",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BookmarkArrayResponse"
+                  "$ref": "#/components/schemas/BookmarkListResponse"
                 }
               }
             }
@@ -5357,17 +5394,35 @@
           },
           "tags": {
             "type": "array",
-            "description": "Tag counts",
+            "description": "Tag counts ordered by count desc then name; capped only when `list_limit` is given",
             "items": {
               "$ref": "#/components/schemas/BookmarkAggregateTag"
             }
           },
+          "tags_total": {
+            "type": "integer",
+            "description": "Distinct tags matching the filter context before `list_limit`",
+            "minimum": 0
+          },
+          "tags_truncated": {
+            "type": "boolean",
+            "description": "Whether tags was cut at `list_limit`; use GET /tags for the full list"
+          },
           "domains": {
             "type": "array",
-            "description": "Domain counts",
+            "description": "Domain counts ordered by count desc then domain; capped only when `list_limit` is given",
             "items": {
               "$ref": "#/components/schemas/BookmarkAggregateDomain"
             }
+          },
+          "domains_total": {
+            "type": "integer",
+            "description": "Distinct domains matching the filter context before `list_limit`",
+            "minimum": 0
+          },
+          "domains_truncated": {
+            "type": "boolean",
+            "description": "Whether domains was cut at `list_limit`; use GET /domains for the full list"
           },
           "read": {
             "$ref": "#/components/schemas/BookmarkReadAggregate"
@@ -5383,7 +5438,11 @@
           "total",
           "categories",
           "tags",
+          "tags_total",
+          "tags_truncated",
           "domains",
+          "domains_total",
+          "domains_truncated",
           "read",
           "pinned",
           "read_later"

@@ -1,7 +1,7 @@
 import { useState, useMemo, useDeferredValue } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { bookmarkKeys, setStoredLibraryDomain } from "@/hooks/use-bookmarks";
-import { listLibraryAggregates, type LibraryAggregatesParams } from "@/lib/api";
+import { listDomains } from "@/lib/api";
 import { useNavigate } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -9,8 +9,8 @@ import { Button } from "@/components/ui/button";
 import { ArrowLeft, Globe, Search } from "lucide-react";
 import { generatedFavicon } from "@/lib/media-url";
 
-// Same params (and so the same cache entry) as the library sidebar's aggregates query.
-const AGGREGATE_PARAMS: LibraryAggregatesParams = {};
+type DomainCount = { domain: string; count: number };
+
 const PAGE = 300;
 
 const Domains = () => {
@@ -19,11 +19,12 @@ const Domains = () => {
   const [visibleCount, setVisibleCount] = useState(PAGE);
   const deferredSearch = useDeferredValue(search);
   const { data } = useQuery({
-    queryKey: bookmarkKeys.aggregates(AGGREGATE_PARAMS),
-    queryFn: () => listLibraryAggregates(AGGREGATE_PARAMS),
+    // The sidebar aggregates only carry the top domains; GET /domains is the full list.
+    queryKey: bookmarkKeys.domains,
+    queryFn: async (): Promise<DomainCount[]> => (await listDomains()).data,
     staleTime: 30_000,
   });
-  const domains = useMemo(() => data?.data.domains ?? [], [data]);
+  const domains = useMemo(() => data ?? [], [data]);
 
   const filtered = useMemo(() => {
     if (!deferredSearch.trim()) return domains;

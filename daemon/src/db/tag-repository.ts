@@ -130,8 +130,11 @@ export class TagRepository {
          JOIN bookmark_tags bt ON bt.tag_id = t.id
          WHERE bt.bookmark_id = bookmarks_fts.bookmark_id
        )
-       WHERE bookmark_id IN (
-         SELECT bookmark_id FROM bookmark_tags WHERE tag_id = ?
+       WHERE rowid IN (
+         SELECT m.fts_rowid
+         FROM bookmark_tags bt
+         JOIN bookmark_fts_rowid m ON m.bookmark_id = bt.bookmark_id
+         WHERE bt.tag_id = ?
        )`,
       [tagId]
     );

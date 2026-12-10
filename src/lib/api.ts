@@ -602,13 +602,25 @@ export interface ListBookmarksParams extends LibraryParityFilterParams, LibraryS
 export type LibraryAggregatesParams = Omit<
   ListBookmarksParams,
   "limit" | "offset" | "sort" | "direction" | "archived"
->;
+> & {
+  /**
+   * Cap on the tag and domain lists; omitted, both lists are complete. Named apart
+   * from the listing page `limit`, which is not forwarded here.
+   */
+  list_limit?: number;
+};
 export interface LibraryAggregatesResponse {
   data: {
     total: number;
     categories: Array<{ id: string; name: string; count: number }>;
+    /** Top tags by count; see tags_total/tags_truncated for the uncapped size. */
     tags: Array<{ name: string; count: number }>;
+    tags_total: number;
+    tags_truncated: boolean;
+    /** Top domains by count; see domains_total/domains_truncated for the uncapped size. */
     domains: Array<{ domain: string; count: number }>;
+    domains_total: number;
+    domains_truncated: boolean;
     read: { read: number; unread: number };
     pinned: { pinned: number; unpinned: number };
     read_later: { yes: number; no: number };
@@ -645,6 +657,7 @@ export async function listLibraryAggregates(
   if (params.date_to) q.set("date_to", params.date_to);
   if (params.read_later != null) q.set("read_later", params.read_later ? "true" : "false");
   appendLibraryParityFilters(q, params);
+  if (params.list_limit != null) q.set("list_limit", String(params.list_limit));
   const qs = q.toString();
   return apiFetch<LibraryAggregatesResponse>(`/bookmarks/aggregates${qs ? `?${qs}` : ""}`);
 }
@@ -711,8 +724,15 @@ export async function permanentDeleteBookmark(id: string): Promise<void> {
   await apiFetch<void>(`/bookmarks/${id}/permanent`, { method: "DELETE" });
 }
 
-export async function listTrashedBookmarks(): Promise<BookmarkArrayResponseDto> {
-  return apiFetch<BookmarkArrayResponseDto>("/trash");
+/** GET /trash: newest-first page of trashed bookmarks; pagination.total is the exact trash size. */
+export async function listTrashedBookmarks(
+  params: { limit?: number; offset?: number } = {}
+): Promise<BookmarkListResponseDto> {
+  const q = new URLSearchParams();
+  if (params.limit != null) q.set("limit", String(params.limit));
+  if (params.offset != null) q.set("offset", String(params.offset));
+  const qs = q.toString();
+  return apiFetch<BookmarkListResponseDto>(`/trash${qs ? `?${qs}` : ""}`);
 }
 
 export async function getBookmarkStatus(id: string): Promise<BookmarkPipelineStatusResponseDto> {

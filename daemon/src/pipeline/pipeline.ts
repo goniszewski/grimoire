@@ -37,6 +37,7 @@ import {
   extractBookmarkMediaCandidates,
 } from "../media/bookmark-media.js";
 import { combineFtsSummary } from "../lib/fts-summary.js";
+import { replaceBookmarkFtsRow } from "../db/search-repository.js";
 import { redactUrlForLog } from "../lib/public-url.js";
 
 export interface PipelinePayload {
@@ -245,12 +246,12 @@ function updateFts(
 
   // The FTS triggers handle INSERT/UPDATE on bookmarks, but content/summary come
   // from bookmark_content. We manually sync all columns here.
-  db.run(`DELETE FROM bookmarks_fts WHERE bookmark_id = ?`, [bookmarkId]);
-  db.run(
-    `INSERT INTO bookmarks_fts(bookmark_id, title, summary, tags, content)
-     VALUES (?, ?, ?, ?, ?)`,
-    [bookmarkId, row?.title ?? fallbackTitle, summary, tags, content]
-  );
+  replaceBookmarkFtsRow(db, bookmarkId, {
+    title: row?.title ?? fallbackTitle,
+    summary,
+    tags,
+    content,
+  });
 }
 
 function normalizeExtractedTags(tags: string[] | undefined): string[] {

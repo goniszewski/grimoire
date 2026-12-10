@@ -18,6 +18,7 @@ import { CategoryRepository } from "../db/category-repository.js";
 import { TagRepository } from "../db/tag-repository.js";
 import type { JobQueue } from "../queue.js";
 import { combineFtsSummary } from "../lib/fts-summary.js";
+import { replaceBookmarkFtsRow } from "../db/search-repository.js";
 import { cleanupOrphanBookmarkMedia } from "../media/cleanup-orphan-bookmark-media.js";
 import { limitImportCategoryPath, canonicalUrlKey } from "./legacy-normalize.js";
 import type {
@@ -439,12 +440,12 @@ function rebuildBookmarkFts(db: Database, bookmarkId: string): void {
       )
       .get(bookmarkId)?.tags ?? "";
   const ftsSummary = combineFtsSummary(row?.description, contentRow?.summary);
-  db.run(`DELETE FROM bookmarks_fts WHERE bookmark_id = ?`, [bookmarkId]);
-  db.run(
-    `INSERT INTO bookmarks_fts(bookmark_id, title, summary, tags, content)
-     VALUES (?, ?, ?, ?, ?)`,
-    [bookmarkId, row?.title ?? "", ftsSummary, tags, contentRow?.markdown ?? ""]
-  );
+  replaceBookmarkFtsRow(db, bookmarkId, {
+    title: row?.title ?? "",
+    summary: ftsSummary,
+    tags,
+    content: contentRow?.markdown ?? "",
+  });
 }
 
 function upsertBookmarkContent(
