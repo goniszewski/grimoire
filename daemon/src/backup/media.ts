@@ -83,7 +83,9 @@ export async function copyBackupMedia(
 
   const result: BackupMediaResult = { files: [], hashes: new Map(), linked: 0, skipped: 0 };
   let missing = 0;
-  for (const cachePath of cachePaths.sort()) {
+  // Code-unit order, not locale order: the result must not depend on the host locale.
+  const sortedPaths = cachePaths.sort((a, b) => Number(a > b) - Number(a < b));
+  for (const cachePath of sortedPaths) {
     const relativePath = cachePath.split(sep).join("/");
     if (!isBackupMediaPath(relativePath)) continue;
     const source = resolveInside(dataDir, relativePath);
