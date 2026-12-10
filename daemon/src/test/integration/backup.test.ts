@@ -39,6 +39,15 @@ function cheaperInferenceSettings(prefix: "backup" | "current") {
   };
 }
 
+// Shared fixture for the Requesty provider block in settings payloads.
+function requestySettings(prefix: "backup" | "current") {
+  return {
+    api_key: `${prefix}-requesty-secret`,
+    base_url: "https://router.requesty.ai/v1",
+    model: "openai/gpt-4o-mini",
+  };
+}
+
 // Shared fixture for the LiteLLM proxy block: the key is a proxy virtual key.
 function litellmSettings(prefix: "backup" | "current") {
   return { api_key: `${prefix}-litellm-virtual-key`, base_url: "https://litellm.backup.example", model: `${prefix}-proxy-alias` };
@@ -201,6 +210,7 @@ describe("Backup API", () => {
           model: "deepseek-v4-flash",
         },
         cheaperinference: cheaperInferenceSettings("backup"),
+        requesty: requestySettings("backup"),
         litellm: litellmSettings("backup"),
         embeddings: {
           provider: "openai_compatible",
@@ -937,6 +947,7 @@ describe("Backup API", () => {
           model: "deepseek-v4-flash",
         },
         cheaperinference: cheaperInferenceSettings("backup"),
+        requesty: requestySettings("backup"),
         litellm: litellmSettings("backup"),
         embeddings: {
           provider: "openai_compatible",
@@ -993,6 +1004,7 @@ describe("Backup API", () => {
           model: "deepseek-current",
         },
         cheaperinference: cheaperInferenceSettings("current"),
+        requesty: requestySettings("current"),
         litellm: litellmSettings("current"),
         embeddings: {
           provider: "openai",

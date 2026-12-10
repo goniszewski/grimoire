@@ -1088,7 +1088,7 @@ const schemas = {
     {
       enabled: booleanSchema("Whether this runtime feature is usable"),
       provider: stringSchema("Resolved provider", {
-        enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "litellm", "none"],
+        enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm", "none"],
       }),
       model: nullable(stringSchema("Resolved model")),
       base_url: nullable(stringSchema("Resolved base URL", { format: "uri" })),
@@ -1135,7 +1135,7 @@ const schemas = {
       ai: objectSchema(
         {
           provider: stringSchema("LLM provider", {
-            enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "litellm", "none"],
+            enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm", "none"],
           }),
           openai: objectSchema(
             {
@@ -1191,6 +1191,14 @@ const schemas = {
             },
             ["api_key", "base_url", "model"]
           ),
+          requesty: objectSchema(
+            {
+              api_key: stringSchema("Redacted Requesty API key. Empty string means unset"),
+              base_url: stringSchema("Requesty OpenAI-compatible base URL", { format: "uri" }),
+              model: stringSchema("Requesty chat model"),
+            },
+            ["api_key", "base_url", "model"]
+          ),
           litellm: objectSchema(
             {
               api_key: stringSchema("Redacted LiteLLM proxy virtual key. Empty string means unset"),
@@ -1224,6 +1232,7 @@ const schemas = {
           "openai_compatible",
           "deepseek",
           "cheaperinference",
+          "requesty",
           "litellm",
           "embeddings",
         ]
@@ -1272,7 +1281,7 @@ const schemas = {
   SettingsPatch: objectSchema({
     ai: objectSchema({
       provider: stringSchema("LLM provider", {
-        enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "litellm", "none"],
+        enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm", "none"],
       }),
       openai: objectSchema({
         api_key: stringSchema("OpenAI API key, empty string clears it"),
@@ -1306,6 +1315,11 @@ const schemas = {
         api_key: stringSchema("Cheaper Inference API key, empty string clears it"),
         base_url: stringSchema("Cheaper Inference OpenAI-compatible base URL", { format: "uri" }),
         model: stringSchema("Cheaper Inference chat model"),
+      }),
+      requesty: objectSchema({
+        api_key: stringSchema("Requesty API key, empty string clears it"),
+        base_url: stringSchema("Requesty OpenAI-compatible base URL", { format: "uri" }),
+        model: stringSchema("Requesty chat model"),
       }),
       litellm: objectSchema({
         api_key: stringSchema("LiteLLM proxy virtual key, empty string clears it"),

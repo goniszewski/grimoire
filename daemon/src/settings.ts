@@ -35,6 +35,7 @@ export type AiProvider =
   | "openai_compatible"
   | "deepseek"
   | "cheaperinference"
+  | "requesty"
   | "litellm"
   | "none";
 
@@ -61,6 +62,7 @@ export interface AiSettings {
   openai_compatible: ApiKeyProviderSettings;
   deepseek: ApiKeyProviderSettings;
   cheaperinference: ApiKeyProviderSettings;
+  requesty: ApiKeyProviderSettings;
   /** A LiteLLM proxy: base_url is the proxy, api_key an optional virtual key. */
   litellm: ApiKeyProviderSettings;
   embeddings: {
@@ -156,6 +158,11 @@ const DEFAULT_SETTINGS: Settings = {
       base_url: "https://api.cheaperinference.com/v1",
       model: "gpt-5.4-mini",
     },
+    requesty: {
+      api_key: "",
+      base_url: "https://router.requesty.ai/v1",
+      model: "openai/gpt-4o-mini",
+    },
     litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
     embeddings: {
       provider: "openai",
@@ -232,7 +239,7 @@ function removeRedactedSecretPlaceholders(patch: Partial<Settings>): Partial<Set
   removeIfRedacted(sanitized.ai?.anthropic, "api_key");
   removeIfRedacted(sanitized.ai?.openrouter, "api_key");
   removeIfRedacted(sanitized.ai?.openai_compatible, "api_key");
-  for (const provider of ["deepseek", "cheaperinference", "litellm"] as const) {
+  for (const provider of ["deepseek", "cheaperinference", "requesty", "litellm"] as const) {
     removeIfRedacted(sanitized.ai?.[provider], "api_key");
   }
   removeIfRedacted(sanitized.ai?.embeddings?.openai_compatible, "api_key");
@@ -260,6 +267,7 @@ const VALID_AI_PROVIDERS = new Set<AiProvider>([
   "openai_compatible",
   "deepseek",
   "cheaperinference",
+  "requesty",
   "litellm",
   "none",
 ]);
@@ -351,7 +359,7 @@ export function validateSettingsPatch(patch: unknown): string | null {
       if ("model" in oo && (typeof oo.model !== "string" || !(oo.model as string).trim())) return "`ai.ollama.model` must be a non-empty string";
     }
 
-    for (const provider of ["anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "litellm"] as const) {
+    for (const provider of ["anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm"] as const) {
       if (provider in a) {
         const error = validateProviderConfig(`ai.${provider}`, a[provider]);
         if (error) return error;
@@ -501,6 +509,7 @@ export function redactSettings(settings: Settings): object {
       },
       deepseek: redactApiKeyProvider(settings.ai.deepseek),
       cheaperinference: redactApiKeyProvider(settings.ai.cheaperinference),
+      requesty: redactApiKeyProvider(settings.ai.requesty),
       litellm: redactApiKeyProvider(settings.ai.litellm),
       embeddings: {
         ...settings.ai.embeddings,

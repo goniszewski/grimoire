@@ -395,6 +395,11 @@ export interface ApiSettings {
       base_url: SettingsDto["ai"]["cheaperinference"]["base_url"];
       model: SettingsDto["ai"]["cheaperinference"]["model"];
     };
+    requesty: {
+      api_key: SettingsDto["ai"]["requesty"]["api_key"];
+      base_url: SettingsDto["ai"]["requesty"]["base_url"];
+      model: SettingsDto["ai"]["requesty"]["model"];
+    };
     litellm: {
       api_key: SettingsDto["ai"]["litellm"]["api_key"];
       base_url: SettingsDto["ai"]["litellm"]["base_url"];

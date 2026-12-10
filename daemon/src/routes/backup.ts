@@ -95,6 +95,7 @@ type PortableSettings = {
     openai_compatible: Omit<Settings["ai"]["openai_compatible"], "api_key">;
     deepseek: Omit<Settings["ai"]["deepseek"], "api_key">;
     cheaperinference: Omit<Settings["ai"]["cheaperinference"], "api_key">;
+    requesty: Omit<Settings["ai"]["requesty"], "api_key">;
     litellm: Omit<Settings["ai"]["litellm"], "api_key">;
     embeddings: {
       provider: Settings["ai"]["embeddings"]["provider"];
@@ -228,6 +229,7 @@ function portableSettings(settings: Settings): PortableSettings {
       },
       deepseek: portableEndpoint(settings.ai.deepseek),
       cheaperinference: portableEndpoint(settings.ai.cheaperinference),
+      requesty: portableEndpoint(settings.ai.requesty),
       litellm: portableEndpoint(settings.ai.litellm),
       embeddings: {
         provider: settings.ai.embeddings.provider,

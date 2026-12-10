@@ -8394,6 +8394,7 @@
               "openai_compatible",
               "deepseek",
               "cheaperinference",
+              "requesty",
               "litellm",
               "none"
             ]
@@ -8541,6 +8542,7 @@
                   "openai_compatible",
                   "deepseek",
                   "cheaperinference",
+                  "requesty",
                   "litellm",
                   "none"
                 ]
@@ -8702,6 +8704,30 @@
                 ],
                 "additionalProperties": false
               },
+              "requesty": {
+                "type": "object",
+                "properties": {
+                  "api_key": {
+                    "type": "string",
+                    "description": "Redacted Requesty API key. Empty string means unset"
+                  },
+                  "base_url": {
+                    "type": "string",
+                    "description": "Requesty OpenAI-compatible base URL",
+                    "format": "uri"
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "Requesty chat model"
+                  }
+                },
+                "required": [
+                  "api_key",
+                  "base_url",
+                  "model"
+                ],
+                "additionalProperties": false
+              },
               "litellm": {
                 "type": "object",
                 "properties": {
@@ -8784,6 +8810,7 @@
               "openai_compatible",
               "deepseek",
               "cheaperinference",
+              "requesty",
               "litellm",
               "embeddings"
             ],
@@ -8926,6 +8953,7 @@
                   "openai_compatible",
                   "deepseek",
                   "cheaperinference",
+                  "requesty",
                   "litellm",
                   "none"
                 ]
@@ -9050,6 +9078,25 @@
                   "model": {
                     "type": "string",
                     "description": "Cheaper Inference chat model"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "requesty": {
+                "type": "object",
+                "properties": {
+                  "api_key": {
+                    "type": "string",
+                    "description": "Requesty API key, empty string clears it"
+                  },
+                  "base_url": {
+                    "type": "string",
+                    "description": "Requesty OpenAI-compatible base URL",
+                    "format": "uri"
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "Requesty chat model"
                   }
                 },
                 "additionalProperties": false
