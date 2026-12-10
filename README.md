@@ -189,7 +189,7 @@ cd daemon
 
 ### Homebrew
 
-Grimoire v1.4.0 is available through Homebrew. Homebrew is an **optional,
+Grimoire v1.5.0 is available through Homebrew. Homebrew is an **optional,
 secondary** install path: the one-command installer above is the primary,
 beta-validated path (macOS arm64 and Ubuntu/Debian), and Homebrew issues do not
 gate the beta. The main Grimoire repository serves as the tap; the explicit URL
