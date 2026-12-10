@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { BookmarkRow } from "./types.js";
 import { BookmarkWithTags } from "./bookmark-repository.js";
 import { EmbeddingRepository } from "./embedding-repository.js";
+import { NEXT_BOOKMARK_FTS_ROWID_SQL } from "./fts-rowid-repair.js";
 import { getEmbedding, EmbeddingConfig } from "../ai/embeddings.js";
 import {
   appendBookmarkParityFilterConditions,
@@ -9,9 +10,19 @@ import {
   appendTagFilterCondition,
   buildBookmarkOrderBy,
   compareBookmarksBySort,
+  normalizeDateLowerBound,
   normalizeDateUpperBound,
 } from "./bookmark-filters.js";
 import type { BookmarkParityFilters, BookmarkSortOptions, BookmarkTagFilters } from "./bookmark-filters.js";
+
+/**
+ * Nearest vectors considered by hybrid relevance ranking. Fixed (like the FTS
+ * candidate cap) so the candidate set, ranking and `total` are the same for
+ * every page; deriving it from offset would reshuffle results across pages.
+ */
+const HYBRID_VECTOR_CANDIDATES = 200;
+/** FTS matches considered by hybrid ranking. */
+const HYBRID_FTS_CANDIDATES = 200;
 
 // ─── Query option types ───────────────────────────────────────────────────────
 
@@ -85,6 +96,51 @@ function sanitizeFtsQuery(raw: string): string {
     .join(" ");
 }
 
+// ─── FTS row writes ───────────────────────────────────────────────────────────
+
+export interface BookmarkFtsColumns {
+  title: string;
+  summary: string;
+  tags: string;
+  content: string;
+}
+
+/**
+ * Replace a bookmark's bookmarks_fts row with the given column values.
+ *
+ * FTS rows are located by rowid through bookmark_fts_rowid (migration 0026),
+ * because bookmarks_fts.bookmark_id is UNINDEXED and filtering on it scans the
+ * whole FTS table. Every writer must go through the mapping: an FTS row
+ * inserted without its mapped rowid is invisible to the sync triggers.
+ *
+ * Returns false (and writes nothing) when the bookmark no longer exists, so a
+ * late pipeline run cannot leave an orphan FTS row behind.
+ */
+export function replaceBookmarkFtsRow(
+  db: Database,
+  bookmarkId: string,
+  columns: BookmarkFtsColumns
+): boolean {
+  db.run(
+    `INSERT OR IGNORE INTO bookmark_fts_rowid (fts_rowid, bookmark_id)
+     SELECT ${NEXT_BOOKMARK_FTS_ROWID_SQL}, id FROM bookmarks WHERE id = ?`,
+    [bookmarkId]
+  );
+  const mapped = db
+    .query<{ fts_rowid: number }, [string]>(
+      "SELECT fts_rowid FROM bookmark_fts_rowid WHERE bookmark_id = ?"
+    )
+    .get(bookmarkId);
+  if (!mapped) return false;
+  db.run("DELETE FROM bookmarks_fts WHERE rowid = ?", [mapped.fts_rowid]);
+  db.run(
+    `INSERT INTO bookmarks_fts (rowid, bookmark_id, title, summary, tags, content)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [mapped.fts_rowid, bookmarkId, columns.title, columns.summary, columns.tags, columns.content]
+  );
+  return true;
+}
+
 // ─── Repository ───────────────────────────────────────────────────────────────
 
 export class SearchRepository {
@@ -122,7 +178,7 @@ export class SearchRepository {
     appendCategoryFilterCondition(conditions, filterParams, { category_id, category });
     if (date_from) {
       conditions.push("b.created_at >= ?");
-      filterParams.push(date_from);
+      filterParams.push(normalizeDateLowerBound(date_from));
     }
     if (date_to) {
       conditions.push("b.created_at <= ?");
@@ -220,6 +276,33 @@ export class SearchRepository {
 
     // Build filter set (archived bookmarks excluded)
     const allowedIds = this.getFilteredBookmarkIds(opts);
+
+    if (!opts.sort) {
+      // Relevance order only needs the requested page, so ask the vector index
+      // for a bounded k instead of ranking every embedding in JS. Every allowed
+      // embedded bookmark still counts as a match for `total`.
+      let total = 0;
+      for (const id of this.embRepo.listBookmarkIdsForModel(embeddingConfig!.model)) {
+        if (allowedIds.has(id)) total++;
+      }
+      const page = this.embRepo
+        .findNearest(embeddingConfig!.model, queryVec, {
+          limit,
+          offset,
+          allowedIds,
+          excludeBookmarkId: null,
+        })
+        .map((e) => ({ id: e.bookmarkId, score: e.score }));
+      const pageScores = new Map(page.map((s) => [s.id, s.score]));
+      const bookmarkRows = this.fetchBookmarksByIds(page.map((s) => s.id));
+      const pageRows = page.map((s) => bookmarkRows.get(s.id)).filter(Boolean) as BookmarkRow[];
+      const pageItems = this.attachTagsAndSnippet(pageRows, null).map((item) => ({
+        ...item,
+        rank: pageScores.get(item.id) ?? null,
+      }));
+      return { items: pageItems, total, limit, offset };
+    }
+
     const scored = this.embRepo
       .findNearest(embeddingConfig!.model, queryVec, {
         limit: candidateCount,
@@ -230,21 +313,13 @@ export class SearchRepository {
 
     const total = scored.length;
     const scoreMap = new Map(scored.map((s) => [s.id, s.score]));
-    let orderedRows: BookmarkRow[];
-    if (opts.sort) {
-      orderedRows = Array.from(this.fetchBookmarksByIds(scored.map((s) => s.id)).values()).sort(
-        (a, b) => compareBookmarksBySort(a, b, opts, (left, right) => {
-          const leftScore = scoreMap.get(left.id) ?? 0;
-          const rightScore = scoreMap.get(right.id) ?? 0;
-          return rightScore - leftScore;
-        })
-      ).slice(offset, offset + limit);
-    } else {
-      const page = scored.slice(offset, offset + limit);
-      const bookmarkRows = this.fetchBookmarksByIds(page.map((s) => s.id));
-      // Preserve ranking order from scored results
-      orderedRows = page.map((s) => bookmarkRows.get(s.id)).filter(Boolean) as BookmarkRow[];
-    }
+    const orderedRows = Array.from(this.fetchBookmarksByIds(scored.map((s) => s.id)).values()).sort(
+      (a, b) => compareBookmarksBySort(a, b, opts, (left, right) => {
+        const leftScore = scoreMap.get(left.id) ?? 0;
+        const rightScore = scoreMap.get(right.id) ?? 0;
+        return rightScore - leftScore;
+      })
+    ).slice(offset, offset + limit);
 
     const items = this.attachTagsAndSnippet(orderedRows, null).map((item) => ({
       ...item,
@@ -262,7 +337,13 @@ export class SearchRepository {
     // Run FTS and embedding in parallel
     const [ftsResult, queryVec] = await Promise.all([
       Promise.resolve(
-        this.keywordSearch({ ...opts, sort: undefined, direction: undefined, limit: 200, offset: 0 })
+        this.keywordSearch({
+          ...opts,
+          sort: undefined,
+          direction: undefined,
+          limit: HYBRID_FTS_CANDIDATES,
+          offset: 0,
+        })
       ),
       getEmbedding(embeddingConfig!, q!.trim()),
     ]);
@@ -272,7 +353,9 @@ export class SearchRepository {
     const vectorScores = new Map(
       this.embRepo
         .findNearest(embeddingConfig!.model, queryVec, {
-          limit: candidateCount,
+          // Relevance order uses a fixed bounded k (served by the vector
+          // index); an explicit sort still ranks every candidate.
+          limit: opts.sort ? candidateCount : Math.min(candidateCount, HYBRID_VECTOR_CANDIDATES),
           allowedIds,
           excludeBookmarkId: null,
         })
@@ -449,7 +532,7 @@ export class SearchRepository {
     appendTagFilterCondition(conditions, params, opts);
     if (opts.domain) { conditions.push("b.domain = ?"); params.push(opts.domain); }
     appendCategoryFilterCondition(conditions, params, opts);
-    if (opts.date_from) { conditions.push("b.created_at >= ?"); params.push(opts.date_from); }
+    if (opts.date_from) { conditions.push("b.created_at >= ?"); params.push(normalizeDateLowerBound(opts.date_from)); }
     if (opts.date_to)   { conditions.push("b.created_at <= ?"); params.push(normalizeDateUpperBound(opts.date_to)); }
     if (opts.read_later !== undefined) { conditions.push("b.read_later = ?"); params.push(opts.read_later); }
     appendBookmarkParityFilterConditions(conditions, params, opts);

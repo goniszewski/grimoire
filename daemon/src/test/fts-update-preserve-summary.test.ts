@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { makeTestDb } from "./helpers/db.js";
+import { replaceBookmarkFtsRow } from "../db/search-repository.js";
 
 describe("trg_bookmarks_fts_update (0018)", () => {
   it("does not wipe LLM summary from FTS when a bookmark is pinned", () => {
@@ -15,12 +16,12 @@ describe("trg_bookmarks_fts_update (0018)", () => {
        VALUES (?, 'llmsummarytoken', 'body')`,
       [id]
     );
-    db.run(`DELETE FROM bookmarks_fts WHERE bookmark_id = ?`, [id]);
-    db.run(
-      `INSERT INTO bookmarks_fts(bookmark_id, title, summary, tags, content)
-       VALUES (?, 'Title', 'migrateddesc llmsummarytoken', '', 'body')`,
-      [id]
-    );
+    replaceBookmarkFtsRow(db, id, {
+      title: "Title",
+      summary: "migrateddesc llmsummarytoken",
+      tags: "",
+      content: "body",
+    });
 
     db.run("UPDATE bookmarks SET is_pinned = 1 WHERE id = ?", [id]);
 

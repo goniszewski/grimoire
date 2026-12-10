@@ -11,6 +11,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
 import { runMigrations } from "../db/migrations.js";
+import { replaceBookmarkFtsRow } from "../db/search-repository.js";
 import { LEGACY_MIGRATE_MEDIA_LIMITS, legacyMediaSourceUrl } from "../migrate/legacy-apply.js";
 import {
   findLegacyOwner,
@@ -1102,6 +1103,47 @@ describe("v0.5 migration dirty user-data cases", () => {
     }
   });
 
+  it("aggregates routine content_type/importance notices so skip reasons stay visible", async () => {
+    const bookmarks = Array.from({ length: 30 }, (_, i) => ({
+      id: i + 1,
+      url: `https://example.com/typed-${i}`,
+      title: `Typed ${i}`,
+      ownerId: 1,
+      categoryId: 1,
+      contentType: "html",
+      importance: i % 2 === 0 ? 1 : null,
+    }));
+    bookmarks.push({
+      id: 31,
+      url: "ftp://example.com/file",
+      title: "FTP",
+      ownerId: 1,
+      categoryId: 1,
+      contentType: null as unknown as string,
+      importance: null,
+    });
+    const fixture = await makeDirtyFixture({ bookmarks });
+    const target = freshTarget();
+    try {
+      const summary = await migrateLegacyV05Source(
+        { dataDir: fixture.dataDir },
+        { db: target.db, dataDir: target.dataDir, enqueueIngest: false }
+      );
+      const contentTypeLines = summary.warnings.filter((w) => w.includes("content_type="));
+      expect(contentTypeLines).toEqual([
+        "Skipped legacy content_type on 30 bookmark(s) (no 1.x equivalent): content_type=html (30)",
+      ]);
+      expect(summary.warnings.filter((w) => w.includes("importance="))).toHaveLength(1);
+      const skipIndex = summary.warnings.findIndex((w) => w.includes("ftp://example.com/file"));
+      expect(skipIndex).toBeGreaterThanOrEqual(0);
+      expect(skipIndex).toBeLessThan(20);
+    } finally {
+      target.db.close();
+      rmSync(fixture.dataDir, { recursive: true, force: true });
+      rmSync(target.dataDir, { recursive: true, force: true });
+    }
+  });
+
   it("warns when nonempty legacy content_type has no 1.x target", async () => {
     const fixture = await makeDirtyFixture({
       bookmarks: [
@@ -1300,6 +1342,57 @@ describe("v0.5 migration dirty user-data cases", () => {
       target.db.close();
       rmSync(fixture.dataDir, { recursive: true, force: true });
       rmSync(target.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads a WAL-mode db.sqlite copied without its -wal/-shm sidecars", async () => {
+    const fixture = await makeDirtyFixture({
+      bookmarks: [
+        {
+          id: 1,
+          url: "https://example.com/wal-no-sidecars",
+          title: "WAL no sidecars",
+          ownerId: 1,
+          categoryId: 1,
+        },
+      ],
+    });
+    // A clean close of a WAL database leaves only db.sqlite (header still says WAL),
+    // which is what users get when they copy or archive just data/db.sqlite.
+    const walDb = new Database(fixture.dbPath);
+    walDb.exec("PRAGMA journal_mode=WAL;");
+    walDb.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    walDb.close();
+    rmSync(`${fixture.dbPath}-wal`, { force: true });
+    rmSync(`${fixture.dbPath}-shm`, { force: true });
+    chmodSync(fixture.dbPath, 0o444);
+
+    const target = freshTarget();
+    try {
+      const inspect = inspectLegacyV05Source({ dataDir: fixture.dataDir });
+      expect(inspect.totals.bookmarks).toBe(1);
+      const summary = await migrateLegacyV05Source(
+        { dataDir: fixture.dataDir },
+        { db: target.db, dataDir: target.dataDir, enqueueIngest: false }
+      );
+      expect(summary.bookmarksCreated).toBe(1);
+      expect(existsSync(`${fixture.dbPath}-wal`)).toBe(false);
+      expect(existsSync(`${fixture.dbPath}-shm`)).toBe(false);
+    } finally {
+      chmodSync(fixture.dbPath, 0o644);
+      target.db.close();
+      rmSync(target.dataDir, { recursive: true, force: true });
+      rmSync(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("maps unreadable sqlite files to LegacySourceError", async () => {
+    const corruptDir = mkdtempSync(join(tmpdir(), "v05-corrupt-"));
+    writeFileSync(join(corruptDir, "db.sqlite"), "this is not a sqlite database");
+    try {
+      expect(() => inspectLegacyV05Source({ dataDir: corruptDir })).toThrow(LegacySourceError);
+    } finally {
+      rmSync(corruptDir, { recursive: true, force: true });
     }
   });
 
@@ -3287,12 +3380,12 @@ describe("v0.5 migration dirty user-data cases", () => {
           "SELECT id FROM bookmarks WHERE url = 'https://example.com/keep-summary-fts'"
         )
         .get()!.id;
-      target.db.run(`DELETE FROM bookmarks_fts WHERE bookmark_id = ?`, [id]);
-      target.db.run(
-        `INSERT INTO bookmarks_fts(bookmark_id, title, summary, tags, content)
-         VALUES (?, 'Summary', 'legacydescmergefts llmsummarymergefts token', '', 'legacy body markdown')`,
-        [id]
-      );
+      replaceBookmarkFtsRow(target.db, id, {
+        title: "Summary",
+        summary: "legacydescmergefts llmsummarymergefts token",
+        tags: "",
+        content: "legacy body markdown",
+      });
 
       await migrateLegacyV05Source(
         { dataDir: fixture.dataDir },
@@ -3451,6 +3544,20 @@ describe("v0.5 migration dirty user-data cases", () => {
                  'local-keep', 'local-note', 0, 0, 0)`
       );
 
+      const dryRun = await migrateLegacyV05Source(
+        { dataDir: fixture.dataDir },
+        {
+          db: target.db,
+          dataDir: target.dataDir,
+          enqueueIngest: false,
+          mergeDuplicates: true,
+          dryRun: true,
+        }
+      );
+      expect(dryRun.bookmarksMerged).toBe(1);
+      expect(dryRun.categoriesCreated).toBe(0);
+      expect(dryRun.categoriesReused).toBe(0);
+
       const summary = await migrateLegacyV05Source(
         { dataDir: fixture.dataDir },
         {
@@ -3512,10 +3619,21 @@ describe("v0.5 migration dirty user-data cases", () => {
       expect(trigger?.name).toBe("trg_bookmarks_updated_at");
 
       // Body must auto-touch updated_at again (not a leftover no-op / missing trigger).
+      // Since migration 0025 an explicit updated_at is honored, so pin a value
+      // first and then check that an UPDATE leaving it alone bumps it.
       target.db.run(
         `UPDATE bookmarks
-         SET title = 'Touched', updated_at = '2000-01-01T00:00:00.000Z'
+         SET updated_at = '2000-01-01T00:00:00.000Z'
          WHERE url = 'https://example.com/trigger'`
+      );
+      const pinned = target.db
+        .query<{ updated_at: string }, []>(
+          "SELECT updated_at FROM bookmarks WHERE url = 'https://example.com/trigger'"
+        )
+        .get();
+      expect(pinned?.updated_at).toBe("2000-01-01T00:00:00.000Z");
+      target.db.run(
+        `UPDATE bookmarks SET title = 'Touched' WHERE url = 'https://example.com/trigger'`
       );
       const row = target.db
         .query<{ updated_at: string }, []>(
@@ -4227,7 +4345,9 @@ describe("v0.5 migration dirty user-data cases", () => {
     }
   });
 
-  it("restores trashed URL stubs without requiring --merge", async () => {
+  // The migration never trashes rows itself, so a trashed local row is always
+  // the user's deletion: without --merge a re-run must leave it in Trash.
+  it("keeps a trashed migrated bookmark in Trash on a re-run without --merge", async () => {
     const fixture = await makeDirtyFixture({
       bookmarks: [
         {
@@ -4252,13 +4372,115 @@ describe("v0.5 migration dirty user-data cases", () => {
          WHERE url = 'https://example.com/trash-stub'`
       );
 
-      const restored = await migrateLegacyV05Source(
+      const dryRun = await migrateLegacyV05Source(
+        { dataDir: fixture.dataDir },
+        { db: target.db, dataDir: target.dataDir, enqueueIngest: false, dryRun: true }
+      );
+      const rerun = await migrateLegacyV05Source(
         { dataDir: fixture.dataDir },
         { db: target.db, dataDir: target.dataDir, enqueueIngest: false }
       );
-      expect(restored.bookmarksMerged).toBe(1);
-      expect(restored.bookmarksSkipped).toBe(0);
-      expect(restored.warnings.join("\n")).toMatch(/Restoring trashed duplicate/i);
+      for (const summary of [dryRun, rerun]) {
+        expect(summary.bookmarksMerged).toBe(0);
+        expect(summary.bookmarksRestored).toBe(0);
+        expect(summary.bookmarksSkipped).toBe(1);
+        expect(summary.bookmarksSkippedInTrash).toBe(1);
+        expect(summary.warnings.join("\n")).toMatch(/Skipped URL in Trash/);
+      }
+
+      const row = target.db
+        .query<{ is_trashed: number; notes: string | null }, []>(
+          "SELECT is_trashed, notes FROM bookmarks WHERE url = 'https://example.com/trash-stub'"
+        )
+        .get();
+      expect(row?.is_trashed).toBe(1);
+      expect(row?.notes).toBe("stub");
+    } finally {
+      target.db.close();
+      rmSync(fixture.dataDir, { recursive: true, force: true });
+      rmSync(target.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not resurrect many trashed bookmarks on a re-run without --merge", async () => {
+    const bookmarks = Array.from({ length: 30 }, (_, i) => ({
+      id: i + 1,
+      url: `https://example.com/trashed-${i}`,
+      title: `Trashed ${i}`,
+      ownerId: 1,
+      categoryId: 1,
+    }));
+    const fixture = await makeDirtyFixture({ bookmarks });
+    const target = freshTarget();
+    try {
+      await migrateLegacyV05Source(
+        { dataDir: fixture.dataDir },
+        { db: target.db, dataDir: target.dataDir, enqueueIngest: false }
+      );
+      target.db.run(
+        `UPDATE bookmarks SET is_trashed = 1, trashed_at = '2024-01-01T00:00:00.000Z'`
+      );
+
+      const rerun = await migrateLegacyV05Source(
+        { dataDir: fixture.dataDir },
+        { db: target.db, dataDir: target.dataDir, enqueueIngest: false }
+      );
+      expect(rerun.bookmarksSkippedInTrash).toBe(30);
+      expect(rerun.bookmarksRestored).toBe(0);
+      const active = target.db
+        .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM bookmarks WHERE is_trashed = 0")
+        .get();
+      expect(active?.count).toBe(0);
+    } finally {
+      target.db.close();
+      rmSync(fixture.dataDir, { recursive: true, force: true });
+      rmSync(target.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("restores a trashed URL with --merge and counts it as restored", async () => {
+    const fixture = await makeDirtyFixture({
+      bookmarks: [
+        {
+          id: 1,
+          url: "https://example.com/trash-stub",
+          title: "From Legacy",
+          ownerId: 1,
+          categoryId: 1,
+          note: "legacy-note",
+        },
+      ],
+    });
+    const target = freshTarget();
+    try {
+      await migrateLegacyV05Source(
+        { dataDir: fixture.dataDir },
+        { db: target.db, dataDir: target.dataDir, enqueueIngest: false }
+      );
+      target.db.run(
+        `UPDATE bookmarks
+         SET is_trashed = 1, trashed_at = '2024-01-01T00:00:00.000Z', notes = 'stub'
+         WHERE url = 'https://example.com/trash-stub'`
+      );
+
+      const options = {
+        db: target.db,
+        dataDir: target.dataDir,
+        enqueueIngest: false,
+        mergeDuplicates: true,
+      };
+      const dryRun = await migrateLegacyV05Source(
+        { dataDir: fixture.dataDir },
+        { ...options, dryRun: true }
+      );
+      const restored = await migrateLegacyV05Source({ dataDir: fixture.dataDir }, options);
+      for (const summary of [dryRun, restored]) {
+        expect(summary.bookmarksMerged).toBe(1);
+        expect(summary.bookmarksRestored).toBe(1);
+        expect(summary.bookmarksSkipped).toBe(0);
+        expect(summary.bookmarksSkippedInTrash).toBe(0);
+        expect(summary.warnings.join("\n")).toMatch(/from Trash/);
+      }
 
       const row = target.db
         .query<{ is_trashed: number; notes: string | null }, []>(
@@ -4275,7 +4497,7 @@ describe("v0.5 migration dirty user-data cases", () => {
     }
   });
 
-  it("preserves local archive when auto-restoring an archived+trashed URL", async () => {
+  it("preserves local archive when restoring an archived+trashed URL with --merge", async () => {
     const fixture = await makeDirtyFixture({
       bookmarks: [
         {
@@ -4301,11 +4523,18 @@ describe("v0.5 migration dirty user-data cases", () => {
          WHERE url = 'https://example.com/archived-trash'`
       );
 
-      const restored = await migrateLegacyV05Source(
+      const skipped = await migrateLegacyV05Source(
         { dataDir: fixture.dataDir },
         { db: target.db, dataDir: target.dataDir, enqueueIngest: false }
       );
+      expect(skipped.bookmarksSkippedInTrash).toBe(1);
+
+      const restored = await migrateLegacyV05Source(
+        { dataDir: fixture.dataDir },
+        { db: target.db, dataDir: target.dataDir, enqueueIngest: false, mergeDuplicates: true }
+      );
       expect(restored.bookmarksMerged).toBe(1);
+      expect(restored.bookmarksRestored).toBe(1);
       const row = target.db
         .query<{ is_archived: number; is_trashed: number }, []>(
           "SELECT is_archived, is_trashed FROM bookmarks WHERE url = 'https://example.com/archived-trash'"
@@ -4467,7 +4696,7 @@ describe("v0.5 migration dirty user-data cases", () => {
     }
   });
 
-  it("canonicalizes bare-origin URLs without a trailing slash", async () => {
+  it("stores bare-origin URLs in href form so later saves of the same page dedupe", async () => {
     const fixture = await makeDirtyFixture({
       bookmarks: [
         {
@@ -4483,9 +4712,49 @@ describe("v0.5 migration dirty user-data cases", () => {
       const contents = openLegacyV05Database({ dataDir: fixture.dataDir });
       const owner = findLegacyOwner(contents, undefined);
       const library = normalizeLegacyLibrary(contents, owner);
-      expect(library.bookmarks[0]?.url).toBe("https://example.com");
+      expect(library.bookmarks[0]?.url).toBe("https://example.com/");
     } finally {
       rmSync(fixture.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("matches bare-origin 1.x stubs saved without a trailing slash", async () => {
+    const fixture = await makeDirtyFixture({
+      bookmarks: [
+        { id: 1, url: "https://example.com/", title: "Origin", ownerId: 1, categoryId: 1 },
+      ],
+    });
+    const target = freshTarget();
+    try {
+      target.db.run(
+        `INSERT INTO bookmarks (id, url, domain, title, status, is_pinned, is_archived, is_trashed)
+         VALUES ('local-origin', 'https://example.com', 'example.com', 'Local', 'saved', 0, 0, 0)`
+      );
+      const summary = await migrateLegacyV05Source(
+        { dataDir: fixture.dataDir },
+        { db: target.db, dataDir: target.dataDir, enqueueIngest: false }
+      );
+      expect(summary.bookmarksSkipped).toBe(1);
+      expect(summary.bookmarksCreated).toBe(0);
+
+      const fresh = freshTarget();
+      try {
+        await migrateLegacyV05Source(
+          { dataDir: fixture.dataDir },
+          { db: fresh.db, dataDir: fresh.dataDir, enqueueIngest: false }
+        );
+        const row = fresh.db
+          .query<{ id: string }, [string]>("SELECT id FROM bookmarks WHERE url = ?")
+          .get("https://example.com/");
+        expect(row).not.toBeNull();
+      } finally {
+        fresh.db.close();
+        rmSync(fresh.dataDir, { recursive: true, force: true });
+      }
+    } finally {
+      target.db.close();
+      rmSync(fixture.dataDir, { recursive: true, force: true });
+      rmSync(target.dataDir, { recursive: true, force: true });
     }
   });
 

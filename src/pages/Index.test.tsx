@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -79,7 +79,9 @@ vi.mock("@/components/BookmarkCard", () => ({
 }));
 
 vi.mock("@/components/BookmarkDetail", () => ({ BookmarkDetail: () => null }));
-vi.mock("@/components/AddBookmarkDialog", () => ({ AddBookmarkDialog: () => null }));
+vi.mock("@/components/AddBookmarkDialog", () => ({
+  AddBookmarkDialog: ({ open }: { open: boolean }) => (open ? <div data-testid="add-dialog" /> : null),
+}));
 vi.mock("@/components/ImportDialog", () => ({ ImportDialog: () => null }));
 vi.mock("@/components/AIPalette", () => ({ AIPalette: () => null }));
 vi.mock("@/components/DaemonOfflineBanner", () => ({ DaemonOfflineBanner: () => null }));
@@ -101,6 +103,7 @@ vi.mock("@/hooks/use-update-check", () => ({
     loading: false,
   })),
 }));
+vi.mock("@/components/GuidedTour", () => ({ GuidedTour: () => null }));
 vi.mock("@/components/KeyboardShortcuts", () => ({ KeyboardShortcuts: () => null }));
 vi.mock("@/components/ThemeToggle", () => ({ ThemeToggle: () => null }));
 vi.mock("@/components/DateRangeFilter", () => ({ DateRangeFilter: () => null }));
@@ -163,13 +166,17 @@ function makeStore(overrides: Partial<MockStore> = {}): MockStore {
     isFetchingPage: false,
     pageSelectionKey: "page-1",
     libraryParityFilterParams: {},
+    dateFilterParams: { date_from: undefined, date_to: undefined },
+    debouncedSearchQuery: "",
     hasCustomLibraryPreferences: false,
     resetLibraryPreferences: vi.fn(),
     categories: [],
     categoriesLoading: false,
     categoriesError: false,
     tags: [],
+    tagsTotal: 0,
     domains: [],
+    domainsTotal: 0,
     searchQuery: "",
     setSearchQuery: vi.fn(),
     searchMode: "keyword" as const,
@@ -203,8 +210,10 @@ function makeStore(overrides: Partial<MockStore> = {}): MockStore {
     addBookmark: vi.fn(),
     deleteBookmark: vi.fn(),
     restoreBookmark: vi.fn(),
+    runBatch: vi.fn(<T,>(work: () => Promise<T>) => work()) as MockStore["runBatch"],
     updateBookmarkTags: vi.fn(),
     updateBookmarkCategory: vi.fn(),
+    setBookmarkCategory: vi.fn(async () => undefined),
     updateBookmarkField: vi.fn(),
     importBookmarks: vi.fn(),
     pinBookmark: vi.fn(),
@@ -367,7 +376,8 @@ describe("Index parity filters", () => {
     const setReadLaterOnly = vi.fn();
     mockStore = makeStore({ setReadLaterOnly });
     const view = renderIndex("/?later=1");
-    await waitFor(() => expect(setReadLaterOnly).toHaveBeenCalledWith(true));
+    // Applied for this visit only, so it does not stick to later visits of "/".
+    await waitFor(() => expect(setReadLaterOnly).toHaveBeenCalledWith(true, { persist: false }));
 
     mockStore = { ...mockStore, readLaterOnly: true };
     view.rerender();
@@ -523,5 +533,112 @@ describe("Index update notification banner", () => {
 
     fireEvent.click(screen.getByTestId("dismiss-update"));
     expect(dismiss).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Index review regressions", () => {
+  it("keeps the selection when Escape only closes the bulk-delete confirmation", async () => {
+    renderIndex();
+    fireEvent.click(screen.getByRole("button", { name: /^Select$/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Bookmark 1" }));
+    fireEvent.click(screen.getByRole("button", { name: /Delete \(1\)/ }));
+    const dialog = await screen.findByRole("alertdialog");
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByText("1 selected")).not.toBeInTheDocument());
+  });
+
+  it("reports bulk move failures instead of claiming success", async () => {
+    const { toast } = await import("@/hooks/use-toast");
+    const setBookmarkCategory = vi.fn(async (id: string) => {
+      if (id === "bm-2") throw new Error("Daemon offline");
+    });
+    mockStore = makeStore({
+      setBookmarkCategory,
+      categories: [{ id: "cat-1", name: "Reading", count: 0, parentId: null, depth: 0 }],
+    });
+    renderIndex();
+    fireEvent.click(screen.getByRole("button", { name: /^Select$/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Bookmark 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Bookmark 2" }));
+
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: /Reading/ }));
+
+    await waitFor(() => expect(setBookmarkCategory).toHaveBeenCalledTimes(2));
+    // Both moves run inside one batch, so the library refreshes once, not per bookmark.
+    expect(mockStore.runBatch).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Moved 1 of 2 bookmarks to "Reading"',
+      variant: "destructive",
+    })));
+  });
+
+  it("opens the add dialog with plain n outside text fields", () => {
+    renderIndex();
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Search bookmarks" }), { key: "n" });
+    expect(screen.queryByTestId("add-dialog")).not.toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "n" });
+    expect(screen.getByTestId("add-dialog")).toBeInTheDocument();
+  });
+
+  it("does not treat plain n on a focused button or select trigger as the add shortcut", () => {
+    renderIndex();
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Select$/ }), { key: "n" });
+    fireEvent.keyDown(screen.getAllByRole("combobox")[0], { key: "n" });
+    expect(screen.queryByTestId("add-dialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps the selection for an Escape another component already handled", () => {
+    renderIndex();
+    fireEvent.click(screen.getByRole("button", { name: /^Select$/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Bookmark 1" }));
+    // e.g. a Radix layer that dismissed itself and is already gone from the DOM.
+    const handled = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    handled.preventDefault();
+    act(() => { window.dispatchEvent(handled); });
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+  });
+
+  it("keeps the narrow-screen menu non-modal so the dialogs it opens cannot leave the page inert", async () => {
+    renderIndex();
+    fireEvent.keyDown(screen.getByRole("button", { name: "More actions" }), { key: "Enter" });
+    await screen.findByRole("menuitem", { name: /Import bookmarks/ });
+    expect(document.body.style.pointerEvents).not.toBe("none");
+  });
+
+  it("offers Import and Preferences from the narrow-screen menu", async () => {
+    renderIndex();
+    const trigger = screen.getByRole("button", { name: "More actions" });
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    expect(await screen.findByRole("menuitem", { name: /Import bookmarks/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Preferences/ })).toBeInTheDocument();
+  });
+
+  it("removes ?tag= from the URL when the route tag chip is cleared", async () => {
+    const toggleTag = vi.fn();
+    mockStore = makeStore({ selectedTag: "js", selectedTags: ["js"], toggleTag, setSelectedTag: vi.fn() });
+    const LocationProbe = () => <output data-testid="location">{useLocation().search}</output>;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter initialEntries={["/?tag=js"]}>
+        <QueryClientProvider client={queryClient}>
+          <Index />
+          <LocationProbe />
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+    expect(screen.getByTestId("location")).toHaveTextContent("?tag=js");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter #js" }));
+
+    expect(toggleTag).toHaveBeenCalledWith("js");
+    await waitFor(() => expect(screen.getByTestId("location")).toBeEmptyDOMElement());
   });
 });

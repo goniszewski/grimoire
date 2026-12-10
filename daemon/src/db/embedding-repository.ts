@@ -97,6 +97,18 @@ export class EmbeddingRepository {
     }));
   }
 
+  /** Active (not archived/trashed) bookmark ids with an embedding for `model`; no vector data is read. */
+  listBookmarkIdsForModel(model: string): string[] {
+    return this.db
+      .query<{ bookmark_id: string }, [string]>(
+        `SELECT e.bookmark_id FROM embeddings e
+         JOIN bookmarks b ON b.id = e.bookmark_id
+         WHERE e.model = ? AND b.is_archived = 0 AND b.is_trashed = 0`
+      )
+      .all(model)
+      .map((row) => row.bookmark_id);
+  }
+
   countForModel(model: string): number {
     return (
       this.db

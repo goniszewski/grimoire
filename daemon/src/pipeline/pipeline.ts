@@ -37,6 +37,8 @@ import {
   extractBookmarkMediaCandidates,
 } from "../media/bookmark-media.js";
 import { combineFtsSummary } from "../lib/fts-summary.js";
+import { replaceBookmarkFtsRow } from "../db/search-repository.js";
+import { redactUrlForLog } from "../lib/public-url.js";
 
 export interface PipelinePayload {
   bookmarkId: string;
@@ -54,18 +56,129 @@ export interface PipelineOptions {
 function setStatus(
   db: Database,
   bookmarkId: string,
-  status: "saved" | "fetched" | "extracted" | "ai_enriched" | "indexed"
+  status: "saved" | "fetched" | "extracted" | "ai_enriched" | "indexed",
+  keeper: UpdatedAtKeeper | null = null
 ): void {
+  keeper?.check();
   db.run("UPDATE bookmarks SET status = ? WHERE id = ?", [status, bookmarkId]);
+  keeper?.restore();
+}
+
+/**
+ * updated_at to keep for this run, or null to let the trigger bump it.
+ *
+ * Only a preserve-content run on a bookmark migrated from v0.5 keeps it: the
+ * migration carried the bookmark's original timestamp over, and the follow-up
+ * ingest (or a preserving Retry) only fills blanks, so it should not make every
+ * migrated bookmark look edited "now". Normal bookmarks are unaffected.
+ */
+function legacyUpdatedAtToKeep(
+  db: Database,
+  bookmarkId: string,
+  preserveExistingContent: boolean
+): string | null {
+  if (!preserveExistingContent) return null;
+  return (
+    db
+      .query<{ updated_at: string }, [string]>(
+        `SELECT b.updated_at FROM bookmarks b
+         WHERE b.id = ?
+           AND EXISTS (
+             SELECT 1 FROM bookmark_provenance p
+             WHERE p.bookmark_id = b.id AND p.source = 'legacy-v05'
+           )`
+      )
+      .get(bookmarkId)?.updated_at ?? null
+  );
+}
+
+/**
+ * Columns only a user (never a pipeline stage) changes. A change to any of
+ * them during an async stage means the bookmark was edited concurrently.
+ */
+const USER_EDIT_FINGERPRINT_SQL = `SELECT json_array(
+  url, title, notes, is_pinned, is_archived, is_trashed, trashed_at, read_at, read_later
+) AS fp FROM bookmarks WHERE id = ?`;
+
+/**
+ * Puts updated_at back after pipeline writes. trg_bookmarks_updated_at bumps
+ * updated_at whenever a statement leaves it unchanged (setting it to the same
+ * value counts as unchanged), so the value is restored with a second statement
+ * that does change it, which the trigger (since migration 0025) honors.
+ *
+ * Restoring is only safe while the row still holds the value the pipeline left
+ * there: a user edit made while the job awaited the network bumps updated_at,
+ * and that timestamp must win. The first mismatch stops preservation for the
+ * rest of the run.
+ */
+export class UpdatedAtKeeper {
+  constructor(
+    private readonly db: Database,
+    private readonly bookmarkId: string,
+    private keep: string | null
+  ) {}
+
+  get preserving(): boolean {
+    return this.keep !== null;
+  }
+
+  private current(): string | null {
+    return (
+      this.db
+        .query<{ updated_at: string }, [string]>("SELECT updated_at FROM bookmarks WHERE id = ?")
+        .get(this.bookmarkId)?.updated_at ?? null
+    );
+  }
+
+  private fingerprint(): string | null {
+    return (
+      this.db.query<{ fp: string }, [string]>(USER_EDIT_FINGERPRINT_SQL).get(this.bookmarkId)?.fp ??
+      null
+    );
+  }
+
+  /** Call right before a synchronous pipeline write to the bookmark row. */
+  check(): void {
+    if (this.keep !== null && this.current() !== this.keep) this.keep = null;
+  }
+
+  /** Call right after a synchronous pipeline write to the bookmark row. */
+  restore(): void {
+    if (this.keep === null) return;
+    this.db.run("UPDATE bookmarks SET updated_at = ? WHERE id = ? AND updated_at IS NOT ?", [
+      this.keep,
+      this.bookmarkId,
+      this.keep,
+    ]);
+  }
+
+  /**
+   * Run an async stage that writes the bookmark row itself. Its writes cannot
+   * be told apart from a user's by updated_at alone, so a change to any
+   * user-only column during the stage also counts as a concurrent edit.
+   */
+  async around<T>(stage: () => Promise<T>): Promise<T> {
+    this.check();
+    const before = this.keep === null ? null : this.fingerprint();
+    try {
+      return await stage();
+    } finally {
+      if (this.keep !== null && this.current() !== this.keep) {
+        if (this.fingerprint() === before) this.restore();
+        else this.keep = null;
+      }
+    }
+  }
 }
 
 function upsertContent(
   db: Database,
   bookmarkId: string,
   data: Partial<Omit<BookmarkContentRow, "bookmark_id" | "extracted_at">>,
-  options?: { preferExisting?: boolean }
+  options?: { preferExisting?: boolean; replaceSummary?: boolean }
 ): void {
   const preferExisting = options?.preferExisting === true;
+  const replaceSummary = options?.replaceSummary === true;
   db.run(
     preferExisting
       ? `INSERT INTO bookmark_content
@@ -86,7 +199,9 @@ function upsertContent(
          ON CONFLICT(bookmark_id) DO UPDATE SET
            raw_html     = excluded.raw_html,
            markdown     = excluded.markdown,
-           summary      = excluded.summary,
+           -- Extraction never produces a summary. The old one is kept for
+           -- enrichment to replace, unless the caller asked to replace AI fields.
+           summary      = ${replaceSummary ? "excluded.summary" : "COALESCE(excluded.summary, bookmark_content.summary)"},
            author       = excluded.author,
            published_at = excluded.published_at,
            word_count   = excluded.word_count,
@@ -108,15 +223,20 @@ function upsertContent(
 function updateFts(
   db: Database,
   bookmarkId: string,
-  title: string,
+  fallbackTitle: string,
   content: string,
   tags: string
 ): void {
   // Index both LLM/content summary and bookmarks.description so migrate/import
   // description tokens stay searchable after enrich writes a summary.
+  // The title is read from the row, not from the pipeline's earlier snapshot:
+  // a rename made while the job awaited the LLM/embedding must not be reverted.
   const row = db
-    .query<{ summary: string | null; description: string | null }, [string]>(
-      `SELECT bc.summary AS summary, b.description AS description
+    .query<
+      { title: string | null; summary: string | null; description: string | null },
+      [string]
+    >(
+      `SELECT b.title AS title, bc.summary AS summary, b.description AS description
        FROM bookmarks b
        LEFT JOIN bookmark_content bc ON bc.bookmark_id = b.id
        WHERE b.id = ?`
@@ -126,12 +246,12 @@ function updateFts(
 
   // The FTS triggers handle INSERT/UPDATE on bookmarks, but content/summary come
   // from bookmark_content. We manually sync all columns here.
-  db.run(`DELETE FROM bookmarks_fts WHERE bookmark_id = ?`, [bookmarkId]);
-  db.run(
-    `INSERT INTO bookmarks_fts(bookmark_id, title, summary, tags, content)
-     VALUES (?, ?, ?, ?, ?)`,
-    [bookmarkId, title, summary, tags, content]
-  );
+  replaceBookmarkFtsRow(db, bookmarkId, {
+    title: row?.title ?? fallbackTitle,
+    summary,
+    tags,
+    content,
+  });
 }
 
 function normalizeExtractedTags(tags: string[] | undefined): string[] {
@@ -150,6 +270,11 @@ export async function runPipeline(
   const preserveExistingContent = options.preserveExistingContent === true;
   const preserveExistingFields =
     options.replaceAiFields === false || preserveExistingContent;
+  const keeper = new UpdatedAtKeeper(
+    db,
+    bookmarkId,
+    legacyUpdatedAtToKeep(db, bookmarkId, preserveExistingContent)
+  );
   clearPipelineFailure(db, bookmarkId);
 
   // Fetch current bookmark for fallback title/description
@@ -166,7 +291,7 @@ export async function runPipeline(
   const hasPreservableTitle = Boolean(existingTitle) && !titleIsUrlStub;
 
   // ── Stage 1: fetch ────────────────────────────────────────────────────────
-  log.info("Pipeline: fetch", { bookmarkId, url });
+  log.info("Pipeline: fetch", { bookmarkId, url: redactUrlForLog(url) });
   let fetched;
   try {
     fetched = await fetchPage(url); // throws → stays "saved", caller retries
@@ -178,8 +303,11 @@ export async function runPipeline(
     });
     throw err;
   }
-  setStatus(db, bookmarkId, "fetched");
-  log.info("Pipeline: fetch done", { bookmarkId, finalUrl: fetched.finalUrl });
+  setStatus(db, bookmarkId, "fetched", keeper);
+  log.info("Pipeline: fetch done", {
+    bookmarkId,
+    finalUrl: redactUrlForLog(fetched.finalUrl),
+  });
 
   // ── Stage 2: extract ─────────────────────────────────────────────────────
   log.info("Pipeline: extract", { bookmarkId });
@@ -198,7 +326,9 @@ export async function runPipeline(
       error: message,
     });
     // Graceful degradation: store minimal content so bookmark is still usable.
-    // Cap raw HTML to avoid storing up to 10 MB per failed bookmark.
+    // Cap raw HTML to avoid storing up to 10 MB per failed bookmark. A failed
+    // re-extraction must never replace previously stored markdown or summary
+    // with the title stub, so existing values always win here.
     upsertContent(
       db,
       bookmarkId,
@@ -206,9 +336,9 @@ export async function runPipeline(
         raw_html: fetched.html ? fetched.html.slice(0, 500_000) : null,
         markdown: existingTitle ?? url,
       },
-      { preferExisting: preserveExistingContent }
+      { preferExisting: true }
     );
-    setStatus(db, bookmarkId, "extracted");
+    setStatus(db, bookmarkId, "extracted", keeper);
     // bookmark_content INSERT trigger sets FTS summary from content.summary
     // (often null → ''), wiping migrated description tokens. Rebuild before
     // skipping the normal index stage.
@@ -238,6 +368,7 @@ export async function runPipeline(
       ? existingTitle ?? extracted.title ?? url
       : extracted.title ?? existingTitle ?? url;
   db.transaction(() => {
+    keeper.check();
     // Build a short description excerpt from markdown for the list view.
     // This is overwritten later if LLM enrichment produces a proper summary.
     const descriptionExcerpt = extracted.markdown
@@ -254,7 +385,10 @@ export async function runPipeline(
       sets.push("title = ?");
       setParams.push(extracted.title);
     }
-    if (descriptionExcerpt && (!preserveExistingContent || !existingDescription)) {
+    // Retry/reprocess without replace_ai_fields keeps a non-blank description
+    // (AI summary or user note); only fresh ingests and explicit replacement
+    // take the raw excerpt.
+    if (descriptionExcerpt && (!preserveExistingFields || !existingDescription?.trim())) {
       sets.push("description = ?");
       setParams.push(descriptionExcerpt);
     }
@@ -277,7 +411,10 @@ export async function runPipeline(
         word_count: extracted.wordCount,
         language: extracted.language,
       },
-      { preferExisting: preserveExistingContent }
+      {
+        preferExisting: preserveExistingContent,
+        replaceSummary: options.replaceAiFields === true,
+      }
     );
     const extractedTags = normalizeExtractedTags(extracted.tags);
     if (extractedTags.length > 0 && !preserveExistingFields) {
@@ -287,7 +424,8 @@ export async function runPipeline(
       const tagRepo = new BookmarkRepository(db);
       for (const tag of extractedTags) tagRepo.addTag(bookmarkId, tag);
     }
-    setStatus(db, bookmarkId, "extracted");
+    db.run("UPDATE bookmarks SET status = 'extracted' WHERE id = ?", [bookmarkId]);
+    keeper.restore();
   })();
 
   try {
@@ -295,11 +433,13 @@ export async function runPipeline(
       fetched.finalUrl || url,
       extracted.rawHtml ?? fetched.html ?? ""
     );
-    await cacheBookmarkMedia(db, {
-      bookmarkId,
-      dataDir: Config.DATA_DIR,
-      candidates: mediaCandidates,
-    });
+    await keeper.around(() =>
+      cacheBookmarkMedia(db, {
+        bookmarkId,
+        dataDir: Config.DATA_DIR,
+        candidates: mediaCandidates,
+      })
+    );
   } catch (err) {
     log.warn("Pipeline: media cache skipped", {
       bookmarkId,
@@ -315,15 +455,18 @@ export async function runPipeline(
   if (runtimeSettings.llmConfig) {
     log.info("Pipeline: ai_enrich", { bookmarkId });
     try {
-      await enrichBookmark(db, runtimeSettings.llmConfig, {
+      await keeper.around(() => enrichBookmark(db, runtimeSettings.llmConfig!, {
         bookmarkId,
         title,
         content: extracted.markdown ?? "",
       }, {
-        preserveCategory: preserveExistingFields,
+        // A category is only filled in when missing, unless the caller asked to
+        // replace AI fields: import folders and capture-chosen categories are
+        // assigned before the ingest job and must survive it.
+        preserveCategory: options.replaceAiFields !== true,
         preserveTags: preserveExistingFields,
         preserveDescription: preserveExistingFields,
-      });
+      }));
       log.info("Pipeline: ai_enrich done", { bookmarkId });
     } catch (err) {
       const message = errorMessage(err);
@@ -424,7 +567,7 @@ export async function runPipeline(
       // setStatus fires trg_bookmarks_fts_update which resets content/tags to ''.
       // updateFts must run AFTER (inside the same transaction) to overwrite that
       // empty row with real content before the transaction commits.
-      setStatus(db, bookmarkId, "indexed");
+      setStatus(db, bookmarkId, "indexed", keeper);
       updateFts(db, bookmarkId, title, ftsContent, tags);
     })();
     log.info("Pipeline: index done", { bookmarkId });
@@ -486,5 +629,8 @@ export async function runEmbeddingRefresh(
   const vector = await getEmbedding(runtimeSettings.embeddingConfig, embedText);
   const embRepo = new EmbeddingRepository(db);
   embRepo.upsert(bookmarkId, runtimeSettings.embeddingConfig.model, vector);
+  // A stale embed failure would keep showing as last_failure and keep the
+  // bookmark in failed_only reprocess selections.
+  db.run("DELETE FROM pipeline_failures WHERE bookmark_id = ? AND stage = 'embed'", [bookmarkId]);
   log.info("Pipeline: embedding refresh done", { bookmarkId, dimensions: vector.length });
 }

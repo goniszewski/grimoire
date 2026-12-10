@@ -1,16 +1,12 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAppLock } from "@/hooks/use-app-lock";
-import { LockScreen } from "@/components/LockScreen";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 import { SearchBar } from "@/components/SearchBar";
 import { BookmarkCard } from "@/components/BookmarkCard";
 import { BookmarkGalleryCard } from "@/components/BookmarkGalleryCard";
-import { BookmarkDetail } from "@/components/BookmarkDetail";
 import { AddBookmarkDialog } from "@/components/AddBookmarkDialog";
-import { ImportDialog } from "@/components/ImportDialog";
-import { AIPalette } from "@/components/AIPalette";
 import { LIBRARY_PAGE_SIZE_OPTIONS, SortOption, useBookmarks, useRelatedBookmarks } from "@/hooks/use-bookmarks";
 import { useDaemonStatus } from "@/hooks/use-daemon-status";
 import { DaemonOfflineBanner } from "@/components/DaemonOfflineBanner";
@@ -23,12 +19,11 @@ import { KeyboardShortcuts } from "@/components/KeyboardShortcuts";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { DateRangeFilter } from "@/components/DateRangeFilter";
 import { ExportMenu } from "@/components/ExportMenu";
-import { PreferencesDialog } from "@/components/PreferencesDialog";
 import { usePreferences } from "@/hooks/use-preferences";
 import { UIBookmark as Bookmark, apiBookmarkToUI } from "@/hooks/use-bookmarks";
 import { useShareLink } from "@/hooks/use-share-link";
 import type { SharePrefill } from "@/lib/share-link";
-import { ApiBookmark } from "@/lib/api";
+import type { ApiBookmark } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ToastAction } from "@/components/ui/toast";
@@ -43,13 +38,57 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Plus, Upload, X, BookmarkIcon, List, LayoutGrid, GalleryVertical, ImageIcon, ArrowUpDown, CheckSquare, Trash2, XCircle, FolderInput, Settings, BookmarkCheck, BookmarkX, ChevronLeft, ChevronRight, Eye, MousePointerClick, Pin, RotateCcw } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Plus, Upload, X, MoreVertical, BookmarkIcon, List, LayoutGrid, GalleryVertical, ImageIcon, ArrowUpDown, CheckSquare, Trash2, XCircle, FolderInput, Settings, BookmarkCheck, BookmarkX, ChevronLeft, ChevronRight, Eye, MousePointerClick, Pin, RotateCcw } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRevisitState, loadDemoData } from "@/lib/api";
 import { isDemoMode } from "@/demo/enabled";
 import { DemoInstallPrompt } from "@/components/DemoInstallPrompt";
-import { bookmarkFavicon } from "@/lib/media-url";
+
+// Dialogs only needed after user interaction load on demand, keeping markdown
+// rendering, the import wizard, cmdk and the drawer out of the initial bundle.
+const BookmarkDetail = lazy(() => import("@/components/BookmarkDetail").then((m) => ({ default: m.BookmarkDetail })));
+const ImportDialog = lazy(() => import("@/components/ImportDialog").then((m) => ({ default: m.ImportDialog })));
+const AIPalette = lazy(() => import("@/components/AIPalette").then((m) => ({ default: m.AIPalette })));
+const PreferencesDialog = lazy(() => import("@/components/PreferencesDialog").then((m) => ({ default: m.PreferencesDialog })));
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null;
+  if (!element || typeof element.tagName !== "string") return false;
+  return element.tagName === "INPUT" || element.tagName === "TEXTAREA" || element.tagName === "SELECT" || element.isContentEditable;
+}
+
+const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"]';
+
+/** True while a modal dialog, alert dialog, menu or listbox is open. */
+function hasOpenOverlay(): boolean {
+  return !!document.querySelector(OVERLAY_SELECTOR);
+}
+
+// Focusable controls that own their keys: a letter typed there is not a page shortcut.
+const INTERACTIVE_SELECTOR = [
+  "a[href]", "button", "input", "textarea", "select", "summary", "[contenteditable]:not([contenteditable='false'])",
+  "[role='button']", "[role='combobox']", "[role='checkbox']", "[role='switch']", "[role='radio']",
+  "[role='tab']", "[role='menuitem']", "[role='option']", "[role='slider']", "[role='spinbutton']",
+  "[role='textbox']", "[role='link']", "[role='gridcell']", "[role='treeitem']",
+].join(", ");
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (isEditableTarget(target)) return true;
+  return target instanceof Element && target !== document.body && !!target.closest(INTERACTIVE_SELECTOR);
+}
+
+/**
+ * Escape that already belongs to something else. Radix dismissable layers (dialogs,
+ * drawers, menus, selects, popovers) call preventDefault on the Escape they consume,
+ * and fields use Escape to cancel an edit, so neither may also clear the selection.
+ */
+function isEscapeHandledElsewhere(e: KeyboardEvent): boolean {
+  if (e.defaultPrevented || isEditableTarget(e.target)) return true;
+  if (e.target instanceof Element && e.target.closest(OVERLAY_SELECTOR)) return true;
+  return hasOpenOverlay();
+}
 
 const Index = () => {
   const store = useBookmarks();
@@ -71,6 +110,11 @@ const Index = () => {
   const [refineOpen, setRefineOpen] = useState(false);
   const lastPageSelectionKey = useRef(store.pageSelectionKey);
   const routeTagFilterActive = useRef(false);
+  const routeLaterFilterActive = useRef(false);
+  // Lazy dialogs mount on first use so their chunks are not fetched up front.
+  const [importMounted, setImportMounted] = useState(false);
+  const [paletteMounted, setPaletteMounted] = useState(false);
+  const [prefsMounted, setPrefsMounted] = useState(false);
   const { showButtonLabels, viewMode, galleryImagesOnly, updatePreferences } = usePreferences();
   const appLock = useAppLock();
   const { aiEnabled, isLoading: settingsLoading } = useSettings();
@@ -78,7 +122,7 @@ const Index = () => {
   const requestedTag = searchParams.get("tag");
   const requestedLater = searchParams.get("later") === "1";
   const { data: revisitState } = useQuery({
-    queryKey: ["revisit"], queryFn: getRevisitState, enabled: !isDemoMode && !appLock.locked,
+    queryKey: ["revisit"], queryFn: getRevisitState, enabled: !isDemoMode,
   });
   const { addBookmark, setSelectedTag, setReadLaterOnly, readLaterOnly } = store;
 
@@ -87,8 +131,9 @@ const Index = () => {
     if (!open) setSharePrefill(null);
   }, []);
 
+  // AppLockProvider unmounts the routes while locked, so the page only runs unlocked.
   useShareLink({
-    enabled: !appLock.locked,
+    enabled: true,
     onAdd: (prefill) => {
       if (isDemoMode) {
         setInstallPromptOpen(true);
@@ -110,18 +155,28 @@ const Index = () => {
   }, []);
 
   const setLaterFilter = (enabled: boolean) => {
-    setReadLaterOnly(enabled);
     if (!enabled && requestedLater) {
+      routeLaterFilterActive.current = false;
       setSearchParams((current) => {
         const next = new URLSearchParams(current);
         next.delete("later");
         return next;
       }, { replace: true });
     }
+    setReadLaterOnly(enabled);
   };
 
+  // ?later=1 (Revisit's "Browse all") applies Later for this visit only, like ?tag=.
   useEffect(() => {
-    if (requestedLater) setReadLaterOnly(true);
+    if (requestedLater) {
+      routeLaterFilterActive.current = true;
+      setReadLaterOnly(true, { persist: false });
+      return;
+    }
+    if (routeLaterFilterActive.current) {
+      routeLaterFilterActive.current = false;
+      setReadLaterOnly(false, { persist: false });
+    }
   }, [requestedLater, setReadLaterOnly]);
 
   useEffect(() => {
@@ -147,16 +202,22 @@ const Index = () => {
   // Keyboard shortcuts
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "n") {
+      // Browsers reserve Cmd/Ctrl+N in normal tabs, so plain "n" (outside fields and
+      // dialogs) is the primary shortcut; Cmd/Ctrl+N still works where delivered.
+      const plainN = e.key === "n" && !e.metaKey && !e.ctrlKey && !e.altKey
+        && !isInteractiveTarget(e.target) && !hasOpenOverlay();
+      if (plainN || ((e.metaKey || e.ctrlKey) && e.key === "n")) {
         e.preventDefault();
         if (isDemoMode) setInstallPromptOpen(true);
         else setAddOpen(true);
       }
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
+        setPaletteMounted(true);
         setPaletteOpen(true);
       }
-      if (e.key === "Escape" && selectionMode) {
+      // Escape that closed a dialog, menu or select must not also drop the selection.
+      if (e.key === "Escape" && selectionMode && !isEscapeHandledElsewhere(e)) {
         exitSelectionMode();
       }
     };
@@ -200,17 +261,18 @@ const Index = () => {
     return () => window.removeEventListener("paste", handler);
   }, [addBookmark]);
 
-  const handleDelete = (id: string) => {
-    const deleted = store.filteredBookmarks.find((b) => b.id === id)
-      ?? store.bookmarks.find((b) => b.id === id);
-    void store.deleteBookmark(id)
+  const { filteredBookmarks: visibleBookmarks, bookmarks: loadedBookmarks, deleteBookmark, restoreBookmark } = store;
+  const handleDelete = useCallback((id: string) => {
+    const deleted = visibleBookmarks.find((b) => b.id === id)
+      ?? loadedBookmarks.find((b) => b.id === id);
+    void deleteBookmark(id)
       .then(() => {
         if (deleted) {
           toast({
             title: "Bookmark deleted",
             description: deleted.title,
             action: (
-              <ToastAction altText="Undo delete" onClick={() => void store.restoreBookmark(deleted.id)}>
+              <ToastAction altText="Undo delete" onClick={() => void restoreBookmark(deleted.id)}>
                 Undo
               </ToastAction>
             ),
@@ -224,7 +286,7 @@ const Index = () => {
           variant: "destructive",
         });
       });
-  };
+  }, [visibleBookmarks, loadedBookmarks, deleteBookmark, restoreBookmark]);
 
   const toggleSelect = useCallback((id: string) => {
     setSelectedIds((prev) => {
@@ -252,7 +314,7 @@ const Index = () => {
       (id) => store.filteredBookmarks.find((b) => b.id === id) ?? store.bookmarks.find((b) => b.id === id) ?? null
     );
 
-    void Promise.allSettled(ids.map((id) => store.deleteBookmark(id))).then((results) => {
+    void store.runBatch(() => Promise.allSettled(ids.map((id) => store.deleteBookmark(id)))).then((results) => {
       const succeeded = results.flatMap((result, index) => {
         if (result.status !== "fulfilled") return [];
         const bookmark = deletedBookmarks[index];
@@ -280,7 +342,7 @@ const Index = () => {
         action: (
           <ToastAction
             altText="Undo delete"
-            onClick={() => succeeded.forEach((b) => void store.restoreBookmark(b.id))}
+            onClick={() => void store.runBatch(() => Promise.allSettled(succeeded.map((b) => store.restoreBookmark(b.id))))}
           >
             Undo
           </ToastAction>
@@ -293,32 +355,49 @@ const Index = () => {
 
   const handleBulkMoveCategory = useCallback((categoryId: string) => {
     const category = store.categories.find((c) => c.id === categoryId);
-    selectedIds.forEach((id) => {
-      store.updateBookmarkCategory(id, categoryId);
+    const name = category?.name ?? categoryId;
+    const ids = [...selectedIds];
+    void store.runBatch(() => Promise.allSettled(ids.map((id) => store.setBookmarkCategory(id, categoryId)))).then((results) => {
+      const failed = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+      const moved = ids.length - failed.length;
+      if (moved === 0) {
+        const reason = failed[0]?.reason;
+        toast({
+          title: "Could not move bookmarks",
+          description: reason instanceof Error ? reason.message : "Unknown error",
+          variant: "destructive",
+        });
+        return;
+      }
+      toast({
+        title: failed.length > 0
+          ? `Moved ${moved} of ${ids.length} bookmarks to "${name}"`
+          : `Moved ${moved} bookmark${moved !== 1 ? "s" : ""} to "${name}"`,
+        description: failed.length > 0 ? `${failed.length} could not be moved` : undefined,
+        variant: failed.length > 0 ? "destructive" : undefined,
+      });
+      exitSelectionMode();
     });
-    toast({
-      title: `Moved ${selectedIds.size} bookmark${selectedIds.size !== 1 ? "s" : ""} to "${category?.name ?? categoryId}"`,
-    });
-    exitSelectionMode();
   }, [selectedIds, store, exitSelectionMode]);
 
   const handleBulkReadLater = useCallback((readLater: boolean) => {
     const ids = [...selectedIds];
-    void Promise.all(ids.map((id) => store.setReadLater(id, readLater)))
-      .then(() => {
-        toast({
-          title: readLater
-            ? `Added ${ids.length} bookmark${ids.length !== 1 ? "s" : ""} to Later`
-            : `Removed ${ids.length} bookmark${ids.length !== 1 ? "s" : ""} from Later`,
-        });
-        exitSelectionMode();
-      })
-      .catch(() => {
-        toast({
-          title: "Could not update Later",
-          variant: "destructive",
-        });
+    void store.runBatch(() => Promise.allSettled(ids.map((id) => store.setReadLater(id, readLater)))).then((results) => {
+      const failed = results.filter((result) => result.status === "rejected").length;
+      const done = ids.length - failed;
+      if (done === 0) {
+        toast({ title: "Could not update Later", variant: "destructive" });
+        return;
+      }
+      toast({
+        title: readLater
+          ? `Added ${done} bookmark${done !== 1 ? "s" : ""} to Later`
+          : `Removed ${done} bookmark${done !== 1 ? "s" : ""} from Later`,
+        description: failed > 0 ? `${failed} could not be updated` : undefined,
+        variant: failed > 0 ? "destructive" : undefined,
       });
+      exitSelectionMode();
+    });
   }, [selectedIds, store, exitSelectionMode]);
 
   const handleResetLibraryViewPreferences = useCallback(() => {
@@ -328,6 +407,20 @@ const Index = () => {
   }, [store, updatePreferences]);
 
   const nextViewMode = viewMode === "list" ? "grid" : viewMode === "grid" ? "gallery" : "list";
+
+  const openImport = useCallback(() => {
+    if (isDemoMode) {
+      setInstallPromptOpen(true);
+      return;
+    }
+    setImportMounted(true);
+    setImportOpen(true);
+  }, []);
+
+  const openPreferences = useCallback(() => {
+    setPrefsMounted(true);
+    setPrefsOpen(true);
+  }, []);
 
   const handleOpenDetail = useCallback((bookmark: Bookmark) => {
     setSelectedBookmark(bookmark);
@@ -341,30 +434,8 @@ const Index = () => {
   }, [selectedBookmark, store.bookmarks]);
 
   const handlePaletteSelectBookmark = useCallback((bm: ApiBookmark) => {
-    const uiBm: Bookmark = {
-      id: bm.id,
-      url: bm.url,
-      title: bm.title ?? bm.url,
-      rawTitle: bm.title,
-      summary: bm.description ?? "",
-      domain: bm.domain,
-      favicon: bookmarkFavicon(bm.favicon_url, bm.domain),
-      tags: bm.tags,
-      category: "Uncategorized",
-      category_id: bm.category_id,
-      status: bm.status,
-      savedAt: bm.created_at,
-      updatedAt: bm.updated_at,
-      is_pinned: bm.is_pinned,
-      is_archived: bm.is_archived,
-      read_later: bm.read_later,
-      read_at: bm.read_at,
-      opened_count: bm.opened_count,
-      last_opened_at: bm.last_opened_at,
-      notes: bm.notes,
-    };
-    handleOpenDetail(uiBm);
-  }, [handleOpenDetail]);
+    handleOpenDetail(apiBookmarkToUI(bm, store.categories));
+  }, [handleOpenDetail, store.categories]);
 
   const relatedBookmarks = useRelatedBookmarks(selectedBookmark?.id);
 
@@ -373,7 +444,19 @@ const Index = () => {
     store.selectedDomain && { label: store.selectedDomain, clear: () => store.setSelectedDomain(null) },
     ...(store.selectedTags ?? (store.selectedTag ? [store.selectedTag] : [])).map((tag) => ({
       label: `#${tag}`,
-      clear: () => (store.toggleTag ? store.toggleTag(tag) : store.setSelectedTag(null)),
+      clear: () => {
+        // A tag applied from ?tag= must leave the URL too, or a reload re-applies it.
+        if (routeTagFilterActive.current && requestedTag?.trim() === tag) {
+          routeTagFilterActive.current = false;
+          setSearchParams((current) => {
+            const next = new URLSearchParams(current);
+            next.delete("tag");
+            return next;
+          }, { replace: true });
+        }
+        if (store.toggleTag) store.toggleTag(tag);
+        else store.setSelectedTag(null);
+      },
     })),
     store.readLaterOnly && { label: "Later", clear: () => setLaterFilter(false) },
     store.readStateFilter !== "all" && {
@@ -421,10 +504,6 @@ const Index = () => {
     !!store.dateRange.to;
   const hasCustomLibraryView = store.hasCustomLibraryPreferences || viewMode !== "list" || galleryImagesOnly;
 
-  if (appLock.locked) {
-    return <LockScreen onUnlock={appLock.unlock} />;
-  }
-
   return (
     <SidebarProvider>
       <div className="min-h-screen flex w-full">
@@ -433,7 +512,9 @@ const Index = () => {
           categoriesLoading={store.categoriesLoading}
           categoriesError={store.categoriesError}
           tags={store.tags}
+          tagsTotal={store.tagsTotal}
           domains={store.domains}
+          domainsTotal={store.domainsTotal}
           selectedCategory={store.selectedCategory}
           selectedCategoryId={store.selectedCategoryId}
           selectedTag={store.selectedTag}
@@ -479,8 +560,7 @@ const Index = () => {
                   category_id: store.selectedCategoryId ?? undefined,
                   category: store.selectedCategory ?? undefined,
                   domain: store.selectedDomain ?? undefined,
-                  date_from: store.dateRange.from?.toISOString().slice(0, 10),
-                  date_to: store.dateRange.to?.toISOString().slice(0, 10),
+                  ...store.dateFilterParams,
                   read_later: store.readLaterOnly ? true : undefined,
                   ...store.libraryParityFilterParams,
                 }}
@@ -488,7 +568,7 @@ const Index = () => {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => isDemoMode ? setInstallPromptOpen(true) : setImportOpen(true)}
+                onClick={openImport}
                 className="hidden sm:flex"
                 aria-label={isDemoMode ? "Import requires installing Grimoire" : "Import bookmarks"}
               >
@@ -503,9 +583,29 @@ const Index = () => {
                 <Plus className="h-3.5 w-3.5" />
                 {showButtonLabels && <span className="ml-1.5 hidden sm:inline">Add</span>}
               </Button>
-              <Button variant="ghost" size="icon" className="hidden h-8 w-8 sm:inline-flex" onClick={() => setPrefsOpen(true)}>
+              <Button variant="ghost" size="icon" className="hidden h-8 w-8 sm:inline-flex" aria-label="Preferences" onClick={openPreferences}>
                 <Settings className="h-4 w-4" />
               </Button>
+              {/* Narrow screens: Import and Preferences (incl. App Lock) live in this menu.
+                  Non-modal: its items open modal dialogs, and a modal menu closing while a
+                  dialog opens can leave pointer-events:none stuck on <body>. */}
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" className="h-8 w-8 sm:hidden" aria-label="More actions">
+                    <MoreVertical className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={openImport}>
+                    <Upload className="mr-2 h-3.5 w-3.5" />
+                    Import bookmarks
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={openPreferences}>
+                    <Settings className="mr-2 h-3.5 w-3.5" />
+                    Preferences
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </header>
 
@@ -526,15 +626,18 @@ const Index = () => {
               <div className="flex flex-wrap items-center gap-2 mb-4">
                 <span className="text-xs text-muted-foreground">Filtering by:</span>
                 {activeFilters.map((f) => (
-                  <Badge
+                  <button
                     key={f.label}
-                    variant="secondary"
-                    className="text-xs font-mono cursor-pointer gap-1"
+                    type="button"
+                    aria-label={`Remove filter ${f.label}`}
+                    className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={f.clear}
                   >
-                    {f.label}
-                    <X className="h-3 w-3" />
-                  </Badge>
+                    <Badge variant="secondary" className="text-xs font-mono cursor-pointer gap-1">
+                      {f.label}
+                      <X className="h-3 w-3" />
+                    </Badge>
+                  </button>
                 ))}
                 {(store.selectedTags?.length ?? 0) > 1 && store.setTagMatch && (
                   <Button
@@ -776,8 +879,14 @@ const Index = () => {
                 Loading bookmarks...
               </div>
             ) : store.isError ? (
-              <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-4 text-sm text-destructive">
-                Bookmarks unavailable
+              <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-4 text-sm text-destructive">
+                <span>Bookmarks unavailable</span>
+                {store.canGoPreviousPage && (
+                  <Button variant="outline" size="sm" className="h-8 text-xs" onClick={store.goToPreviousPage}>
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    Previous page
+                  </Button>
+                )}
               </div>
             ) : isRecoveringPage ? (
               <div className="rounded-lg border px-4 py-12 text-center text-sm text-muted-foreground">
@@ -824,7 +933,7 @@ const Index = () => {
                     selectionMode={selectionMode}
                     selected={selectedIds.has(bookmark.id)}
                     onToggleSelect={toggleSelect}
-                    searchQuery={store.searchQuery}
+                    searchQuery={store.debouncedSearchQuery}
                     compact={viewMode === "list"}
                   />
                 ))}
@@ -848,7 +957,7 @@ const Index = () => {
                     <Plus className="h-4 w-4 mr-2" />
                     Add your first bookmark
                   </Button>
-                  <Button variant="outline" onClick={() => isDemoMode ? setInstallPromptOpen(true) : setImportOpen(true)}>
+                  <Button variant="outline" onClick={openImport}>
                     <Upload className="h-4 w-4 mr-2" />
                     Import from browser
                   </Button>
@@ -894,7 +1003,7 @@ const Index = () => {
                     <Plus className="h-3.5 w-3.5 mr-1.5" />
                     Add Bookmark
                   </Button>
-                  <Button variant="outline" size="sm" onClick={() => isDemoMode ? setInstallPromptOpen(true) : setImportOpen(true)}>
+                  <Button variant="outline" size="sm" onClick={openImport}>
                     <Upload className="h-3.5 w-3.5 mr-1.5" />
                     Import
                   </Button>
@@ -979,58 +1088,75 @@ const Index = () => {
         onAdd={store.addBookmark}
         prefill={sharePrefill}
       />}
-      {!isDemoMode && <ImportDialog
-        open={importOpen}
-        onOpenChange={setImportOpen}
-        onImport={store.importBookmarks}
-      />}
+      {!isDemoMode && importMounted && (
+        <Suspense fallback={null}>
+          <ImportDialog
+            open={importOpen}
+            onOpenChange={setImportOpen}
+            onImport={store.importBookmarks}
+          />
+        </Suspense>
+      )}
       {isDemoMode && <DemoInstallPrompt
         open={installPromptOpen}
         onOpenChange={setInstallPromptOpen}
         action="Add or import bookmarks"
       />}
       <KeyboardShortcuts />
-      <AIPalette
-        open={paletteOpen}
-        onOpenChange={setPaletteOpen}
-        onSelectBookmark={handlePaletteSelectBookmark}
-        onAddBookmark={() => isDemoMode ? setInstallPromptOpen(true) : setAddOpen(true)}
-      />
-      <BookmarkDetail
-        bookmark={selectedBookmark}
-        open={detailOpen}
-        onOpenChange={setDetailOpen}
-        onUpdateTags={store.updateBookmarkTags}
-        onUpdateCategory={store.updateBookmarkCategory}
-        onUpdateField={store.updateBookmarkField}
-        onUpdateNotes={store.updateBookmarkNotes}
-        onPin={store.pinBookmark}
-        onUnpin={store.unpinBookmark}
-        onReadLater={store.markReadLater}
-        onClearReadLater={store.clearReadLater}
-        onArchive={(id, callbacks) => store.archiveBookmark(id, {
-          onSuccess: () => { setDetailOpen(false); callbacks.onSuccess(); },
-          onError: callbacks.onError,
-        })}
-        onMarkRead={store.markAsRead}
-        onMarkUnread={store.markAsUnread}
-        relatedBookmarks={relatedBookmarks}
-        onSelectRelated={handleOpenDetail}
-      />
-      <PreferencesDialog
-        open={prefsOpen}
-        onOpenChange={setPrefsOpen}
-        showButtonLabels={showButtonLabels}
-        viewMode={viewMode}
-        onUpdate={updatePreferences}
-        hasPassword={appLock.hasPassword}
-        autoLockMinutes={appLock.autoLockMinutes}
-        onSetPassword={appLock.setPassword}
-        onChangePassword={appLock.changePassword}
-        onRemovePassword={appLock.removePassword}
-        onSetAutoLockMinutes={appLock.setAutoLockMinutes}
-        onLockNow={appLock.lockNow}
-      />
+      {paletteMounted && (
+        <Suspense fallback={null}>
+          <AIPalette
+            open={paletteOpen}
+            onOpenChange={setPaletteOpen}
+            onSelectBookmark={handlePaletteSelectBookmark}
+            onAddBookmark={() => isDemoMode ? setInstallPromptOpen(true) : setAddOpen(true)}
+          />
+        </Suspense>
+      )}
+      {selectedBookmark && (
+        <Suspense fallback={null}>
+          <BookmarkDetail
+            bookmark={selectedBookmark}
+            open={detailOpen}
+            onOpenChange={setDetailOpen}
+            onUpdateTags={store.updateBookmarkTags}
+            onUpdateCategory={store.updateBookmarkCategory}
+            onUpdateField={store.updateBookmarkField}
+            onUpdateNotes={store.updateBookmarkNotes}
+            onPin={store.pinBookmark}
+            onUnpin={store.unpinBookmark}
+            onReadLater={store.markReadLater}
+            onClearReadLater={store.clearReadLater}
+            onArchive={(id, callbacks) => store.archiveBookmark(id, {
+              onSuccess: () => { setDetailOpen(false); callbacks.onSuccess(); },
+              onError: callbacks.onError,
+            })}
+            onMarkRead={store.markAsRead}
+            onMarkUnread={store.markAsUnread}
+            relatedBookmarks={relatedBookmarks}
+            onSelectRelated={handleOpenDetail}
+            categories={store.categories}
+          />
+        </Suspense>
+      )}
+      {prefsMounted && (
+        <Suspense fallback={null}>
+          <PreferencesDialog
+            open={prefsOpen}
+            onOpenChange={setPrefsOpen}
+            showButtonLabels={showButtonLabels}
+            viewMode={viewMode}
+            onUpdate={updatePreferences}
+            hasPassword={appLock.hasPassword}
+            autoLockMinutes={appLock.autoLockMinutes}
+            onSetPassword={appLock.setPassword}
+            onChangePassword={appLock.changePassword}
+            onRemovePassword={appLock.removePassword}
+            onSetAutoLockMinutes={appLock.setAutoLockMinutes}
+            onLockNow={appLock.lockNow}
+          />
+        </Suspense>
+      )}
     </SidebarProvider>
   );
 };

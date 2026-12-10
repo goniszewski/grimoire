@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Hash, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { createTag, deleteTag, listTags, updateTag, type ApiTag } from "@/lib/api";
-import { bookmarkKeys } from "@/hooks/use-bookmarks";
+import { bookmarkKeys, replaceStoredLibraryTag } from "@/hooks/use-bookmarks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -60,6 +60,9 @@ const Tags = () => {
     queryClient.invalidateQueries({ queryKey: bookmarkKeys.archive });
     queryClient.invalidateQueries({ queryKey: bookmarkKeys.trash });
     queryClient.invalidateQueries({ queryKey: ["search"] });
+    // Sidebar tag list and counts, and any open bookmark detail showing the tag.
+    queryClient.invalidateQueries({ queryKey: [...bookmarkKeys.all, "aggregates"] });
+    queryClient.invalidateQueries({ queryKey: ["bookmark-detail"] });
   }
 
   const createMutation = useMutation({
@@ -83,6 +86,7 @@ const Tags = () => {
     mutationFn: (id: string) => deleteTag(id),
     onSuccess: () => {
       const deletedName = deleteTarget?.name;
+      if (deletedName) replaceStoredLibraryTag(deletedName, null);
       invalidateTagAffectedQueries();
       setDeleteTarget(null);
       if (deletedName) toast({ title: "Tag deleted", description: `#${deletedName}` });
@@ -97,11 +101,13 @@ const Tags = () => {
   });
 
   const renameMutation = useMutation({
-    mutationFn: async ({ id, name, description }: { id: string; name: string; description: string | null }) => {
+    mutationFn: async ({ id, name, description }: { id: string; name: string; description: string | null; previousName?: string }) => {
       const response = await updateTag(id, { name, description });
       return response.data;
     },
-    onSuccess: (response) => {
+    onSuccess: (response, { previousName }) => {
+      // Keep a saved library tag filter pointing at the renamed tag.
+      if (previousName) replaceStoredLibraryTag(previousName, response.name);
       applyRenamedTagToCache(queryClient, response);
       invalidateTagAffectedQueries();
       setRenameTarget(null);
@@ -327,7 +333,7 @@ const Tags = () => {
         onSubmit={({ name, description }) => {
           if (!renameTarget) return;
           setRenameError(null);
-          renameMutation.mutate({ id: renameTarget.id, name, description });
+          renameMutation.mutate({ id: renameTarget.id, name, description, previousName: renameTarget.name });
         }}
       />
 

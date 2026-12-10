@@ -505,7 +505,7 @@ describe("ImportDialog", () => {
         trashed: "skip",
       }, undefined);
     });
-    expect(api.subscribeToImportProgress).toHaveBeenCalledWith("import-1", expect.any(Function));
+    expect(api.subscribeToImportProgress).toHaveBeenCalledWith("import-1", expect.any(Function), expect.any(Function));
     expect(await screen.findByText("Import complete")).toBeInTheDocument();
     expect(screen.getByText("1 created, 1 merged, 2 skipped, 1 failed")).toBeInTheDocument();
     expect(screen.getByText("Result report")).toBeInTheDocument();
@@ -565,5 +565,184 @@ describe("ImportDialog", () => {
 
     expect(await screen.findByText("Drop your bookmark file here")).toBeInTheDocument();
     expect(screen.queryByText("Import Preview")).not.toBeInTheDocument();
+  });
+  it("opens the file picker from a keyboard-focusable control", async () => {
+    render(<ImportDialog open onOpenChange={vi.fn()} onImport={vi.fn()} />);
+    const trigger = screen.getByRole("button", { name: /drop your bookmark file here/i });
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const clickSpy = vi.spyOn(input, "click");
+
+    trigger.focus();
+    expect(trigger).toHaveFocus();
+    fireEvent.click(trigger);
+    expect(clickSpy).toHaveBeenCalled();
+  });
+
+  it("does not re-run the preview or unmount the footer when an unchanged mapping field blurs", async () => {
+    mockResolved(api.importBookmarksFile, {
+      data: {
+        importId: "import-1",
+        total: 1,
+        folders: 0,
+        warnings: 0,
+        duplicatePolicy: { active: "skip", archived: "skip", trashed: "skip" },
+        remapping: { folders: [], tags: [] },
+        progressUrl: "/import/import-1/progress",
+      },
+    });
+    (api.subscribeToImportProgress as unknown as { mockImplementation: (fn: unknown) => void }).mockImplementation(
+      () => vi.fn()
+    );
+    render(<ImportDialog open onOpenChange={vi.fn()} onImport={vi.fn()} />);
+    uploadFile();
+    await screen.findByText("Import Preview");
+    expect(api.previewImportBookmarksFile).toHaveBeenCalledTimes(1);
+
+    const tagInput = screen.getByLabelText("Target tag name for ai");
+    const importButton = screen.getByRole("button", { name: "Import 1 item" });
+    fireEvent.focus(tagInput);
+    fireEvent.blur(tagInput);
+    expect(importButton).toBeEnabled();
+    fireEvent.click(importButton);
+
+    await waitFor(() => expect(api.importBookmarksFile).toHaveBeenCalledTimes(1));
+    expect(api.previewImportBookmarksFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the previous preview mounted while a changed mapping is re-previewed", async () => {
+    const pendingPreview = deferred<{ data: ImportPreview }>();
+    render(<ImportDialog open onOpenChange={vi.fn()} onImport={vi.fn()} />);
+    uploadFile();
+    await screen.findByText("Import Preview");
+    (api.previewImportBookmarksFile as unknown as { mockReturnValueOnce: (value: unknown) => void }).mockReturnValueOnce(
+      pendingPreview.promise
+    );
+
+    const tagInput = screen.getByLabelText("Target tag name for ai");
+    fireEvent.change(tagInput, { target: { value: "ml" } });
+    fireEvent.blur(tagInput);
+
+    await waitFor(() => expect(api.previewImportBookmarksFile).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("Import Preview")).toBeInTheDocument();
+    expect(screen.getByText("Updating preview...")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Import 1 item" })).toBeDisabled();
+
+    await act(async () => {
+      pendingPreview.resolve({ data: mockPreview() });
+      await pendingPreview.promise;
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Import 1 item" })).toBeEnabled());
+  });
+
+  it("leaves processing and refreshes the library when the progress stream drops", async () => {
+    mockResolved(api.importBookmarksFile, {
+      data: {
+        importId: "import-1",
+        total: 1,
+        folders: 0,
+        warnings: 0,
+        duplicatePolicy: { active: "skip", archived: "skip", trashed: "skip" },
+        remapping: { folders: [], tags: [] },
+        progressUrl: "/import/import-1/progress",
+      },
+    });
+    let dropStream: (() => void) | undefined;
+    (api.subscribeToImportProgress as unknown as { mockImplementation: (fn: unknown) => void }).mockImplementation(
+      (_id: string, _onProgress: unknown, onError: () => void) => {
+        dropStream = onError;
+        return vi.fn();
+      }
+    );
+    const onImport = vi.fn();
+    render(<ImportDialog open onOpenChange={vi.fn()} onImport={onImport} />);
+    uploadFile();
+    await screen.findByText("Import Preview");
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 item" }));
+    await waitFor(() => expect(dropStream).toBeDefined());
+
+    act(() => dropStream?.());
+
+    expect(await screen.findByText("Import progress unavailable")).toBeInTheDocument();
+    expect(onImport).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes the library when an import closed mid-processing finishes, not on close", async () => {
+    mockResolved(api.importBookmarksFile, {
+      data: {
+        importId: "import-1",
+        total: 1,
+        folders: 0,
+        warnings: 0,
+        duplicatePolicy: { active: "skip", archived: "skip", trashed: "skip" },
+        remapping: { folders: [], tags: [] },
+        progressUrl: "/import/import-1/progress",
+      },
+    });
+    const subscriptions: Array<{ onProgress: (state: Record<string, unknown>) => void; unsubscribe: ReturnType<typeof vi.fn> }> = [];
+    (api.subscribeToImportProgress as unknown as { mockImplementation: (fn: unknown) => void }).mockImplementation(
+      (_id: string, onProgress: (state: Record<string, unknown>) => void) => {
+        const unsubscribe = vi.fn();
+        subscriptions.push({ onProgress, unsubscribe });
+        return unsubscribe;
+      }
+    );
+    const onImport = vi.fn();
+    render(<ImportDialog open onOpenChange={vi.fn()} onImport={onImport} />);
+    uploadFile();
+    await screen.findByText("Import Preview");
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 item" }));
+    expect(await screen.findByText("Queuing selected import actions...")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /close/i }));
+
+    expect(subscriptions[0].unsubscribe).toHaveBeenCalled();
+    expect(onImport).not.toHaveBeenCalled();
+    expect(subscriptions).toHaveLength(2);
+
+    const progress = { queued: 0, skipped: 0, merged: 0, restored: 0, failed: 0, total: 1, done: false, error: null };
+    act(() => subscriptions[1].onProgress(progress));
+    expect(onImport).not.toHaveBeenCalled();
+    act(() => subscriptions[1].onProgress({ ...progress, queued: 1, done: true }));
+    expect(onImport).toHaveBeenCalledTimes(1);
+    expect(subscriptions[1].unsubscribe).toHaveBeenCalled();
+  });
+
+  it("waits for an import whose upload finished after the dialog closed", async () => {
+    let resolveUpload: (value: unknown) => void = () => undefined;
+    (api.importBookmarksFile as unknown as { mockImplementation: (fn: unknown) => void }).mockImplementation(
+      () => new Promise((resolve) => { resolveUpload = resolve; })
+    );
+    let dropStream: (() => void) | undefined;
+    (api.subscribeToImportProgress as unknown as { mockImplementation: (fn: unknown) => void }).mockImplementation(
+      (_id: string, _onProgress: unknown, onError: () => void) => {
+        dropStream = onError;
+        return vi.fn();
+      }
+    );
+    const onImport = vi.fn();
+    render(<ImportDialog open onOpenChange={vi.fn()} onImport={onImport} />);
+    uploadFile();
+    await screen.findByText("Import Preview");
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 item" }));
+    fireEvent.click(screen.getByRole("button", { name: /close/i }));
+
+    await act(async () => {
+      resolveUpload({
+        data: {
+          importId: "import-1",
+          total: 1,
+          folders: 0,
+          warnings: 0,
+          duplicatePolicy: { active: "skip", archived: "skip", trashed: "skip" },
+          remapping: { folders: [], tags: [] },
+          progressUrl: "/import/import-1/progress",
+        },
+      });
+    });
+    expect(onImport).not.toHaveBeenCalled();
+    expect(dropStream).toBeDefined();
+    // The finished import's stream is gone (404): that also counts as finished.
+    act(() => dropStream?.());
+    expect(onImport).toHaveBeenCalledTimes(1);
   });
 });

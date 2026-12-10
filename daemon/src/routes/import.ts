@@ -684,12 +684,30 @@ function buildImportRemapping(
   };
 }
 
-function mappedTagsForSource(tags: string[], remapping: ImportRemappingDecision): string[] {
-  const bySource = new Map(remapping.tags.map((mapping) => [mapping.sourceTag, mapping]));
+interface RemappingLookup {
+  folders: Map<string, ImportFolderMappingDecision>;
+  tags: Map<string, ImportTagMappingDecision>;
+}
+
+/** Index remapping decisions once so per-row lookups are O(1). First entry wins, like Array.find. */
+function buildRemappingLookup(remapping: ImportRemappingDecision): RemappingLookup {
+  const folders = new Map<string, ImportFolderMappingDecision>();
+  for (const mapping of remapping.folders) {
+    const key = folderKey(mapping.sourcePath);
+    if (!folders.has(key)) folders.set(key, mapping);
+  }
+  const tags = new Map<string, ImportTagMappingDecision>();
+  for (const mapping of remapping.tags) {
+    if (!tags.has(mapping.sourceTag)) tags.set(mapping.sourceTag, mapping);
+  }
+  return { folders, tags };
+}
+
+function mappedTagsForSource(tags: string[], lookup: RemappingLookup): string[] {
   const targetTags = new Set<string>();
 
   for (const tag of tags) {
-    const decision = bySource.get(tagKey(tag));
+    const decision = lookup.tags.get(tagKey(tag));
     if (!decision || decision.action === "skipped" || !decision.targetName) continue;
     targetTags.add(decision.targetName);
   }
@@ -699,11 +717,10 @@ function mappedTagsForSource(tags: string[], remapping: ImportRemappingDecision)
 
 function categoryMappingForSource(
   folders: string[],
-  remapping: ImportRemappingDecision
+  lookup: RemappingLookup
 ): ImportFolderMappingDecision | null {
   if (folders.length === 0) return null;
-  const key = folderKey(folders);
-  return remapping.folders.find((mapping) => folderKey(mapping.sourcePath) === key) ?? null;
+  return lookup.folders.get(folderKey(folders)) ?? null;
 }
 
 function analyzeImport(
@@ -716,6 +733,7 @@ function analyzeImport(
     repo.findByUrls(parsed.bookmarks.map((bookmark) => bookmark.url)).map((row) => [row.url, row])
   );
   const seenNewUrls = new Set<string>();
+  const lookup = buildRemappingLookup(remapping);
   const rows: ImportPreviewRow[] = [];
   const summary: ImportPreviewSummary = {
     totalRows: parsed.bookmarks.length + parsed.skipped.length,
@@ -734,8 +752,8 @@ function analyzeImport(
 
   for (const bookmark of parsed.bookmarks) {
     const existing = existingByUrl.get(bookmark.url);
-    const categoryMapping = categoryMappingForSource(bookmark.folders, remapping);
-    const targetTags = mappedTagsForSource(bookmark.tags, remapping);
+    const categoryMapping = categoryMappingForSource(bookmark.folders, lookup);
+    const targetTags = mappedTagsForSource(bookmark.tags, lookup);
     let classification: ImportRowClassification = "new";
     let action: ImportPreviewRow["action"] = "create";
     let existingState: ImportPreviewRow["existingState"] = null;
@@ -791,7 +809,7 @@ function analyzeImport(
 
   for (const skipped of parsed.skipped) {
     const classification = classifySkippedBookmark(skipped);
-    const categoryMapping = categoryMappingForSource(skipped.folders, remapping);
+    const categoryMapping = categoryMappingForSource(skipped.folders, lookup);
     if (classification === "private_url") summary.privateUrls++;
     else summary.invalidUrls++;
     summary.skipped++;
@@ -803,7 +821,7 @@ function analyzeImport(
       title: skipped.title,
       notes: null,
       tags: skipped.tags,
-      targetTags: mappedTagsForSource(skipped.tags, remapping),
+      targetTags: mappedTagsForSource(skipped.tags, lookup),
       folders: skipped.folders,
       targetCategoryId: categoryMapping?.targetCategoryId ?? null,
       targetCategoryPath: categoryMapping?.targetPath ?? [],

@@ -4,7 +4,7 @@
  * All external HTTP calls are intercepted by patching globalThis.fetch.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { fetchPage } from "../../pipeline/fetcher.js";
 import { mockFetch } from "../helpers/fetch.js";
 
@@ -342,5 +342,116 @@ describe("fetchPage", () => {
     const result = await fetchPage("https://example.com/doc.pdf");
     expect(result.bytes).toBeDefined();
     expect(result.html).toBe("");
+  });
+  // ── Body deadline / PDF detection / chunk assembly ──────────────────────
+
+  it("times out a response whose body stalls after the headers", async () => {
+    // Shrink only the 20 s request deadline so the test stays fast.
+    const realSetTimeout = globalThis.setTimeout;
+    const timeoutSpy = spyOn(globalThis, "setTimeout").mockImplementation(((
+      fn: () => void,
+      ms?: number
+    ) => realSetTimeout(fn, ms === 20_000 ? 20 : ms)) as typeof setTimeout);
+    globalThis.fetch = mockFetch(async () => {
+      const stalled = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("<html><body>partial"));
+          // never closes
+        },
+      });
+      return withUrl(
+        new Response(stalled, { headers: { "content-type": "text/html" } }),
+        "https://example.com/stall"
+      );
+    });
+    try {
+      await expect(fetchPage("https://example.com/stall")).rejects.toThrow(/abort/i);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
+  it("treats an HTML page at a .pdf path as HTML", async () => {
+    globalThis.fetch = mockFetch(async () =>
+      withUrl(
+        makeResponse({ contentType: "text/html; charset=utf-8", body: "<p>viewer</p>" }),
+        "https://github.com/o/r/blob/main/paper.pdf"
+      )
+    );
+    const result = await fetchPage("https://github.com/o/r/blob/main/paper.pdf");
+    expect(result.bytes).toBeUndefined();
+    expect(result.html).toBe("<p>viewer</p>");
+  });
+
+  it("accepts a .pdf served as octet-stream only when it has PDF magic bytes", async () => {
+    const pdfBytes = new TextEncoder().encode("%PDF-1.7 rest");
+    globalThis.fetch = mockFetch(async () =>
+      withUrl(
+        makeResponse({ contentType: "application/octet-stream", bytes: pdfBytes }),
+        "https://example.com/doc.pdf"
+      )
+    );
+    const pdf = await fetchPage("https://example.com/doc.pdf");
+    expect(pdf.bytes).toEqual(pdfBytes);
+
+    globalThis.fetch = mockFetch(async () =>
+      withUrl(
+        makeResponse({ contentType: "application/octet-stream", body: "not a pdf" }),
+        "https://example.com/fake.pdf"
+      )
+    );
+    await expect(fetchPage("https://example.com/fake.pdf")).rejects.toThrow(/content-type/i);
+  });
+
+  it("only treats exact PDF media types as PDF", async () => {
+    globalThis.fetch = mockFetch(async () =>
+      withUrl(
+        makeResponse({ contentType: "application/pdf-annotations+json", body: "{}" }),
+        "https://example.com/notes"
+      )
+    );
+    await expect(fetchPage("https://example.com/notes")).rejects.toThrow(/content-type/i);
+
+    const pdfBytes = new TextEncoder().encode("%PDF-1.7 rest");
+    globalThis.fetch = mockFetch(async () =>
+      withUrl(
+        makeResponse({ contentType: "Application/PDF; name=doc.pdf", bytes: pdfBytes }),
+        "https://example.com/doc"
+      )
+    );
+    const pdf = await fetchPage("https://example.com/doc");
+    expect(pdf.bytes).toEqual(pdfBytes);
+  });
+
+  it("assembles a multi-chunk body in order", async () => {
+    const parts = ["<html>", "<body>", "a".repeat(5000), "</body>", "</html>"];
+    globalThis.fetch = mockFetch(async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const part of parts) controller.enqueue(new TextEncoder().encode(part));
+          controller.close();
+        },
+      });
+      return withUrl(
+        new Response(stream, { headers: { "content-type": "text/html" } }),
+        "https://example.com/chunks"
+      );
+    });
+    const result = await fetchPage("https://example.com/chunks");
+    expect(result.html).toBe(parts.join(""));
+  });
+
+  it("does not echo query-string secrets in error messages", async () => {
+    globalThis.fetch = mockFetch(async () =>
+      withUrl(
+        new Response("nope", { status: 404, statusText: "Not Found" }),
+        "https://example.com/x?access_token=SECRET123"
+      )
+    );
+    const err = await fetchPage("https://example.com/x?access_token=SECRET123").catch(
+      (e: Error) => e
+    );
+    expect(String(err)).toContain("HTTP 404");
+    expect(String(err)).not.toContain("SECRET123");
   });
 });

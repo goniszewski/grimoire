@@ -4,6 +4,7 @@ import { randomUUID } from "crypto";
 import { JobQueue } from "../queue.js";
 import { BookmarkRepository } from "../db/bookmark-repository.js";
 import { SearchRepository } from "../db/search-repository.js";
+import { CategoryRepository } from "../db/category-repository.js";
 import { log } from "../logger.js";
 import {
   parsePublicHttpUrl,
@@ -55,6 +56,9 @@ function urlValidationDetail(raw: string): string {
   return publicUrlRejectionMessage(parsed.reason).replace(/^`url` /, "Invalid URL - ");
 }
 
+/** GET /trash returns at most this many rows per request. */
+const TRASH_PAGE_MAX = 500;
+
 function parseIntParam(val: string | null | undefined, fallback: number, min = 0): number {
   if (!val) return fallback;
   const n = parseInt(val, 10);
@@ -97,6 +101,7 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
   const router = new Hono();
   const repo = new BookmarkRepository(deps.db, { dataDir: deps.dataDir ?? Config.DATA_DIR });
   const searchRepo = new SearchRepository(deps.db);
+  const categoryRepo = new CategoryRepository(deps.db);
 
   // POST /bookmarks — ingest a URL
   router.post("/bookmarks", async (c) => {
@@ -129,9 +134,11 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
     if (!parsedUrl.ok) {
       return problem(c, 422, "Unprocessable Entity", urlValidationDetail(url));
     }
+    // Store and dedupe on the trimmed URL, matching /capture.
+    const normalizedUrl = parsedUrl.href;
 
     // Idempotency: return existing active (not archived, not trashed) bookmark if URL already saved
-    const existing = repo.findByUrl(url);
+    const existing = repo.findByUrl(normalizedUrl);
     if (existing) {
       if (existing.is_trashed) {
         // URL exists but is in trash — inserting would violate the UNIQUE constraint.
@@ -163,7 +170,7 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
     let bookmark;
     try {
       bookmark = deps.db.transaction(() => {
-        const created = repo.create(url, titleStr);
+        const created = repo.create(normalizedUrl, titleStr);
         if (read_later === 1 || notes !== undefined) {
           repo.update(created.id, {
             ...(read_later === 1 ? { read_later: 1 as const } : {}),
@@ -177,7 +184,7 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
       })();
     } catch (err) {
       // Concurrent create race: another request inserted the same URL first.
-      const raced = repo.findByUrl(url);
+      const raced = repo.findByUrl(normalizedUrl);
       if (raced) {
         if (raced.is_trashed) {
           return problem(c, 409, "Conflict",
@@ -201,7 +208,7 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
 
     log.info("Bookmark ingested", {
       bookmarkId: bookmark.id,
-      url: redactUrlForLog(url),
+      url: redactUrlForLog(normalizedUrl),
       jobId: job.id,
     });
 
@@ -256,6 +263,10 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
       return problem(c, 422, "Unprocessable Entity", parsedFilters.detail);
     }
 
+    // `limit` is the listing page size, which clients forward with the filters;
+    // only `list_limit` caps the tag and domain lists (unparseable: no cap).
+    const listLimit = parseIntParam(c.req.query("list_limit"), Number.NaN, 1);
+
     return ok(c, repo.aggregates({
       domain: c.req.query("domain") ?? undefined,
       category_id: c.req.query("category_id") ?? undefined,
@@ -263,7 +274,7 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
       date_from: c.req.query("date_from") ?? undefined,
       date_to: c.req.query("date_to") ?? undefined,
       ...parsedFilters.filters,
-    }));
+    }, { listLimit }));
   });
 
   // GET /bookmarks/:id — single bookmark with content
@@ -318,6 +329,9 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
     if ("category_id" in patch) {
       if (patch.category_id !== null && typeof patch.category_id !== "string") {
         return problem(c, 422, "Unprocessable Entity", "`category_id` must be a string or null");
+      }
+      if (typeof patch.category_id === "string" && !categoryRepo.findById(patch.category_id)) {
+        return problem(c, 422, "Unprocessable Entity", "Category not found");
       }
       allowed.category_id = patch.category_id as string | null;
     }
@@ -423,10 +437,21 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
     return c.body(null, 204);
   });
 
-  // GET /trash — list trashed bookmarks
+  // GET /trash — list trashed bookmarks (newest first) with the exact trash total
   router.get("/trash", (c) => {
-    const items = repo.listTrashed();
-    return ok(c, items);
+    const limit = Math.min(parseIntParam(c.req.query("limit"), TRASH_PAGE_MAX, 1), TRASH_PAGE_MAX);
+    const offset = parseIntParam(c.req.query("offset"), 0);
+    const total = repo.countTrashed();
+    const items = repo.listTrashed(limit, offset);
+    return c.json({
+      data: items,
+      pagination: {
+        total,
+        limit,
+        offset,
+        has_more: offset + items.length < total,
+      },
+    });
   });
 
   // GET /bookmarks/:id/related — semantically similar bookmarks

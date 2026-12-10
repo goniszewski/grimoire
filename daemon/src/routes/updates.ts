@@ -50,7 +50,11 @@ export function createUpdatesRoute(): Hono {
     }
 
     try {
-      const result = await checkForUpdates({ channel });
+      const result = await checkForUpdates({
+        channel,
+        // Private/loopback hosts are still rejected by resolveUpdateSource.
+        source: process.env.LITTLEIMP_UPDATE_SOURCE,
+      });
       return c.json({ data: result });
     } catch (err) {
       if (err instanceof UpdateCheckError) {

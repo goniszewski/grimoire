@@ -14,6 +14,7 @@
  */
 
 import { log } from "../logger.js";
+import { abortable } from "../lib/abortable.js";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
@@ -112,11 +113,9 @@ export async function chatCompletion(
         signal: controller.signal,
       });
 
-      clearTimeout(timer);
-
       // Rate-limit / server error → retryable
       if (res.status === 429 || res.status >= 500) {
-        const text = await res.text().catch(() => "");
+        const text = await abortable(controller.signal, res.text()).catch(() => "");
         lastErr = new LlmError(`HTTP ${res.status}: ${text.slice(0, 200)}`, true);
         log.warn("LLM request failed (retryable)", {
           attempt,
@@ -129,13 +128,13 @@ export async function chatCompletion(
 
       // Auth / bad request → not retryable
       if (!res.ok) {
-        const text = await res.text().catch(() => "");
+        const text = await abortable(controller.signal, res.text()).catch(() => "");
         throw new LlmError(`HTTP ${res.status}: ${text.slice(0, 200)}`, false);
       }
 
       let json: unknown;
       try {
-        json = await res.json();
+        json = await abortable(controller.signal, res.json());
       } catch {
         throw new LlmError("Failed to parse LLM response JSON", true);
       }
@@ -160,7 +159,6 @@ export async function chatCompletion(
 
       return trimmedContent;
     } catch (err) {
-      clearTimeout(timer);
 
       if (err instanceof LlmError) {
         if (!err.retryable) throw err;
@@ -174,6 +172,9 @@ export async function chatCompletion(
       lastErr = new LlmError(`Request timeout/network error: ${msg}`, true);
       log.warn("LLM request error (retryable)", { attempt, error: msg, model: config.model });
       if (attempt < MAX_ATTEMPTS) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+    } finally {
+      // Cleared only after the body is read: the deadline covers the whole response.
+      clearTimeout(timer);
     }
   }
 

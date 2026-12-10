@@ -188,22 +188,55 @@ export class CategoryRepository {
   /**
    * Delete a category. Bookmarks keep their rows; their category_id is set to
    * NULL by the ON DELETE SET NULL foreign key constraint. Children are
-   * reparented to the deleted category's parent.
+   * reparented to the deleted category's parent. A child whose name already
+   * exists at the destination level is renamed with a numeric suffix
+   * ("News (2)") so the unique (name, parent) index cannot reject the delete.
    */
   delete(id: string): boolean {
     const cat = this.findById(id);
     if (!cat) return false;
 
+    const destinationParentId = cat.parent_id ?? null;
+
     this.db.transaction(() => {
-      // Reparent direct children to the deleted node's parent
-      this.db.run(
-        "UPDATE categories SET parent_id = ? WHERE parent_id = ?",
-        [cat.parent_id ?? null, id]
-      );
+      const children = this.db
+        .query<{ id: string; name: string }, [string]>(
+          "SELECT id, name FROM categories WHERE parent_id = ? ORDER BY name, id"
+        )
+        .all(id);
+
+      for (const child of children) {
+        const name = this.uniqueNameAtLevel(child.name, destinationParentId, child.id);
+        this.db.run("UPDATE categories SET parent_id = ?, name = ? WHERE id = ?", [
+          destinationParentId,
+          name,
+          child.id,
+        ]);
+      }
       this.db.run("DELETE FROM categories WHERE id = ?", [id]);
     })();
 
     return true;
+  }
+
+  /**
+   * Returns `name` if no other category under `parentId` uses it (exact,
+   * binary match like idx_categories_name_parent), else the first free
+   * "name (n)" variant.
+   */
+  private uniqueNameAtLevel(name: string, parentId: string | null, excludeId: string): string {
+    const taken = (candidate: string): boolean =>
+      this.db
+        .query<{ id: string }, [string, string, string]>(
+          "SELECT id FROM categories WHERE name = ? AND COALESCE(parent_id, '') = ? AND id <> ? LIMIT 1"
+        )
+        .get(candidate, parentId ?? "", excludeId) != null;
+
+    if (!taken(name)) return name;
+    for (let n = 2; ; n++) {
+      const candidate = `${name} (${n})`;
+      if (!taken(candidate)) return candidate;
+    }
   }
 
   /** Find a category by exact name (case-insensitive). */

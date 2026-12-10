@@ -7,9 +7,10 @@
 
 import { homedir } from "os";
 import { join } from "path";
-import { mkdirSync, existsSync, readFileSync, writeFileSync } from "fs";
+import { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, copyFileSync, rmSync } from "fs";
 import { log } from "./logger.js";
 import { Config } from "./config.js";
+import { backupCronError } from "./lib/cron.js";
 
 // ─── Config file path ─────────────────────────────────────────────────────────
 
@@ -438,10 +439,8 @@ export function validateSettingsPatch(patch: unknown): string | null {
         if (typeof s.cron !== "string" || !(s.cron as string).trim()) {
           return "`backup.schedule.cron` must be a non-empty string";
         }
-        const parts = (s.cron as string).trim().split(/\s+/);
-        if (parts.length !== 5) {
-          return "`backup.schedule.cron` must be a 5-part cron expression (e.g. \"0 3 * * *\")";
-        }
+        const cronError = backupCronError(s.cron);
+        if (cronError) return `\`backup.schedule.cron\` is invalid: ${cronError}`;
       }
       if ("retention_count" in s) {
         const rc = s.retention_count;
@@ -529,46 +528,142 @@ export function redactSettings(settings: Settings): object {
   };
 }
 
+// ─── Override merge (persisted file shape) ────────────────────────────────────
+
+type RawOverrides = Record<string, unknown>;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Merges a patch into the raw on-disk overrides. Only keys known to the schema
+ * are taken from the patch (allowlist), nulls are ignored, and keys already in
+ * the file are kept. Unlike deepMerge this never materialises defaults, so
+ * environment-derived values (S3 credentials, schedule, provider) are not
+ * frozen into config.json by an unrelated save.
+ */
+function mergeOverrides(raw: RawOverrides, patch: unknown, schema: object): RawOverrides {
+  const result: RawOverrides = { ...raw };
+  if (!isPlainObject(patch)) return result;
+  const schemaRecord = schema as Record<string, unknown>;
+  for (const key of Object.keys(schemaRecord)) {
+    const val = patch[key];
+    if (val === undefined || val === null) continue;
+    const schemaVal = schemaRecord[key];
+    if (isPlainObject(val) && isPlainObject(schemaVal)) {
+      const existing = isPlainObject(raw[key]) ? (raw[key] as RawOverrides) : {};
+      result[key] = mergeOverrides(existing, val, schemaVal);
+    } else {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+/** Writes `contents` to `file` atomically: temp file (0600) + rename. */
+function writeFileAtomic(file: string, contents: string): void {
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    writeFileSync(tmp, contents, { encoding: "utf-8", mode: 0o600 });
+    renameSync(tmp, file);
+  } catch (err) {
+    try { rmSync(tmp, { force: true }); } catch { /* best-effort */ }
+    throw err;
+  }
+}
+
 // ─── SettingsManager ──────────────────────────────────────────────────────────
 
 export class SettingsManager {
   private cache: Settings | null = null;
+  /** User-supplied overrides exactly as stored in config.json. */
+  private overrides: RawOverrides = {};
+  /**
+   * Set when config.json exists but could not be read or parsed and a safety
+   * copy could not be made. Writes are refused so the unreadable file (which
+   * may hold API keys and credentials) is never replaced by defaults.
+   */
+  private unreadableConfigError: string | null = null;
+  /** Contents of the unreadable config already preserved, to avoid duplicate copies. */
+  private preservedCorruptContents: string | null = null;
 
   read(): Settings {
     if (this.cache) return this.cache;
 
+    this.overrides = {};
+    this.unreadableConfigError = null;
     const configFile = getConfigFile();
     if (!existsSync(configFile)) {
       this.cache = structuredClone(DEFAULT_SETTINGS);
       return this.cache;
     }
 
+    let raw: string | null = null;
     try {
-      const raw = readFileSync(configFile, "utf-8");
-      const parsed = JSON.parse(raw) as Partial<Settings>;
-      this.cache = deepMerge(DEFAULT_SETTINGS, parsed);
+      raw = readFileSync(configFile, "utf-8");
+      const parsed = JSON.parse(raw) as unknown;
+      if (!isPlainObject(parsed)) throw new Error("config root must be a JSON object");
+      this.overrides = parsed;
+      this.preservedCorruptContents = null;
+      this.cache = deepMerge(DEFAULT_SETTINGS, parsed as Partial<Settings>);
       return this.cache;
     } catch (err) {
-      log.error("Failed to read settings file, using defaults", {
-        file: configFile,
-        error: String(err),
-      });
+      if (raw === null || raw !== this.preservedCorruptContents) {
+        this.preserveUnreadableConfig(configFile, err);
+        if (!this.unreadableConfigError) this.preservedCorruptContents = raw;
+      }
       this.cache = structuredClone(DEFAULT_SETTINGS);
       return this.cache;
     }
   }
 
+  /**
+   * Keeps a copy of an unreadable config.json before any later save can
+   * overwrite it. If the copy fails, writes are refused until the file is
+   * fixed (or removed) and the daemon re-reads settings.
+   */
+  private preserveUnreadableConfig(configFile: string, err: unknown): void {
+    const corruptCopy = `${configFile}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+    try {
+      copyFileSync(configFile, corruptCopy);
+      log.error("Failed to read settings file; kept a copy and using defaults", {
+        file: configFile,
+        copy: corruptCopy,
+        error: String(err),
+      });
+    } catch (copyErr) {
+      this.unreadableConfigError =
+        `Settings file ${configFile} could not be read (${String(err)}) and could not be backed up ` +
+        `(${String(copyErr)}); refusing to overwrite it. Fix or remove the file and restart the daemon.`;
+      log.error("Failed to read settings file; saving is disabled until it is fixed", {
+        file: configFile,
+        error: String(err),
+        copyError: String(copyErr),
+      });
+    }
+  }
+
   write(patch: Partial<Settings>): Settings {
-    const current = this.read();
-    const updated = deepMerge(current, removeRedactedSecretPlaceholders(patch));
+    this.read();
+    if (this.unreadableConfigError) {
+      throw new Error(`Could not persist settings: ${this.unreadableConfigError}`);
+    }
+    const nextOverrides = mergeOverrides(
+      this.overrides,
+      removeRedactedSecretPlaceholders(patch),
+      DEFAULT_SETTINGS
+    );
+    const updated = deepMerge(DEFAULT_SETTINGS, nextOverrides as Partial<Settings>);
 
     try {
       const configDir = getConfigDir();
       const configFile = getConfigFile();
       // 0o700: owner rwx only — config file contains API keys and S3 credentials.
       mkdirSync(configDir, { recursive: true, mode: 0o700 });
-      // 0o600: owner read/write only.
-      writeFileSync(configFile, JSON.stringify(updated, null, 2), { encoding: "utf-8", mode: 0o600 });
+      // 0o600 temp file + rename: a crash or full disk never leaves a truncated config.
+      writeFileAtomic(configFile, JSON.stringify(nextOverrides, null, 2));
+      this.overrides = nextOverrides;
       this.cache = updated;
       log.info("Settings saved", { file: configFile });
     } catch (err) {
@@ -580,6 +675,25 @@ export class SettingsManager {
     }
 
     return updated;
+  }
+
+  /** Raw user overrides (as persisted), for callers that must roll back a write. */
+  snapshotOverrides(): Record<string, unknown> {
+    this.read();
+    return structuredClone(this.overrides);
+  }
+
+  /** Replaces the persisted overrides wholesale (used to roll back a failed restore). */
+  restoreOverrides(snapshot: Record<string, unknown>): void {
+    this.read();
+    if (this.unreadableConfigError) {
+      throw new Error(`Could not persist settings: ${this.unreadableConfigError}`);
+    }
+    const configDir = getConfigDir();
+    mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    writeFileAtomic(getConfigFile(), JSON.stringify(snapshot, null, 2));
+    this.overrides = structuredClone(snapshot);
+    this.cache = deepMerge(DEFAULT_SETTINGS, snapshot as Partial<Settings>);
   }
 
   /** Invalidate cache (e.g. after provider change). */

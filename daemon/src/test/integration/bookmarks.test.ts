@@ -787,6 +787,26 @@ describe("Bookmarks API", () => {
     expect(csv).toContain('"Line one\nLine two, with ""quotes"""');
   });
 
+  it("GET /export?format=csv neutralizes spreadsheet formula prefixes", async () => {
+    const createRes = await app.request("/bookmarks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: "https://example.com/csv-formula" }),
+    });
+    const { data: bm } = await createRes.json() as { data: { id: string } };
+    await app.request(`/bookmarks/${bm.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "=1+1", notes: '@SUM(A1),=HYPERLINK("http://evil.test","x")' }),
+    });
+
+    const csv = await (await app.request("/export?format=csv")).text();
+    const row = csv.split("\n").find((line) => line.startsWith(bm.id))!;
+
+    expect(row).toContain(`,"'=1+1",`);
+    expect(row).toContain(`,"'@SUM(A1),=HYPERLINK(""http://evil.test"",""x"")"`);
+  });
+
   it("GET /export rejects invalid read_later filters", async () => {
     const res = await app.request("/export?read_later=maybe");
 

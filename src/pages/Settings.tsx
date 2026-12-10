@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -50,6 +50,7 @@ import {
   Key,
   Trash2,
   Globe,
+  Pencil,
 } from "lucide-react";
 import { generateBookmarkletUrl } from "@/lib/bookmarklet";
 import { PhoneShareSetup } from "@/components/PhoneShareSetup";
@@ -77,6 +78,8 @@ import {
   useUpdateBackupSchedule,
   useBackupDestination,
   useUpdateBackupDestination,
+  useBackupDevice,
+  useUpdateBackupDevice,
   useCreateEncryptedBackupPackage,
   useVerifyEncryptedBackupPackage,
   useRestoreEncryptedBackupPackage,
@@ -305,6 +308,12 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** Which device made a snapshot; older snapshots did not record one. */
+function backupDeviceLabel(entry: ApiBackupEntry): string {
+  if (entry.is_this_device) return "This device";
+  return entry.device_name ?? "Unknown device";
+}
+
 function restoreSuccessDescription(result: ApiRestoreResult): string {
   return `Restart before using Grimoire again: ${result.restart_command}`;
 }
@@ -523,6 +532,83 @@ function EncryptedPackageAction({
   );
 }
 
+/** "This device: <name>" with an inline rename; the label is recorded in this device's snapshots. */
+function ThisDeviceName() {
+  const deviceQuery = useBackupDevice();
+  const updateDevice = useUpdateBackupDevice();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+
+  if (!deviceQuery.data) return null;
+  const trimmed = draft.trim();
+  const valid = trimmed.length >= 1 && [...trimmed].length <= 64;
+
+  if (!editing) {
+    return (
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <span className="min-w-0 truncate" title={deviceQuery.data.name}>
+          This device: <span className="text-foreground">{deviceQuery.data.name}</span>
+        </span>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-6 px-2"
+          aria-label="Rename this device"
+          onClick={() => {
+            setDraft(deviceQuery.data.name);
+            setEditing(true);
+          }}
+        >
+          <Pencil className="h-3 w-3" />
+        </Button>
+      </div>
+    );
+  }
+
+  const save = () =>
+    updateDevice.mutate(trimmed, {
+      onSuccess: () => {
+        setEditing(false);
+        toast.success("Device renamed");
+      },
+      onError: (err: Error) => toast.error("Could not rename this device", { description: err.message }),
+    });
+
+  return (
+    <form
+      className="flex flex-wrap items-center gap-2 text-xs"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (valid) save();
+      }}
+    >
+      <Label htmlFor="backup-device-name" className="text-xs text-muted-foreground">
+        This device
+      </Label>
+      <Input
+        id="backup-device-name"
+        className="h-7 w-56 max-w-full text-xs"
+        value={draft}
+        maxLength={64}
+        onChange={(event) => setDraft(event.target.value)}
+        autoFocus
+      />
+      <Button
+        type="submit"
+        size="sm"
+        className="h-7"
+        aria-label="Save device name"
+        disabled={!valid || updateDevice.isPending}
+      >
+        Save
+      </Button>
+      <Button type="button" variant="ghost" size="sm" className="h-7" onClick={() => setEditing(false)}>
+        Cancel
+      </Button>
+    </form>
+  );
+}
+
 const LocalSettings = () => {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -690,8 +776,17 @@ const LocalSettings = () => {
   const [scheduleRetention, setScheduleRetention] = useState(7);
   const [scheduleDirty, setScheduleDirty] = useState(false);
 
+  // Read through refs so a refetch never overwrites unsaved edits, without
+  // re-syncing stale data the moment a save clears the dirty flag.
+  const scheduleDirtyRef = useRef(scheduleDirty);
+  scheduleDirtyRef.current = scheduleDirty;
+  const aiDirtyRef = useRef(dirty);
+  aiDirtyRef.current = dirty;
+  const s3DirtyRef = useRef(s3Dirty);
+  s3DirtyRef.current = s3Dirty;
+
   useEffect(() => {
-    if (!scheduleQuery.data) return;
+    if (!scheduleQuery.data || scheduleDirtyRef.current) return;
     setScheduleEnabled(scheduleQuery.data.enabled);
     setScheduleCron(scheduleQuery.data.cron);
     setScheduleRetention(scheduleQuery.data.retention_count);
@@ -702,13 +797,14 @@ const LocalSettings = () => {
   useEffect(() => {
     if (!data?.data) return;
     const s = data.data;
-    const aiSettings = s.ai as Partial<ApiSettings["ai"]> | undefined;
-    setAi(aiFormStateFromSettings(aiSettings));
-    setEmbeddings(embeddingsFormStateFromSettings(aiSettings?.embeddings));
-    setDirty(false);
+    if (!aiDirtyRef.current) {
+      const aiSettings = s.ai as Partial<ApiSettings["ai"]> | undefined;
+      setAi(aiFormStateFromSettings(aiSettings));
+      setEmbeddings(embeddingsFormStateFromSettings(aiSettings?.embeddings));
+    }
 
     // Populate S3 form from settings (credentials will be redacted "***")
-    if (s.backup.s3) {
+    if (s.backup.s3 && !s3DirtyRef.current) {
       setS3Form((prev) => ({
         ...prev,
         ...s.backup.s3,
@@ -1593,9 +1689,15 @@ const LocalSettings = () => {
                     onClick={() =>
                       createBackupMutation.mutate(undefined, {
                         onSuccess: (result) => {
-                          toast.success("Backup created", {
-                            description: `${formatBytes(result.size_bytes)} · ${result.bookmark_count} bookmarks`,
-                          });
+                          if (result.remote_error) {
+                            toast.warning("Backup saved locally, but the S3 upload failed", {
+                              description: result.remote_error,
+                            });
+                          } else {
+                            toast.success("Backup created", {
+                              description: `${formatBytes(result.size_bytes)} · ${result.bookmark_count} bookmarks`,
+                            });
+                          }
                           void qc.invalidateQueries({ queryKey: settingsKeys.diagnostics });
                         },
                         onError: (err: Error) => {
@@ -1614,6 +1716,8 @@ const LocalSettings = () => {
                   </Button>
                 </div>
 
+                <ThisDeviceName />
+
                 {/* Backup list — each row's dialog closes over entry.name to avoid shared-state race */}
                 {backupList.data && backupList.data.length > 0 && (
                   <div className="space-y-1.5">
@@ -1626,6 +1730,12 @@ const LocalSettings = () => {
                         >
                           <span className="font-mono truncate max-w-xs" title={entry.name}>
                             {entry.name}
+                          </span>
+                          <span
+                            className="text-muted-foreground ml-3 min-w-0 truncate max-w-[10rem]"
+                            title={backupDeviceLabel(entry)}
+                          >
+                            {backupDeviceLabel(entry)}
                           </span>
                           <span className="text-muted-foreground ml-3 shrink-0">
                             {formatBytes(entry.size_bytes)} · {entry.bookmark_count} bookmarks
@@ -1669,7 +1779,7 @@ const LocalSettings = () => {
                                   This verifies checksums, creates a rollback copy, preserves
                                   local secrets, and replaces your current library with{" "}
                                   <strong>{entry.name}</strong>. The daemon must be restarted
-                                  after restoring.
+                                  after restoring. Backup destination, schedule and S3 settings on this device are kept.
                                 </AlertDialogDescription>
                               </AlertDialogHeader>
                               <AlertDialogFooter>
@@ -1730,7 +1840,7 @@ const LocalSettings = () => {
                             This verifies checksums, creates a rollback copy, preserves local
                             secrets, and replaces your current library with the snapshot{" "}
                             <strong className="font-mono break-all">{manualRestoreName}</strong>.
-                            The daemon must be restarted after restoring.
+                            The daemon must be restarted after restoring. Backup destination, schedule and S3 settings on this device are kept.
                           </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
@@ -1826,7 +1936,7 @@ const LocalSettings = () => {
                             This decrypts and verifies the package, creates a rollback copy,
                             preserves local secrets, and replaces your current library with{" "}
                             <strong className="font-mono break-all">{encryptedPackagePath}</strong>.
-                            The daemon must be restarted after restoring.
+                            The daemon must be restarted after restoring. Backup destination, schedule and S3 settings on this device are kept.
                           </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
@@ -2145,7 +2255,7 @@ const LocalSettings = () => {
                                           This downloads the backup, verifies checksums, creates a
                                           rollback copy, preserves local secrets, and restores{" "}
                                           <strong className="font-mono break-all">{entry.name}</strong>.
-                                          The daemon must be restarted after restoring.
+                                          The daemon must be restarted after restoring. Backup destination, schedule and S3 settings on this device are kept.
                                         </AlertDialogDescription>
                                       </AlertDialogHeader>
                                       <AlertDialogFooter>
@@ -2224,7 +2334,10 @@ const LocalSettings = () => {
                           className="h-8 text-sm font-mono max-w-xs"
                         />
                         <p className="text-xs text-muted-foreground">
-                          5-part cron: minute hour dom month dow. Default runs daily at 3 AM.
+                          5-part numeric cron: minute hour day-of-month month day-of-week
+                          (0-7, Sunday is 0 or 7). Each field accepts *, n, a-b, */n, a-b/n
+                          and comma lists; names and L, W, # are not supported. Default runs
+                          daily at 3 AM. A missed run is caught up once the daemon is running again.
                         </p>
                       </div>
 

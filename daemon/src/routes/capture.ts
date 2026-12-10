@@ -8,6 +8,7 @@ import { requireIntegrationToken } from "../lib/integration-auth.js";
 import {
   parsePublicHttpUrl,
   publicUrlRejectionMessage,
+  redactUrlForLog,
 } from "../lib/public-url.js";
 import { log } from "../logger.js";
 
@@ -321,7 +322,7 @@ function doCapture(
 
   log.info("Bookmark captured", {
     bookmarkId: bookmarkOut.id,
-    url: input.url,
+    url: redactUrlForLog(input.url),
     jobId: jobIdOut,
   });
 
@@ -519,7 +520,7 @@ export function createCaptureRoute(deps: CaptureDeps): Hono {
       case "success":
         log.info("Bookmark captured by local integration", {
           bookmarkId: outcome.bookmark?.id,
-          url,
+          url: redactUrlForLog(url),
           jobId: outcome.job_id,
         });
         return ok(c, {
