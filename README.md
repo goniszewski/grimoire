@@ -352,18 +352,13 @@ Use the returned token as `Authorization: Bearer ...`.
 
 ### Browser Bookmarklet
 
-Settings -> Browser Integration can create a token-backed bookmarklet. Drag it
-to your browser bookmarks bar, then click it on a page to capture the current
-URL, title, and selected text into Grimoire.
+Copy the bookmarklet URL from Settings -> Browser Integration and save it as a
+browser bookmark. Click it on a page to open a Grimoire capture window with the
+URL, title, and selected text, then click **Save**. Allow popups for the page if
+your browser blocks the window.
 
-The bookmarklet opens a short-lived local Grimoire capture window so restrictive
-page CSPs (including GitHub's) cannot block the request. Grimoire reports
-success only after the daemon confirms the capture. Allow popups for the page
-if your browser blocks the capture window.
-
-The bookmarklet embeds an integration token. Treat it like a password.
-Bookmarklets created before the current bridge flow must be replaced after an
-upgrade; create a new token because the old full secret cannot be recovered.
+The bookmarklet holds no token. Bookmarklets created by 1.6.1 or earlier do, and
+the pages you save with them can read it: delete them and revoke their tokens.
 
 ## Development
 

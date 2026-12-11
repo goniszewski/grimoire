@@ -296,8 +296,8 @@ describe("Browser Integration guidance", () => {
     render(<Settings />, { wrapper: makeWrapper() });
 
     expect(await screen.findByText("Browser Integration")).toBeInTheDocument();
-    expect(screen.getByText(/official browser extension, bookmarklets, MCP clients/)).toBeInTheDocument();
-    expect(screen.getByText(/Create one for the official browser extension, a bookmarklet, an MCP client/)).toBeInTheDocument();
+    expect(screen.getByText(/official browser extension, MCP clients/)).toBeInTheDocument();
+    expect(screen.getByText(/Create one for the official browser extension, an MCP client/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Setup guide" }));
     expect(screen.getByText("Using integration tokens")).toBeInTheDocument();
