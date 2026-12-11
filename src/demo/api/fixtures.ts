@@ -467,6 +467,7 @@ export const DEMO_CATEGORIES: readonly CategoryNodeDto[] = [
 export const DEMO_SETTINGS: SettingsDto = {
   ai: {
     provider: "none",
+    fallbacks: [],
     openai: { api_key: "", model: "gpt-4o-mini" },
     ollama: { base_url: "https://example.invalid/ollama", model: "llama3" },
     anthropic: { api_key: "", base_url: "https://example.invalid/anthropic", model: "claude-sonnet" },
@@ -479,6 +480,8 @@ export const DEMO_SETTINGS: SettingsDto = {
     embeddings: {
       provider: "openai",
       model: "text-embedding-3-small",
+      openai: { api_key: "" },
+      ollama: { base_url: "" },
       openai_compatible: { api_key: "", base_url: "https://example.invalid/embeddings", model: "custom-embedding-model" },
     },
   },
@@ -490,6 +493,7 @@ export const DEMO_SETTINGS: SettingsDto = {
   },
   runtime: {
     llm: { enabled: false, provider: "none", model: null, base_url: null },
+    llm_fallbacks: [],
     embeddings: { enabled: false, provider: "openai", model: "text-embedding-3-small", base_url: "https://example.invalid/embeddings" },
     capabilities: { enrichment: false, semantic_search: false, related_bookmarks: false, organization_agent: false },
   },

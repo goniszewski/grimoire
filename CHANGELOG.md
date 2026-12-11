@@ -4,6 +4,37 @@ All notable changes to Grimoire will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- Fallback LLM providers: an ordered, optional list under Settings. When the
+  primary provider fails during enrichment, Grimoire tries each fallback in
+  turn (each keeps its own credentials). Local database errors are never
+  retried against a fallback. New `ai.fallbacks` setting,
+  `runtime.llm_fallbacks` capability report, and `POST /settings/test-ai?provider=`
+  to test one provider.
+- Embedding providers now have their own connection details:
+  `ai.embeddings.ollama.base_url` and `ai.embeddings.openai.api_key`, so a
+  remote LLM can be combined with local (Ollama) embeddings. Empty values fall
+  back to the LLM provider's URL/key, so existing setups are unchanged.
+- `POST /settings/test-embeddings` and a "Test embeddings" button; embedding
+  presets (Local Ollama, OpenAI, self-hosted) and an embedding status line.
+- Settings: sticky Save/Discard bar for AI edits, unsaved-changes prompts,
+  section navigation that follows scrolling, an Integrations section, and a
+  confirmation before "Reprocess all". Backup cards are ordered folder →
+  schedule → remote → create/restore.
+
+### Changed
+- "Rebuild embeddings" is disabled until an embedding provider is saved
+  (previously it queued jobs that all failed).
+- Switching the embedding provider between OpenAI and Ollama swaps the model
+  to that provider's default unless you typed a custom one.
+- `Settings.tsx` was split into section components under `src/pages/settings/`.
+
+### Fixed
+- Deleting a tag no longer passes an extra argument to the API client.
+- Unsaved S3 credentials are no longer wiped when an unrelated settings
+  refetch occurs.
 ## [1.6.1] - 2026-12-11
 
 ### Fixed

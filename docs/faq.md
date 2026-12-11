@@ -10,6 +10,14 @@ Not yet. Grimoire is local-first and single-user for `1.6.1`. Backups are snapsh
 
 Yes, by default. Bookmarks, extracted content, notes, tags, categories, embeddings, settings, backups, and logs are stored locally. External AI providers are optional; if you configure one, the content sent to that provider is governed by that provider's terms. You can use Grimoire without AI providers.
 
+## Can I use a remote LLM with local embeddings?
+
+Yes. The LLM and embedding providers are independent. Choose your remote LLM under **LLM Provider**, then pick **Local (Ollama)** under **Embedding Provider**, set its base URL if Ollama is not on the daemon's machine, run `ollama pull nomic-embed-text`, and press **Test embeddings**.
+
+## Can Grimoire fall back to another AI provider?
+
+Yes. Add **Fallback providers** under Settings → AI. If the primary LLM fails while enriching a bookmark, the fallbacks are tried in order. Embeddings do not have fallbacks.
+
 ## What happens if the daemon crashes?
 
 Bookmarks and jobs are stored in SQLite with WAL mode. Restart the daemon with your platform service manager or run `npm run daemon:dev` again during development. The durable job queue resumes pending ingestion work after the daemon starts.

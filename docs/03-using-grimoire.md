@@ -54,6 +54,18 @@ decision and returns to that card.
 
 Optional AI can suggest summary, tags, and a broad category during ingest. When an **embedding** provider is configured, an organization agent may propose duplicates or similar categories; review them in **Review Queue**. Suspected duplicates are never moved to Trash unless you accept the suggestion.
 
+### AI settings
+
+Open **Settings → AI**. Changes are saved with the Save bar that appears at the bottom; leaving the page asks before discarding unsaved edits.
+
+- **LLM provider** — summaries, tags and categories. Use **Test connection** after saving.
+- **Fallback providers** (optional) — if the LLM provider fails, Grimoire tries these in order. Each keeps its own credentials; use **Configure** to edit them and **Test** to check one. Fallbacks apply to enrichment only, and are ignored while the LLM provider is *None*.
+- **Embedding provider** — semantic search and related bookmarks, configured independently of the LLM (for example a remote LLM with local Ollama embeddings). Pick a preset, then **Test embeddings**. The status line shows whether a saved provider is active.
+
+### Library maintenance
+
+**Settings → Library** has **Retry failed**, **Reprocess all** (asks for confirmation) and **Rebuild embeddings**. Rebuild embeddings needs a saved embedding provider and should be run after changing the embedding provider or model, because existing vectors came from the old model. *Allow AI field updates* is per run and is not saved: when on, existing summaries and categories are overwritten.
+
 ## Search
 
 | Mode | When it works |
@@ -225,7 +237,7 @@ backups. Clearing site data removes them.
 
 ## Backups
 
-From Settings or the `grimoire` CLI you can create, list, verify, and restore local snapshots. The legacy `littleimp` command remains available as a compatibility alias. Encrypted packages and optional scheduled/S3 targets are available in Settings when configured. Restores verify checksums and create a rollback copy first.
+From **Settings → Backup** (folder, schedule, remote, then Backup & Restore) or the `grimoire` CLI you can create, list, verify, and restore local snapshots. The legacy `littleimp` command remains available as a compatibility alias. Encrypted packages and optional scheduled/S3 targets are available in Settings when configured. Restores verify checksums and create a rollback copy first.
 
 - **Contents.** A snapshot holds the database, a manifest, checksums, portable
   settings (secrets omitted), and the cached media files (`media-cache/`) of

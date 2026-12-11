@@ -2904,8 +2904,54 @@
         "tags": [
           "Settings"
         ],
-        "summary": "Test connectivity to the configured LLM provider.",
+        "summary": "Test connectivity to the configured LLM provider, or to one fallback provider.",
+        "description": "Without a query this tests the primary provider. Pass provider to test a specific provider using its saved settings, for example a fallback.",
         "operationId": "postSettingsTestAi",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "description": "Provider to test using its saved settings",
+            "schema": {
+              "type": "string",
+              "description": "Provider to test using its saved settings",
+              "enum": [
+                "openai",
+                "ollama",
+                "anthropic",
+                "openrouter",
+                "openai_compatible",
+                "deepseek",
+                "cheaperinference",
+                "requesty",
+                "litellm"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Connectivity result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectivityTestResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-grimoire-source-method": "POST"
+      }
+    },
+    "/settings/test-embeddings": {
+      "post": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Test the configured embedding provider by embedding a short probe string.",
+        "operationId": "postSettingsTestEmbeddings",
         "responses": {
           "200": {
             "description": "Connectivity result",
@@ -8462,6 +8508,13 @@
           "llm": {
             "$ref": "#/components/schemas/RuntimeLlmCapability"
           },
+          "llm_fallbacks": {
+            "type": "array",
+            "description": "Fallback LLM providers in order, including ones that are not fully configured",
+            "items": {
+              "$ref": "#/components/schemas/RuntimeLlmCapability"
+            }
+          },
           "embeddings": {
             "$ref": "#/components/schemas/RuntimeEmbeddingCapability"
           },
@@ -8496,6 +8549,7 @@
         },
         "required": [
           "llm",
+          "llm_fallbacks",
           "embeddings",
           "capabilities"
         ],
@@ -8546,6 +8600,25 @@
                   "litellm",
                   "none"
                 ]
+              },
+              "fallbacks": {
+                "type": "array",
+                "description": "Ordered fallback LLM providers tried when the primary fails. Each uses its own saved settings",
+                "items": {
+                  "type": "string",
+                  "description": "Fallback LLM provider",
+                  "enum": [
+                    "openai",
+                    "ollama",
+                    "anthropic",
+                    "openrouter",
+                    "openai_compatible",
+                    "deepseek",
+                    "cheaperinference",
+                    "requesty",
+                    "litellm"
+                  ]
+                }
               },
               "openai": {
                 "type": "object",
@@ -8768,6 +8841,33 @@
                     "type": "string",
                     "description": "Embedding model"
                   },
+                  "openai": {
+                    "type": "object",
+                    "properties": {
+                      "api_key": {
+                        "type": "string",
+                        "description": "Redacted OpenAI embedding API key. Empty string means fall back to the OpenAI LLM key or EMBEDDING_API_KEY"
+                      }
+                    },
+                    "required": [
+                      "api_key"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "ollama": {
+                    "type": "object",
+                    "properties": {
+                      "base_url": {
+                        "type": "string",
+                        "description": "Ollama base URL for embeddings. Empty string means fall back to the Ollama LLM base URL",
+                        "format": "uri"
+                      }
+                    },
+                    "required": [
+                      "base_url"
+                    ],
+                    "additionalProperties": false
+                  },
                   "openai_compatible": {
                     "type": "object",
                     "properties": {
@@ -8796,6 +8896,8 @@
                 "required": [
                   "provider",
                   "model",
+                  "openai",
+                  "ollama",
                   "openai_compatible"
                 ],
                 "additionalProperties": false
@@ -8803,6 +8905,7 @@
             },
             "required": [
               "provider",
+              "fallbacks",
               "openai",
               "ollama",
               "anthropic",
@@ -8957,6 +9060,25 @@
                   "litellm",
                   "none"
                 ]
+              },
+              "fallbacks": {
+                "type": "array",
+                "description": "Ordered fallback LLM providers; empty array disables fallback",
+                "items": {
+                  "type": "string",
+                  "description": "Fallback LLM provider",
+                  "enum": [
+                    "openai",
+                    "ollama",
+                    "anthropic",
+                    "openrouter",
+                    "openai_compatible",
+                    "deepseek",
+                    "cheaperinference",
+                    "requesty",
+                    "litellm"
+                  ]
+                }
               },
               "openai": {
                 "type": "object",
@@ -9135,6 +9257,27 @@
                   "model": {
                     "type": "string",
                     "description": "Embedding model"
+                  },
+                  "openai": {
+                    "type": "object",
+                    "properties": {
+                      "api_key": {
+                        "type": "string",
+                        "description": "OpenAI embedding API key, empty string clears it"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "ollama": {
+                    "type": "object",
+                    "properties": {
+                      "base_url": {
+                        "type": "string",
+                        "description": "Ollama base URL for embeddings, empty string falls back to the LLM Ollama URL",
+                        "format": "uri"
+                      }
+                    },
+                    "additionalProperties": false
                   },
                   "openai_compatible": {
                     "type": "object",

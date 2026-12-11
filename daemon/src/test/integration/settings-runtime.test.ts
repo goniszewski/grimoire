@@ -414,6 +414,179 @@ describe("settings-driven AI runtime configuration", () => {
     expect(settingsManager.read().ai.openai.api_key).toBe("persisted-secret-key");
   });
 
+  it("lets embeddings use a local Ollama URL while the LLM is a remote provider", async () => {
+    const app = createApp({
+      db,
+      queue: new JobQueue(),
+      startTime: new Date(),
+      version: "0.0.0-test",
+    });
+
+    const putRes = await app.request("/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ai: {
+          provider: "anthropic",
+          anthropic: {
+            api_key: "anthropic-secret",
+            base_url: "https://api.anthropic.com",
+            model: "claude-sonnet-4-6",
+          },
+          ollama: { base_url: "http://llm-host:11434", model: "llama3" },
+          embeddings: {
+            provider: "ollama",
+            model: "nomic-embed-text",
+            ollama: { base_url: "http://embed-host:11434" },
+          },
+        },
+      }),
+    });
+    expect(putRes.status).toBe(200);
+
+    const getJson = (await (await app.request("/settings")).json()) as {
+      data: { runtime: { embeddings: { enabled: boolean; base_url: string | null } } };
+    };
+    expect(getJson.data.runtime.embeddings.enabled).toBe(true);
+    expect(getJson.data.runtime.embeddings.base_url).toBe("http://embed-host:11434/v1");
+
+    // Clearing the embedding URL falls back to the Ollama LLM URL.
+    const clearRes = await app.request("/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ai: { embeddings: { ollama: { base_url: "" } } } }),
+    });
+    expect(clearRes.status).toBe(200);
+    const fallbackJson = (await (await app.request("/settings")).json()) as {
+      data: { runtime: { embeddings: { base_url: string | null } } };
+    };
+    expect(fallbackJson.data.runtime.embeddings.base_url).toBe("http://llm-host:11434/v1");
+  });
+
+  it("rejects an invalid embedding Ollama URL", async () => {
+    const app = createApp({
+      db,
+      queue: new JobQueue(),
+      startTime: new Date(),
+      version: "0.0.0-test",
+    });
+    const res = await app.request("/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ai: { embeddings: { ollama: { base_url: "ftp://nope" } } } }),
+    });
+    expect(res.status).toBe(422);
+  });
+
+  it("stores a dedicated OpenAI embedding key, redacts it, and preserves it on round-trip", async () => {
+    const app = createApp({
+      db,
+      queue: new JobQueue(),
+      startTime: new Date(),
+      version: "0.0.0-test",
+    });
+    const putRes = await app.request("/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ai: {
+          provider: "anthropic",
+          embeddings: { provider: "openai", model: "text-embedding-3-small", openai: { api_key: "embed-only-key" } },
+        },
+      }),
+    });
+    expect(putRes.status).toBe(200);
+
+    const getJson = (await (await app.request("/settings")).json()) as {
+      data: { ai: { embeddings: { openai: { api_key: string } } }; runtime: { embeddings: { enabled: boolean } } };
+    };
+    expect(getJson.data.ai.embeddings.openai.api_key).toBe("***");
+    expect(getJson.data.runtime.embeddings.enabled).toBe(true);
+    expect(JSON.stringify(getJson)).not.toContain("embed-only-key");
+
+    const roundTrip = await app.request("/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(getJson.data),
+    });
+    expect(roundTrip.status).toBe(200);
+    expect(settingsManager.read().ai.embeddings.openai.api_key).toBe("embed-only-key");
+  });
+
+  it("persists fallback providers, reports them in runtime, and rejects invalid lists", async () => {
+    const app = createApp({ db, queue: new JobQueue(), startTime: new Date(), version: "0.0.0-test" });
+    const put = (ai: unknown) =>
+      app.request("/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ai }),
+      });
+
+    expect((await put({ fallbacks: ["none"] })).status).toBe(422);
+    expect((await put({ fallbacks: ["ollama", "ollama"] })).status).toBe(422);
+    expect((await put({ fallbacks: "ollama" })).status).toBe(422);
+
+    const ok = await put({
+      provider: "anthropic",
+      anthropic: { api_key: "a-key", base_url: "https://api.anthropic.com", model: "claude-sonnet-4-6" },
+      fallbacks: ["ollama"],
+      ollama: { base_url: "http://localhost:11434", model: "llama3" },
+    });
+    expect(ok.status).toBe(200);
+
+    const json = (await (await app.request("/settings")).json()) as {
+      data: {
+        ai: { fallbacks: string[] };
+        runtime: {
+          llm_fallbacks: Array<{ provider: string; enabled: boolean; model: string | null; base_url: string | null }>;
+        };
+      };
+    };
+    expect(json.data.ai.fallbacks).toEqual(["ollama"]);
+    expect(json.data.runtime.llm_fallbacks).toEqual([
+      { enabled: true, provider: "ollama", model: "llama3", base_url: "http://localhost:11434/v1" },
+    ]);
+  });
+
+  it("tests a specific fallback provider and the embedding provider", async () => {
+    const app = createApp({ db, queue: new JobQueue(), startTime: new Date(), version: "0.0.0-test" });
+    await app.request("/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ai: {
+          provider: "anthropic",
+          fallbacks: ["ollama"],
+          ollama: { base_url: "http://fallback-host:11434", model: "llama3" },
+          embeddings: { provider: "ollama", model: "nomic-embed-text", ollama: { base_url: "http://embed-host:11434" } },
+        },
+      }),
+    });
+
+    const urls: string[] = [];
+    globalThis.fetch = (async (input) => {
+      const url = requestUrl(input);
+      urls.push(url);
+      if (url.endsWith("/embeddings")) return jsonResponse({ data: [{ embedding: [0.1, 0.2, 0.3] }] });
+      return jsonResponse({ choices: [{ message: { content: "pong" } }] });
+    }) as typeof fetch;
+
+    const llm = (await (await app.request("/settings/test-ai?provider=ollama", { method: "POST" })).json()) as { ok: boolean };
+    expect(llm.ok).toBe(true);
+    expect(urls[0]).toContain("fallback-host:11434");
+
+    const bad = (await (await app.request("/settings/test-ai?provider=bogus", { method: "POST" })).json()) as { ok: boolean };
+    expect(bad.ok).toBe(false);
+
+    const emb = (await (await app.request("/settings/test-embeddings", { method: "POST" })).json()) as {
+      ok: boolean;
+      message?: string;
+    };
+    expect(emb.ok).toBe(true);
+    expect(emb.message).toContain("3-dimension");
+    expect(urls[urls.length - 1]).toContain("embed-host:11434");
+  });
+
   it("normalizes Ollama settings to OpenAI-compatible local runtime endpoints", async () => {
     const app = createApp({
       db,

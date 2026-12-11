@@ -254,6 +254,7 @@ export interface ApiEmbeddingRuntimeCapability {
 
 export interface ApiRuntimeCapabilities {
   llm: ApiRuntimeCapability;
+  llm_fallbacks: ApiRuntimeCapability[];
   embeddings: ApiEmbeddingRuntimeCapability;
   capabilities: {
     enrichment: SettingsDto["runtime"]["capabilities"]["enrichment"];
@@ -362,6 +363,7 @@ export interface ApiS3Config {
 export interface ApiSettings {
   ai: {
     provider: ApiAiProvider;
+    fallbacks: SettingsDto["ai"]["fallbacks"];
     openai: {
       api_key: SettingsDto["ai"]["openai"]["api_key"];
       model: SettingsDto["ai"]["openai"]["model"];
@@ -408,6 +410,12 @@ export interface ApiSettings {
     embeddings: {
       provider: ApiEmbeddingProvider;
       model: SettingsDto["ai"]["embeddings"]["model"];
+      openai: {
+        api_key: SettingsDto["ai"]["embeddings"]["openai"]["api_key"];
+      };
+      ollama: {
+        base_url: SettingsDto["ai"]["embeddings"]["ollama"]["base_url"];
+      };
       openai_compatible: {
         api_key: SettingsDto["ai"]["embeddings"]["openai_compatible"]["api_key"];
         base_url: SettingsDto["ai"]["embeddings"]["openai_compatible"]["base_url"];
@@ -1077,9 +1085,12 @@ export async function checkForUpdates(): Promise<{ data: ApiUpdateCheckResult }>
   return apiFetch<{ data: ApiUpdateCheckResult }>("/updates/check");
 }
 
-export async function testAiConnection(): Promise<{ ok: boolean; error?: string }> {
+export async function testAiConnection(
+  provider?: Exclude<ApiAiProvider, "none">
+): Promise<{ ok: boolean; error?: string }> {
   try {
-    return await apiFetch<{ ok: boolean; error?: string }>("/settings/test-ai", {
+    const query = provider ? `?provider=${encodeURIComponent(provider)}` : "";
+    return await apiFetch<{ ok: boolean; error?: string }>(`/settings/test-ai${query}`, {
       method: "POST",
     });
   } catch (err) {
@@ -1088,6 +1099,19 @@ export async function testAiConnection(): Promise<{ ok: boolean; error?: string 
         ok: false,
         error: `Server returned ${err.status}: ${err.detail ?? err.message}`,
       };
+    }
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function testEmbeddingsConnection(): Promise<{ ok: boolean; error?: string; message?: string }> {
+  try {
+    return await apiFetch<{ ok: boolean; error?: string; message?: string }>("/settings/test-embeddings", {
+      method: "POST",
+    });
+  } catch (err) {
+    if (err instanceof ApiError) {
+      return { ok: false, error: `Server returned ${err.status}: ${err.detail ?? err.message}` };
     }
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
