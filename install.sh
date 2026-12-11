@@ -5,7 +5,7 @@ set -euo pipefail
 
 APP_NAME="Grimoire"
 REPO="goniszewski/grimoire"
-VERSION="${LITTLEIMP_VERSION:-1.6.0}"
+VERSION="${LITTLEIMP_VERSION:-1.6.1}"
 # Pinned primary-key fingerprint of the Grimoire release signing key. The
 # installer imports the key published with each release into a throwaway
 # keyring and refuses any signature not made by this exact key.

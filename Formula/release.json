@@ -1,19 +1,19 @@
 {
-  "version": "1.6.0",
+  "version": "1.6.1",
   "artifacts": [
     {
       "platform": "macos",
-      "archive": "grimoire-1.6.0-macos.tar.gz",
-      "checksum": "grimoire-1.6.0-macos.tar.gz.sha256",
-      "sha256": "151e60daf2197cefaad6c8345d5cb84c72b211af8eb754a5d921815eb5c85b57",
-      "signature": "grimoire-1.6.0-macos.tar.gz.asc"
+      "archive": "grimoire-1.6.1-macos.tar.gz",
+      "checksum": "grimoire-1.6.1-macos.tar.gz.sha256",
+      "sha256": "f1394ea88df5c324d8f2c0a6d7c9d5e30ba471c1b7962300524da9239b108da4",
+      "signature": "grimoire-1.6.1-macos.tar.gz.asc"
     },
     {
       "platform": "linux",
-      "archive": "grimoire-1.6.0-linux.tar.gz",
-      "checksum": "grimoire-1.6.0-linux.tar.gz.sha256",
-      "sha256": "90d8eb82148ad8ebf7a4757bb72ff97b60d33ee482ec56380de00c4a19b3336a",
-      "signature": "grimoire-1.6.0-linux.tar.gz.asc"
+      "archive": "grimoire-1.6.1-linux.tar.gz",
+      "checksum": "grimoire-1.6.1-linux.tar.gz.sha256",
+      "sha256": "5f88c6e26027d553b5c7e5e3499b519ffa65af5c559b3046d9fd1e4adb6af785",
+      "signature": "grimoire-1.6.1-linux.tar.gz.asc"
     }
   ]
 }

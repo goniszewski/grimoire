@@ -4,7 +4,7 @@ All notable changes to Grimoire will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.6.1] - 2026-12-11
 
 ### Fixed
 - Testing the AI connection no longer fails with "LLM returned empty content" for

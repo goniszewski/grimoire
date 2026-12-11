@@ -7,7 +7,7 @@
 <br>
 
 [![Quality Gates](https://github.com/goniszewski/grimoire/actions/workflows/quality.yml/badge.svg?branch=main)](https://github.com/goniszewski/grimoire/actions/workflows/quality.yml)
-![Release target](https://img.shields.io/badge/release-1.6.0-7c3aed)
+![Release target](https://img.shields.io/badge/release-1.6.1-7c3aed)
 ![Bun 1.x](https://img.shields.io/badge/Bun-1.x-black)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 
@@ -189,7 +189,7 @@ cd daemon
 
 ### Homebrew
 
-Grimoire v1.6.0 is available through Homebrew. Homebrew is an **optional,
+Grimoire v1.6.1 is available through Homebrew. Homebrew is an **optional,
 secondary** install path: the one-command installer above is the primary,
 beta-validated path (macOS arm64 and Ubuntu/Debian), and Homebrew issues do not
 gate the beta. The main Grimoire repository serves as the tap; the explicit URL
