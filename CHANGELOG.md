@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Fixed
+- Testing the AI connection no longer fails with "LLM returned empty content" for
+  reasoning models, and sends one request instead of up to three, so a rate
+  limit is not made worse. Rate-limit errors now say what happened.
+- Bookmark enrichment allows reasoning models room to answer, and DeepSeek is
+  asked not to think before categorising.
 - The Add dialog accepts a list pasted from Safari's **Copy Links**, which puts
   each tab's title above its link. The title lines are skipped instead of being
   reported as invalid URLs.
