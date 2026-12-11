@@ -27,6 +27,8 @@ export interface LlmConfig {
   model: string;
   /** Optional provider-specific headers, e.g. OpenRouter attribution. */
   headers?: Record<string, string>;
+  /** Optional provider-specific request fields. */
+  extraBody?: Record<string, unknown>;
 }
 
 // ─── Message types ────────────────────────────────────────────────────────────
@@ -39,6 +41,12 @@ export interface ChatMessage {
 export interface LlmCompletionOptions {
   jsonMode?: boolean;
   maxTokens?: number;
+  /**
+   * Only check that the provider answers with a chat completion: send one
+   * request without retries and accept an answer with no text. Reasoning models
+   * can spend a small token budget before writing any.
+   */
+  connectionTest?: boolean;
   /**
    * Return an error message when a successful provider response is not usable
    * for the caller. The client retries these responses like other transient
@@ -95,13 +103,15 @@ export async function chatCompletion(
     model: config.model,
     messages,
     temperature: 0.2,
+    ...config.extraBody,
   };
   if (opts.maxTokens) body.max_tokens = opts.maxTokens;
   if (opts.jsonMode) body.response_format = { type: "json_object" };
 
+  const maxAttempts = opts.connectionTest ? 1 : MAX_ATTEMPTS;
   let lastErr: LlmError | null = null;
 
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
@@ -122,7 +132,7 @@ export async function chatCompletion(
           status: res.status,
           model: config.model,
         });
-        if (attempt < MAX_ATTEMPTS) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+        if (attempt < maxAttempts) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
         continue;
       }
 
@@ -139,8 +149,10 @@ export async function chatCompletion(
         throw new LlmError("Failed to parse LLM response JSON", true);
       }
 
-      const content = (json as { choices?: Array<{ message?: { content?: string } }> })
-        ?.choices?.[0]?.message?.content;
+      const message = (json as { choices?: Array<{ message?: { content?: string } }> })
+        ?.choices?.[0]?.message;
+      if (opts.connectionTest && message) return "";
+      const content = message?.content;
 
       if (typeof content !== "string" || !content.trim()) {
         throw new LlmError("LLM returned empty content", true);
@@ -163,7 +175,7 @@ export async function chatCompletion(
       if (err instanceof LlmError) {
         if (!err.retryable) throw err;
         lastErr = err;
-        if (attempt < MAX_ATTEMPTS) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+        if (attempt < maxAttempts) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
         continue;
       }
 
@@ -171,7 +183,7 @@ export async function chatCompletion(
       const msg = err instanceof Error ? err.message : String(err);
       lastErr = new LlmError(`Request timeout/network error: ${msg}`, true);
       log.warn("LLM request error (retryable)", { attempt, error: msg, model: config.model });
-      if (attempt < MAX_ATTEMPTS) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+      if (attempt < maxAttempts) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
     } finally {
       // Cleared only after the body is read: the deadline covers the whole response.
       clearTimeout(timer);

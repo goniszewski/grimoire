@@ -4,6 +4,15 @@ All notable changes to Grimoire will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+- Testing the AI connection no longer fails with "LLM returned empty content" for
+  reasoning models, and sends one request instead of up to three, so a rate
+  limit is not made worse. Rate-limit errors now say what happened.
+- Bookmark enrichment allows reasoning models room to answer, and DeepSeek is
+  asked not to think before categorising.
+
 ## [1.6.0] - 2026-12-10
 
 ### Added
