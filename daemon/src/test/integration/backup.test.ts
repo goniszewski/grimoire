@@ -187,6 +187,7 @@ describe("Backup API", () => {
     settingsManager.write({
       ai: {
         provider: "ollama",
+        fallbacks: [],
         openai: { api_key: "backup-openai-secret", model: "gpt-backup" },
         ollama: { base_url: "http://localhost:11434", model: "llama3.2" },
         anthropic: {
@@ -215,6 +216,8 @@ describe("Backup API", () => {
         embeddings: {
           provider: "openai_compatible",
           model: "nomic-embed-text",
+          openai: { api_key: "" },
+          ollama: { base_url: "" },
           openai_compatible: {
             api_key: "backup-embedding-secret",
             base_url: "https://embed.backup.example/v1",
@@ -261,6 +264,7 @@ describe("Backup API", () => {
         embeddings: {
           provider: string;
           model: string;
+          ollama: { base_url: string };
           openai_compatible: { api_key?: string; base_url: string; model: string };
         };
       };
@@ -305,6 +309,7 @@ describe("Backup API", () => {
     expect(backupSettings.ai.embeddings).toEqual({
       provider: "openai_compatible",
       model: "nomic-embed-text",
+      ollama: { base_url: "" },
       openai_compatible: {
         base_url: "https://embed.backup.example/v1",
         model: "custom-backup-embed",
@@ -924,6 +929,7 @@ describe("Backup API", () => {
     settingsManager.write({
       ai: {
         provider: "ollama",
+        fallbacks: [],
         openai: { api_key: "backup-secret", model: "gpt-backup" },
         ollama: { base_url: "http://localhost:11434", model: "llama3.2" },
         anthropic: {
@@ -952,6 +958,8 @@ describe("Backup API", () => {
         embeddings: {
           provider: "openai_compatible",
           model: "nomic-embed-text",
+          openai: { api_key: "" },
+          ollama: { base_url: "" },
           openai_compatible: {
             api_key: "backup-embedding-secret",
             base_url: "https://embed.backup.example/v1",
@@ -981,6 +989,7 @@ describe("Backup API", () => {
     settingsManager.write({
       ai: {
         provider: "openai",
+        fallbacks: [],
         openai: { api_key: "current-secret", model: "gpt-current" },
         ollama: { base_url: "http://localhost:11434", model: "llama-current" },
         anthropic: {
@@ -1009,6 +1018,8 @@ describe("Backup API", () => {
         embeddings: {
           provider: "openai",
           model: "embed-current",
+          openai: { api_key: "" },
+          ollama: { base_url: "" },
           openai_compatible: {
             api_key: "current-embedding-secret",
             base_url: "https://embed.current.example/v1",

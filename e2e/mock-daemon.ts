@@ -569,6 +569,7 @@ export async function installMockDaemon(
       return fulfillJson(route, { data: state.settings });
     }
     if (pathname === "/settings/test-ai") return fulfillJson(route, { ok: true, message: "Connected" });
+    if (pathname === "/settings/test-embeddings") return fulfillJson(route, { ok: true, message: "Connected" });
     if (pathname === "/settings/test-s3") return fulfillJson(route, { ok: true, message: "Connected" });
 
     if (pathname.startsWith("/bookmarks")) return handleBookmarkRoute(route, state, url);

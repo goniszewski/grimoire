@@ -1826,6 +1826,7 @@ Request body:
 |---|---|---:|---|
 | `ai` | object | no |  |
 | `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | no | LLM provider |
+| `ai.fallbacks` | array<"openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm"> | no | Ordered fallback LLM providers; empty array disables fallback |
 | `ai.openai` | object | no |  |
 | `ai.openai.api_key` | string | no | OpenAI API key, empty string clears it |
 | `ai.openai.model` | string | no | OpenAI chat model |
@@ -1863,6 +1864,10 @@ Request body:
 | `ai.embeddings` | object | no |  |
 | `ai.embeddings.provider` | "openai" \| "ollama" \| "openai_compatible" | no | Embedding provider |
 | `ai.embeddings.model` | string | no | Embedding model |
+| `ai.embeddings.openai` | object | no |  |
+| `ai.embeddings.openai.api_key` | string | no | OpenAI embedding API key, empty string clears it |
+| `ai.embeddings.ollama` | object | no |  |
+| `ai.embeddings.ollama.base_url` | string | no | Ollama base URL for embeddings, empty string falls back to the LLM Ollama URL |
 | `ai.embeddings.openai_compatible` | object | no |  |
 | `ai.embeddings.openai_compatible.api_key` | string | no | Custom OpenAI-compatible embedding API key, empty string clears it |
 | `ai.embeddings.openai_compatible.base_url` | string | no | Custom OpenAI-compatible embeddings base URL |
@@ -1899,7 +1904,25 @@ Responses:
 
 #### POST /settings/test-ai
 
-Test connectivity to the configured LLM provider.
+Test connectivity to the configured LLM provider, or to one fallback provider.
+
+Without a query this tests the primary provider. Pass provider to test a specific provider using its saved settings, for example a fallback.
+
+Query parameters:
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" | no | Provider to test using its saved settings |
+
+Responses:
+
+| Status | Content type | Schema | Description |
+|---|---|---|---|
+| `200` | application/json | `ConnectivityTestResponse` | Connectivity result |
+
+#### POST /settings/test-embeddings
+
+Test the configured embedding provider by embedding a short probe string.
 
 Responses:
 
@@ -4407,6 +4430,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | `llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | Resolved provider |
 | `llm.model` | string \| null | yes | Resolved model |
 | `llm.base_url` | string \| null | yes | Resolved base URL |
+| `llm_fallbacks` | array<RuntimeLlmCapability> | yes | Fallback LLM providers in order, including ones that are not fully configured |
 | `embeddings` | RuntimeEmbeddingCapability | yes |  |
 | `embeddings.enabled` | boolean | yes | Whether this runtime feature is usable |
 | `embeddings.provider` | "openai" \| "ollama" \| "openai_compatible" \| "none" | yes | Resolved embedding provider |
@@ -4432,6 +4456,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 |---|---|---:|---|
 | `ai` | object | yes |  |
 | `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | LLM provider |
+| `ai.fallbacks` | array<"openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm"> | yes | Ordered fallback LLM providers tried when the primary fails. Each uses its own saved settings |
 | `ai.openai` | object | yes |  |
 | `ai.openai.api_key` | string | yes | Redacted OpenAI API key. Empty string means unset |
 | `ai.openai.model` | string | yes | OpenAI chat model |
@@ -4469,6 +4494,10 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | `ai.embeddings` | object | yes |  |
 | `ai.embeddings.provider` | "openai" \| "ollama" \| "openai_compatible" | yes | Embedding provider |
 | `ai.embeddings.model` | string | yes | Embedding model |
+| `ai.embeddings.openai` | object | yes |  |
+| `ai.embeddings.openai.api_key` | string | yes | Redacted OpenAI embedding API key. Empty string means fall back to the OpenAI LLM key or EMBEDDING_API_KEY |
+| `ai.embeddings.ollama` | object | yes |  |
+| `ai.embeddings.ollama.base_url` | string | yes | Ollama base URL for embeddings. Empty string means fall back to the Ollama LLM base URL |
 | `ai.embeddings.openai_compatible` | object | yes |  |
 | `ai.embeddings.openai_compatible.api_key` | string | yes | Redacted custom OpenAI-compatible embedding API key. Empty string means unset |
 | `ai.embeddings.openai_compatible.base_url` | string | yes | Custom OpenAI-compatible embeddings base URL |
@@ -4499,6 +4528,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | `runtime.llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | Resolved provider |
 | `runtime.llm.model` | string \| null | yes | Resolved model |
 | `runtime.llm.base_url` | string \| null | yes | Resolved base URL |
+| `runtime.llm_fallbacks` | array<RuntimeLlmCapability> | yes | Fallback LLM providers in order, including ones that are not fully configured |
 | `runtime.embeddings` | RuntimeEmbeddingCapability | yes |  |
 | `runtime.embeddings.enabled` | boolean | yes | Whether this runtime feature is usable |
 | `runtime.embeddings.provider` | "openai" \| "ollama" \| "openai_compatible" \| "none" | yes | Resolved embedding provider |
@@ -4516,6 +4546,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 |---|---|---:|---|
 | `ai` | object | no |  |
 | `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | no | LLM provider |
+| `ai.fallbacks` | array<"openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm"> | no | Ordered fallback LLM providers; empty array disables fallback |
 | `ai.openai` | object | no |  |
 | `ai.openai.api_key` | string | no | OpenAI API key, empty string clears it |
 | `ai.openai.model` | string | no | OpenAI chat model |
@@ -4553,6 +4584,10 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | `ai.embeddings` | object | no |  |
 | `ai.embeddings.provider` | "openai" \| "ollama" \| "openai_compatible" | no | Embedding provider |
 | `ai.embeddings.model` | string | no | Embedding model |
+| `ai.embeddings.openai` | object | no |  |
+| `ai.embeddings.openai.api_key` | string | no | OpenAI embedding API key, empty string clears it |
+| `ai.embeddings.ollama` | object | no |  |
+| `ai.embeddings.ollama.base_url` | string | no | Ollama base URL for embeddings, empty string falls back to the LLM Ollama URL |
 | `ai.embeddings.openai_compatible` | object | no |  |
 | `ai.embeddings.openai_compatible.api_key` | string | no | Custom OpenAI-compatible embedding API key, empty string clears it |
 | `ai.embeddings.openai_compatible.base_url` | string | no | Custom OpenAI-compatible embeddings base URL |
@@ -4587,6 +4622,7 @@ Response data
 | `data` | Settings | yes |  |
 | `data.ai` | object | yes |  |
 | `data.ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | LLM provider |
+| `data.ai.fallbacks` | array<"openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm"> | yes | Ordered fallback LLM providers tried when the primary fails. Each uses its own saved settings |
 | `data.ai.openai` | object | yes |  |
 | `data.ai.openai.api_key` | string | yes | Redacted OpenAI API key. Empty string means unset |
 | `data.ai.openai.model` | string | yes | OpenAI chat model |
@@ -4624,6 +4660,10 @@ Response data
 | `data.ai.embeddings` | object | yes |  |
 | `data.ai.embeddings.provider` | "openai" \| "ollama" \| "openai_compatible" | yes | Embedding provider |
 | `data.ai.embeddings.model` | string | yes | Embedding model |
+| `data.ai.embeddings.openai` | object | yes |  |
+| `data.ai.embeddings.openai.api_key` | string | yes | Redacted OpenAI embedding API key. Empty string means fall back to the OpenAI LLM key or EMBEDDING_API_KEY |
+| `data.ai.embeddings.ollama` | object | yes |  |
+| `data.ai.embeddings.ollama.base_url` | string | yes | Ollama base URL for embeddings. Empty string means fall back to the Ollama LLM base URL |
 | `data.ai.embeddings.openai_compatible` | object | yes |  |
 | `data.ai.embeddings.openai_compatible.api_key` | string | yes | Redacted custom OpenAI-compatible embedding API key. Empty string means unset |
 | `data.ai.embeddings.openai_compatible.base_url` | string | yes | Custom OpenAI-compatible embeddings base URL |
@@ -4654,6 +4694,7 @@ Response data
 | `data.runtime.llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | Resolved provider |
 | `data.runtime.llm.model` | string \| null | yes | Resolved model |
 | `data.runtime.llm.base_url` | string \| null | yes | Resolved base URL |
+| `data.runtime.llm_fallbacks` | array<RuntimeLlmCapability> | yes | Fallback LLM providers in order, including ones that are not fully configured |
 | `data.runtime.embeddings` | RuntimeEmbeddingCapability | yes |  |
 | `data.runtime.embeddings.enabled` | boolean | yes | Whether this runtime feature is usable |
 | `data.runtime.embeddings.provider` | "openai" \| "ollama" \| "openai_compatible" \| "none" | yes | Resolved embedding provider |
@@ -5061,6 +5102,7 @@ Redacted local diagnostics payload for user-shared support bundles
 | `providers.llm.configured` | boolean | yes | Whether LLM enrichment can run with current settings |
 | `providers.llm.model` | string \| null | yes | Resolved or selected LLM model |
 | `providers.llm.base_url` | string \| null | yes | Resolved or selected LLM base URL with credentials, query strings, and fragments removed |
+| `providers.llm_fallbacks` | array<object> | yes | Fallback LLM providers in the order they are tried |
 | `providers.embeddings` | object | yes |  |
 | `providers.embeddings.provider` | string | yes | Selected embedding provider |
 | `providers.embeddings.configured` | boolean | yes | Whether embedding-backed features can run with current settings |
@@ -5129,6 +5171,7 @@ Response data
 | `data.providers.llm.configured` | boolean | yes | Whether LLM enrichment can run with current settings |
 | `data.providers.llm.model` | string \| null | yes | Resolved or selected LLM model |
 | `data.providers.llm.base_url` | string \| null | yes | Resolved or selected LLM base URL with credentials, query strings, and fragments removed |
+| `data.providers.llm_fallbacks` | array<object> | yes | Fallback LLM providers in the order they are tried |
 | `data.providers.embeddings` | object | yes |  |
 | `data.providers.embeddings.provider` | string | yes | Selected embedding provider |
 | `data.providers.embeddings.configured` | boolean | yes | Whether embedding-backed features can run with current settings |

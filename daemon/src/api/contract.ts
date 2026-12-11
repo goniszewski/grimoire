@@ -1109,6 +1109,10 @@ const schemas = {
   RuntimeCapabilities: objectSchema(
     {
       llm: ref("RuntimeLlmCapability"),
+      llm_fallbacks: arrayOf(
+        ref("RuntimeLlmCapability"),
+        "Fallback LLM providers in order, including ones that are not fully configured"
+      ),
       embeddings: ref("RuntimeEmbeddingCapability"),
       capabilities: objectSchema(
         {
@@ -1120,7 +1124,7 @@ const schemas = {
         ["enrichment", "semantic_search", "related_bookmarks", "organization_agent"]
       ),
     },
-    ["llm", "embeddings", "capabilities"]
+    ["llm", "llm_fallbacks", "embeddings", "capabilities"]
   ),
   SettingsBackupSchedule: objectSchema(
     {
@@ -1137,6 +1141,10 @@ const schemas = {
           provider: stringSchema("LLM provider", {
             enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm", "none"],
           }),
+      fallbacks: arrayOf(
+        stringSchema("Fallback LLM provider", { enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm"] }),
+        "Ordered fallback LLM providers tried when the primary fails. Each uses its own saved settings"
+      ),
           openai: objectSchema(
             {
               api_key: stringSchema("Redacted OpenAI API key. Empty string means unset"),
@@ -1211,6 +1219,23 @@ const schemas = {
             {
               provider: stringSchema("Embedding provider", { enum: ["openai", "ollama", "openai_compatible"] }),
               model: stringSchema("Embedding model"),
+              openai: objectSchema(
+                {
+                  api_key: stringSchema(
+                    "Redacted OpenAI embedding API key. Empty string means fall back to the OpenAI LLM key or EMBEDDING_API_KEY"
+                  ),
+                },
+                ["api_key"]
+              ),
+              ollama: objectSchema(
+                {
+                  base_url: stringSchema(
+                    "Ollama base URL for embeddings. Empty string means fall back to the Ollama LLM base URL",
+                    { format: "uri" }
+                  ),
+                },
+                ["base_url"]
+              ),
               openai_compatible: objectSchema(
                 {
                   api_key: stringSchema("Redacted custom OpenAI-compatible embedding API key. Empty string means unset"),
@@ -1220,11 +1245,12 @@ const schemas = {
                 ["api_key", "base_url", "model"]
               ),
             },
-            ["provider", "model", "openai_compatible"]
+            ["provider", "model", "openai", "ollama", "openai_compatible"]
           ),
         },
         [
           "provider",
+          "fallbacks",
           "openai",
           "ollama",
           "anthropic",
@@ -1283,6 +1309,10 @@ const schemas = {
       provider: stringSchema("LLM provider", {
         enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm", "none"],
       }),
+      fallbacks: arrayOf(
+        stringSchema("Fallback LLM provider", { enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm"] }),
+        "Ordered fallback LLM providers; empty array disables fallback"
+      ),
       openai: objectSchema({
         api_key: stringSchema("OpenAI API key, empty string clears it"),
         model: stringSchema("OpenAI chat model"),
@@ -1329,6 +1359,14 @@ const schemas = {
       embeddings: objectSchema({
         provider: stringSchema("Embedding provider", { enum: ["openai", "ollama", "openai_compatible"] }),
         model: stringSchema("Embedding model"),
+        openai: objectSchema({
+          api_key: stringSchema("OpenAI embedding API key, empty string clears it"),
+        }),
+        ollama: objectSchema({
+          base_url: stringSchema("Ollama base URL for embeddings, empty string falls back to the LLM Ollama URL", {
+            format: "uri",
+          }),
+        }),
         openai_compatible: objectSchema({
           api_key: stringSchema("Custom OpenAI-compatible embedding API key, empty string clears it"),
           base_url: stringSchema("Custom OpenAI-compatible embeddings base URL", { format: "uri" }),
@@ -1772,6 +1810,22 @@ const schemas = {
             },
             ["provider", "configured", "model", "base_url"]
           ),
+          llm_fallbacks: arrayOf(
+            objectSchema(
+              {
+                provider: stringSchema("Fallback LLM provider"),
+                configured: booleanSchema("Whether this fallback can run with current settings"),
+                model: nullable(stringSchema("Resolved or selected fallback model")),
+                base_url: nullable(
+                  stringSchema("Fallback base URL with credentials, query strings, and fragments removed", {
+                    format: "uri",
+                  })
+                ),
+              },
+              ["provider", "configured", "model", "base_url"]
+            ),
+            "Fallback LLM providers in the order they are tried"
+          ),
           embeddings: objectSchema(
             {
               provider: stringSchema("Selected embedding provider"),
@@ -1787,7 +1841,7 @@ const schemas = {
             ["provider", "configured", "model", "base_url"]
           ),
         },
-        ["llm", "embeddings"]
+        ["llm", "llm_fallbacks", "embeddings"]
       ),
       backup: objectSchema(
         {
@@ -3124,7 +3178,23 @@ export const apiContract = {
       method: "POST",
       path: "/settings/test-ai",
       tag: "Settings",
-      summary: "Test connectivity to the configured LLM provider.",
+      summary: "Test connectivity to the configured LLM provider, or to one fallback provider.",
+      description:
+        "Without a query this tests the primary provider. Pass provider to test a specific provider using its saved settings, for example a fallback.",
+      request: {
+        query: objectSchema({
+          provider: stringSchema("Provider to test using its saved settings", {
+            enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm"],
+          }),
+        }),
+      },
+      responses: { "200": jsonResponse("Connectivity result", ref("ConnectivityTestResponse")) },
+    },
+    {
+      method: "POST",
+      path: "/settings/test-embeddings",
+      tag: "Settings",
+      summary: "Test the configured embedding provider by embedding a short probe string.",
       responses: { "200": jsonResponse("Connectivity result", ref("ConnectivityTestResponse")) },
     },
     {

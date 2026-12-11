@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import React from "react";
@@ -18,6 +18,7 @@ vi.mock("@/lib/api", () => ({
   getDiagnostics: vi.fn(),
   getSettings: vi.fn(),
   testAiConnection: vi.fn(),
+  testEmbeddingsConnection: vi.fn(),
   reprocessBookmarks: vi.fn(),
   updateSettings: vi.fn(),
   checkHealthAfterRestore: vi.fn(),
@@ -82,6 +83,7 @@ const mockedUseRestoreEncryptedBackupPackage = backupHooks.useRestoreEncryptedBa
 function settingsResponse(aiPatch: Record<string, unknown> = {}) {
   const ai = {
     provider: "none" as const,
+    fallbacks: [] as string[],
     openai: { api_key: "", model: "gpt-4o-mini" },
     ollama: { base_url: "http://localhost:11434", model: "llama3" },
     anthropic: {
@@ -118,6 +120,8 @@ function settingsResponse(aiPatch: Record<string, unknown> = {}) {
     embeddings: {
       provider: "openai" as const,
       model: "text-embedding-3-small",
+      openai: { api_key: "" },
+      ollama: { base_url: "" },
       openai_compatible: {
         api_key: "",
         base_url: "http://localhost:8000/v1",
@@ -154,6 +158,7 @@ function settingsResponse(aiPatch: Record<string, unknown> = {}) {
           model: null,
           base_url: null,
         },
+        llm_fallbacks: [] as unknown[],
         embeddings: {
           enabled: false,
           provider: "openai" as const,
@@ -207,6 +212,7 @@ beforeEach(() => {
       daemon: { status: "ok", uptime_ms: 1000, queue_size: 0, queue: { pending: 0, running: 0, done: 0, failed: 0 } },
       providers: {
         llm: { provider: "none", configured: false, model: null, base_url: null },
+        llm_fallbacks: [],
         embeddings: { provider: "openai", configured: false, model: "text-embedding-3-small", base_url: "https://api.openai.com/v1" },
       },
       backup: {
@@ -297,7 +303,7 @@ describe("Browser Integration guidance", () => {
 
     expect(await screen.findByText("Browser Integration")).toBeInTheDocument();
     expect(screen.getByText(/official browser extension, bookmarklets, MCP clients/)).toBeInTheDocument();
-    expect(screen.getByText(/Create one for the official browser extension, a bookmarklet, an MCP client/)).toBeInTheDocument();
+    expect(await screen.findByText(/Create one for the official browser extension, a bookmarklet, an MCP client/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Setup guide" }));
     expect(screen.getByText("Using integration tokens")).toBeInTheDocument();
@@ -663,6 +669,203 @@ describe("Settings backup verification", () => {
   });
 });
 
+describe("Settings embedding provider", () => {
+  it("edits the embedding Ollama URL independently of a remote LLM provider and saves it", async () => {
+    const updateSettings = api.updateSettings as unknown as ReturnType<typeof vi.fn>;
+    updateSettings.mockResolvedValue(settingsResponse());
+    mockedGetSettings.mockResolvedValue(
+      settingsResponse({
+        provider: "anthropic" as const,
+        embeddings: {
+          provider: "ollama" as const,
+          model: "nomic-embed-text",
+          openai: { api_key: "" },
+          ollama: { base_url: "" },
+          openai_compatible: { api_key: "", base_url: "http://localhost:8000/v1", model: "x" },
+        },
+      })
+    );
+
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    const url = await screen.findByPlaceholderText("http://localhost:11434");
+    fireEvent.change(url, { target: { value: "http://embed-host:11434" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(updateSettings).toHaveBeenCalled());
+    const payload = updateSettings.mock.calls[0][0] as {
+      ai: { embeddings: { ollama: { base_url: string } } };
+    };
+    expect(payload.ai.embeddings.ollama.base_url).toBe("http://embed-host:11434");
+  });
+});
+
+describe("Settings fallback providers and embedding tools", () => {
+  const mockedTestEmbeddings = (api as unknown as { testEmbeddingsConnection: ReturnType<typeof vi.fn> })
+    .testEmbeddingsConnection;
+
+  function anthropicPrimary() {
+    return settingsResponse({
+      provider: "anthropic" as const,
+      anthropic: { api_key: "***", base_url: "https://api.anthropic.com", model: "claude-sonnet-4-6" },
+    });
+  }
+
+  it("hides fallback providers when AI is off", async () => {
+    render(<Settings />, { wrapper: makeWrapper() });
+    await screen.findByText("Embedding Provider");
+    expect(screen.queryByText("Fallback providers")).not.toBeInTheDocument();
+  });
+
+  it("adds, orders and removes fallbacks, and saves them in order", async () => {
+    const updateSettings = api.updateSettings as unknown as ReturnType<typeof vi.fn>;
+    updateSettings.mockResolvedValue(anthropicPrimary());
+    mockedGetSettings.mockResolvedValue(anthropicPrimary());
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    expect(await screen.findByText("Fallback providers")).toBeInTheDocument();
+    expect(screen.getByText(/No fallbacks/)).toBeInTheDocument();
+
+    const addFallback = async (label: string) => {
+      fireEvent.click(screen.getByRole("combobox", { name: "Add fallback provider" }));
+      fireEvent.click(await screen.findByRole("option", { name: label }));
+    };
+    await addFallback("OpenRouter");
+    await addFallback("Ollama");
+
+    const list = screen.getByRole("list", { name: "Fallback providers in order" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      expect.stringContaining("OpenRouter"),
+      expect.stringContaining("Ollama"),
+    ]);
+
+    // The primary provider is never offered as a fallback.
+    fireEvent.click(screen.getByRole("combobox", { name: "Add fallback provider" }));
+    expect(screen.queryByRole("option", { name: "Anthropic" })).not.toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Move Ollama up" }));
+    expect(
+      within(list).getAllByRole("listitem").map((li) => li.textContent)
+    ).toEqual([expect.stringContaining("Ollama"), expect.stringContaining("OpenRouter")]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove OpenRouter fallback" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(updateSettings).toHaveBeenCalled());
+    const payload = updateSettings.mock.calls[0][0] as { ai: { fallbacks: string[] } };
+    expect(payload.ai.fallbacks).toEqual(["ollama"]);
+  });
+
+  it("tests a specific fallback provider", async () => {
+    mockedGetSettings.mockResolvedValue({
+      data: {
+        ...anthropicPrimary().data,
+        ai: { ...anthropicPrimary().data.ai, fallbacks: ["ollama"] },
+        runtime: {
+          ...anthropicPrimary().data.runtime,
+          llm_fallbacks: [{ enabled: true, provider: "ollama", model: "llama3", base_url: "http://localhost:11434/v1" }],
+        },
+      },
+    });
+    mockedTestAiConnection.mockResolvedValue({ ok: true });
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    expect(await screen.findByText("configured")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Test Ollama fallback" }));
+
+    await waitFor(() => expect(mockedTestAiConnection).toHaveBeenCalledWith("ollama"));
+    expect(await screen.findByText("Connected")).toBeInTheDocument();
+  });
+
+  it("tests the embedding provider and shows the result", async () => {
+    mockedTestEmbeddings.mockResolvedValue({ ok: true, message: "Received a 768-dimension vector" });
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Test embeddings" }));
+
+    expect(await screen.findByText("Received a 768-dimension vector")).toBeInTheDocument();
+  });
+
+  it("applies the local Ollama embedding preset", async () => {
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    fireEvent.click(await screen.findByRole("button", { name: /Local \(Ollama\)/ }));
+
+    expect(screen.getByRole("button", { name: /Local \(Ollama\)/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByDisplayValue("nomic-embed-text")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Unsaved AI settings" })).toBeInTheDocument();
+  });
+
+  it("removes a provider from the fallback list when it becomes the primary", async () => {
+    const base = anthropicPrimary();
+    mockedGetSettings.mockResolvedValue({
+      data: { ...base.data, ai: { ...base.data.ai, fallbacks: ["ollama", "deepseek"] } },
+    });
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    const list = await screen.findByRole("list", { name: "Fallback providers in order" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("combobox", { name: "LLM provider" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Ollama" }));
+
+    const after = screen.getByRole("list", { name: "Fallback providers in order" });
+    const items = within(after).getAllByRole("listitem");
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveTextContent("DeepSeek");
+  });
+
+  it("switches the shared embedding model to the new provider's default", async () => {
+    render(<Settings />, { wrapper: makeWrapper() });
+    await screen.findByDisplayValue("text-embedding-3-small");
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Embedding provider" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Ollama" }));
+
+    expect(screen.getByDisplayValue("nomic-embed-text")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("text-embedding-3-small")).not.toBeInTheDocument();
+  });
+
+  it("keeps a custom embedding model when switching providers", async () => {
+    const base = settingsResponse();
+    mockedGetSettings.mockResolvedValue({
+      data: { ...base.data, ai: { ...base.data.ai, embeddings: { ...base.data.ai.embeddings, model: "my-embed" } } },
+    });
+    render(<Settings />, { wrapper: makeWrapper() });
+    await screen.findByDisplayValue("my-embed");
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Embedding provider" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Ollama" }));
+
+    expect(screen.getByDisplayValue("my-embed")).toBeInTheDocument();
+  });
+
+  it("asks before leaving with unsaved AI changes", async () => {
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    fireEvent.click(await screen.findByRole("button", { name: /Local \(Ollama\)/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Discard unsaved AI settings?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("restores the saved values with Discard", async () => {
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    fireEvent.click(await screen.findByRole("button", { name: /Local \(Ollama\)/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "Unsaved AI settings" })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: /Local \(Ollama\)/ })).toHaveAttribute("aria-pressed", "false");
+  });
+});
+
 describe("Settings library maintenance", () => {
   it("queues failed-bookmark reprocessing and shows batch progress counts", async () => {
     render(<Settings />, { wrapper: makeWrapper() });
@@ -686,6 +889,12 @@ describe("Settings library maintenance", () => {
     fireEvent.click(await screen.findByLabelText("Allow AI field updates"));
     fireEvent.click(screen.getByRole("button", { name: "Reprocess all" }));
 
+    // Destructive when AI fields are replaced: nothing runs until confirmed.
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("existing summaries and categories will be overwritten");
+    expect(mockedReprocessBookmarks).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reprocess all" }));
+
     await waitFor(() => {
       expect(mockedReprocessBookmarks).toHaveBeenCalledWith({
         mode: "all",
@@ -694,9 +903,36 @@ describe("Settings library maintenance", () => {
     });
   });
 
-  it("queues embedding-only refresh jobs", async () => {
+  it("does not reprocess everything when the confirmation is cancelled", async () => {
     render(<Settings />, { wrapper: makeWrapper() });
 
+    fireEvent.click(await screen.findByRole("button", { name: "Reprocess all" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+
+    expect(mockedReprocessBookmarks).not.toHaveBeenCalled();
+  });
+
+  it("disables embedding rebuild until an embedding provider is configured", async () => {
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    expect(await screen.findByRole("button", { name: "Rebuild embeddings" })).toBeDisabled();
+    expect(screen.getByTestId("embeddings-status")).toHaveTextContent("Not configured");
+  });
+
+  it("queues embedding-only refresh jobs", async () => {
+    const base = settingsResponse();
+    mockedGetSettings.mockResolvedValue({
+      data: {
+        ...base.data,
+        runtime: {
+          ...base.data.runtime,
+          embeddings: { ...base.data.runtime.embeddings, enabled: true },
+        },
+      },
+    });
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    expect(await screen.findByTestId("embeddings-status")).toHaveTextContent("Active");
     fireEvent.click(await screen.findByRole("button", { name: "Rebuild embeddings" }));
 
     await waitFor(() => {
@@ -741,7 +977,7 @@ describe("Settings diagnostics", () => {
     render(<Settings />, { wrapper: makeWrapper() });
 
     expect(await screen.findByText("Diagnostics")).toBeInTheDocument();
-    expect(screen.getByText("1.1.0")).toBeInTheDocument();
+    expect(await screen.findByText("1.1.0")).toBeInTheDocument();
     expect(screen.getByText("native · darwin/arm64")).toBeInTheDocument();
     expect(screen.getByText("/Users/me/.local/share/littleimp")).toBeInTheDocument();
 
@@ -752,6 +988,30 @@ describe("Settings diagnostics", () => {
     });
     expect(writeText.mock.calls[0][0]).not.toContain("openai-secret");
     expect(writeText.mock.calls[0][0]).not.toContain("s3-secret-key");
+  });
+});
+
+describe("Settings diagnostics fallbacks", () => {
+  it("lists fallback providers in order", async () => {
+    const base = (await (mockedGetDiagnostics as unknown as () => Promise<{ data: { providers: Record<string, unknown> } }>)());
+    mockedGetDiagnostics.mockResolvedValue({
+      ...base,
+      data: {
+        ...base.data,
+        providers: {
+          ...base.data.providers,
+          llm_fallbacks: [
+            { provider: "ollama", configured: true, model: "llama3", base_url: "http://localhost:11434" },
+            { provider: "anthropic", configured: false, model: null, base_url: null },
+          ],
+        },
+      },
+    });
+
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    expect(await screen.findByText("1. ollama · llama3 · configured")).toBeInTheDocument();
+    expect(screen.getByText("2. anthropic · not configured")).toBeInTheDocument();
   });
 });
 

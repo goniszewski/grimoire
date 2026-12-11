@@ -6,7 +6,9 @@
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { Database } from "bun:sqlite";
-import { enrichBookmark } from "../../ai/enrichment.js";
+import { enrichBookmark, EnrichmentPersistError } from "../../ai/enrichment.js";
+import { runWithLlmFallback } from "../../ai/fallback.js";
+import type { ProviderLlmConfig } from "../../ai/llm-provider.js";
 import { makeTestDb } from "../helpers/db.js";
 import { mockFetch } from "../helpers/fetch.js";
 
@@ -407,6 +409,46 @@ describe("enrichBookmark", () => {
   });
 
   // ── HTTP error from LLM ─────────────────────────────────────────────────
+
+  it("tags a local database failure so it is never retried against a fallback", async () => {
+    const bookmarkId = insertBookmark(db);
+    globalThis.fetch = mockFetch(async () =>
+      makeLlmResponse(JSON.stringify({ summary: "S", tags: ["a"], category: "Article", confidence: 0.9 }))
+    );
+    db.run("DROP TABLE bookmark_tags");
+
+    await expect(
+      enrichBookmark(db, LLM_CONFIG, { bookmarkId, title: "T", content: "C" })
+    ).rejects.toBeInstanceOf(EnrichmentPersistError);
+  });
+
+  it("falls back to the next provider when the first LLM request fails, without double-writing", async () => {
+    const bookmarkId = insertBookmark(db);
+    const chain = [
+      { ...LLM_CONFIG, kind: "openai-compatible", provider: "openai", baseUrl: "https://primary.test/v1" },
+      { ...LLM_CONFIG, kind: "openai-compatible", provider: "ollama", baseUrl: "https://secondary.test/v1" },
+    ] as unknown as ProviderLlmConfig[];
+    const hosts: string[] = [];
+    globalThis.fetch = mockFetch(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url;
+      hosts.push(new URL(url).host);
+      if (url.includes("primary.test")) return new Response("unauthorized", { status: 401 });
+      return makeLlmResponse(
+        JSON.stringify({ summary: "From fallback", tags: ["x"], category: "Article", confidence: 0.8 })
+      );
+    });
+
+    await runWithLlmFallback(chain, (config) =>
+      enrichBookmark(db, config, { bookmarkId, title: "T", content: "C" })
+    );
+
+    expect(hosts).toContain("primary.test");
+    expect(hosts[hosts.length - 1]).toBe("secondary.test");
+    const row = db
+      .query<{ summary: string | null }, [string]>("SELECT summary FROM bookmark_content WHERE bookmark_id = ?")
+      .get(bookmarkId);
+    expect(row?.summary).toBe("From fallback");
+  });
 
   it("throws on LLM HTTP 400 (non-retryable) error", async () => {
     const bookmarkId = insertBookmark(db);

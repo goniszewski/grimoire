@@ -155,6 +155,12 @@ export function createDiagnosticsRoute(deps: DiagnosticsDeps): Hono {
             model: runtime.llm.model,
             base_url: redactDiagnosticUrl(runtime.llm.base_url),
           },
+          llm_fallbacks: runtime.llm_fallbacks.map((fallback) => ({
+            provider: fallback.provider,
+            configured: fallback.enabled,
+            model: fallback.model,
+            base_url: redactDiagnosticUrl(fallback.base_url),
+          })),
           embeddings: {
             provider: runtime.embeddings.provider,
             configured: runtime.embeddings.enabled,

@@ -96,7 +96,7 @@ over the environment until you change them in Settings or delete the keys from
 | `LLM_API_KEY` | Seeds OpenAI LLM execution and makes the default AI provider `openai`. |
 | `LLM_BASE_URL` | Optional OpenAI-compatible LLM endpoint override. |
 | `LLM_MODEL` | Default OpenAI LLM model. |
-| `EMBEDDING_API_KEY` | Optional embedding API key override. Falls back to `LLM_API_KEY`. |
+| `EMBEDDING_API_KEY` | Optional embedding API key override. Falls back to `LLM_API_KEY`. Used only when no key is saved in Settings. |
 | `EMBEDDING_BASE_URL` | Optional OpenAI-compatible embedding endpoint override. |
 | `EMBEDDING_MODEL` | Default embedding model. |
 
@@ -105,8 +105,18 @@ startup: Anthropic, OpenRouter, custom OpenAI-compatible chat endpoints,
 DeepSeek international, Cheaper Inference, and Requesty each have separate API
 key, base URL, and model fields. A LiteLLM proxy takes a base URL, a model chosen from the
 list the proxy serves, and an optional virtual key.
-Custom OpenAI-compatible embeddings use their own provider, API key, base URL,
-and model instead of sharing the selected LLM provider.
+Embeddings are configured independently of the LLM provider, so you can use a
+remote LLM with local embeddings:
+
+- **OpenAI** embeddings use the key saved under *Embedding Provider*; if empty,
+  the saved OpenAI LLM key (sent only to `api.openai.com`), then
+  `EMBEDDING_API_KEY` / `LLM_API_KEY`.
+- **Ollama** embeddings use their own base URL; if empty, the Ollama LLM URL.
+- **OpenAI compatible** embeddings have their own base URL, key and model.
+
+Optional **fallback LLM providers** (Settings → AI → Fallback providers) are
+tried in order when the primary provider fails during enrichment. Each fallback
+keeps its own credentials; embeddings have no fallback.
 
 Example OpenAI override:
 
@@ -137,11 +147,18 @@ curl -X PUT http://127.0.0.1:3210/settings \
       },
       "embeddings": {
         "provider": "ollama",
-        "model": "nomic-embed-text"
+        "model": "nomic-embed-text",
+        "ollama": { "base_url": "http://ollama:11434" }
       }
     }
   }'
 ```
+
+`embeddings.ollama.base_url` is optional when the LLM provider is also Ollama
+(it falls back to `ai.ollama.base_url`) but required when the LLM is remote.
+Inside a container, `localhost` is the Grimoire container itself; use the
+Ollama service name or `host.docker.internal` for an Ollama running on the
+host.
 
 The commented Ollama port mapping is loopback-only
 (`127.0.0.1:11434:11434`) so local tools can still reach Ollama without
