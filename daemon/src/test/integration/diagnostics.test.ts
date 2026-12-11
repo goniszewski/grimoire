@@ -266,6 +266,50 @@ describe("diagnostics endpoint", () => {
     }
   });
 
+  it("lists fallback LLM providers in order with redacted URLs and no secrets", async () => {
+    settingsManager.write({
+      ai: {
+        provider: "ollama",
+        fallbacks: ["openai_compatible", "anthropic"],
+        openai_compatible: {
+          api_key: "fallback-compat-secret",
+          base_url: "https://fb-user:fb-pass@fallback.example.test/v1?token=fb-secret",
+          model: "fallback-model",
+        },
+        anthropic: {
+          api_key: "fallback-anthropic-secret",
+          base_url: "https://api.anthropic.com",
+          model: "claude-test",
+        },
+      } as Settings["ai"],
+    });
+
+    const app = createApp({
+      db,
+      queue: new JobQueue(db),
+      startTime: new Date("2026-05-27T08:00:00.000Z"),
+      version: "9.9.9-test",
+      staticDir: false,
+    });
+
+    const res = await app.request("/diagnostics");
+    expect(res.status).toBe(200);
+    const json = await res.json() as {
+      data: { providers: { llm_fallbacks: Array<{ provider: string; configured: boolean; model: string | null; base_url: string | null }> } };
+    };
+
+    expect(json.data.providers.llm_fallbacks.map((f) => f.provider)).toEqual(["openai_compatible", "anthropic"]);
+    expect(json.data.providers.llm_fallbacks[0]).toMatchObject({
+      configured: true,
+      model: "fallback-model",
+      base_url: "https://fallback.example.test/v1",
+    });
+    const payload = JSON.stringify(json);
+    for (const sensitive of ["fallback-compat-secret", "fallback-anthropic-secret", "fb-user", "fb-pass", "fb-secret"]) {
+      expect(payload).not.toContain(sensitive);
+    }
+  });
+
   it("does not expose bookmark content, notes, or embedding vectors", async () => {
     const bookmarkId = "diagnostics-content-secret";
     db.run(

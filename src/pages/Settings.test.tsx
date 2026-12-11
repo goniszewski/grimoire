@@ -212,6 +212,7 @@ beforeEach(() => {
       daemon: { status: "ok", uptime_ms: 1000, queue_size: 0, queue: { pending: 0, running: 0, done: 0, failed: 0 } },
       providers: {
         llm: { provider: "none", configured: false, model: null, base_url: null },
+        llm_fallbacks: [],
         embeddings: { provider: "openai", configured: false, model: "text-embedding-3-small", base_url: "https://api.openai.com/v1" },
       },
       backup: {
@@ -987,6 +988,30 @@ describe("Settings diagnostics", () => {
     });
     expect(writeText.mock.calls[0][0]).not.toContain("openai-secret");
     expect(writeText.mock.calls[0][0]).not.toContain("s3-secret-key");
+  });
+});
+
+describe("Settings diagnostics fallbacks", () => {
+  it("lists fallback providers in order", async () => {
+    const base = (await (mockedGetDiagnostics as unknown as () => Promise<{ data: { providers: Record<string, unknown> } }>)());
+    mockedGetDiagnostics.mockResolvedValue({
+      ...base,
+      data: {
+        ...base.data,
+        providers: {
+          ...base.data.providers,
+          llm_fallbacks: [
+            { provider: "ollama", configured: true, model: "llama3", base_url: "http://localhost:11434" },
+            { provider: "anthropic", configured: false, model: null, base_url: null },
+          ],
+        },
+      },
+    });
+
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    expect(await screen.findByText("1. ollama · llama3 · configured")).toBeInTheDocument();
+    expect(screen.getByText("2. anthropic · not configured")).toBeInTheDocument();
   });
 });
 

@@ -24,6 +24,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   confirmation before "Reprocess all". Backup cards are ordered folder →
   schedule → remote → create/restore.
 
+- Diagnostics (Settings and `GET /diagnostics`) list fallback LLM providers in
+  order as `providers.llm_fallbacks`, with redacted URLs and no secrets.
+
 ### Changed
 - "Rebuild embeddings" is disabled until an embedding provider is saved
   (previously it queued jobs that all failed).

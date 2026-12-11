@@ -5102,6 +5102,7 @@ Redacted local diagnostics payload for user-shared support bundles
 | `providers.llm.configured` | boolean | yes | Whether LLM enrichment can run with current settings |
 | `providers.llm.model` | string \| null | yes | Resolved or selected LLM model |
 | `providers.llm.base_url` | string \| null | yes | Resolved or selected LLM base URL with credentials, query strings, and fragments removed |
+| `providers.llm_fallbacks` | array<object> | yes | Fallback LLM providers in the order they are tried |
 | `providers.embeddings` | object | yes |  |
 | `providers.embeddings.provider` | string | yes | Selected embedding provider |
 | `providers.embeddings.configured` | boolean | yes | Whether embedding-backed features can run with current settings |
@@ -5170,6 +5171,7 @@ Response data
 | `data.providers.llm.configured` | boolean | yes | Whether LLM enrichment can run with current settings |
 | `data.providers.llm.model` | string \| null | yes | Resolved or selected LLM model |
 | `data.providers.llm.base_url` | string \| null | yes | Resolved or selected LLM base URL with credentials, query strings, and fragments removed |
+| `data.providers.llm_fallbacks` | array<object> | yes | Fallback LLM providers in the order they are tried |
 | `data.providers.embeddings` | object | yes |  |
 | `data.providers.embeddings.provider` | string | yes | Selected embedding provider |
 | `data.providers.embeddings.configured` | boolean | yes | Whether embedding-backed features can run with current settings |

@@ -10710,6 +10710,41 @@
                 ],
                 "additionalProperties": false
               },
+              "llm_fallbacks": {
+                "type": "array",
+                "description": "Fallback LLM providers in the order they are tried",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "description": "Fallback LLM provider"
+                    },
+                    "configured": {
+                      "type": "boolean",
+                      "description": "Whether this fallback can run with current settings"
+                    },
+                    "model": {
+                      "type": "string",
+                      "description": "Resolved or selected fallback model",
+                      "nullable": true
+                    },
+                    "base_url": {
+                      "type": "string",
+                      "description": "Fallback base URL with credentials, query strings, and fragments removed",
+                      "format": "uri",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "configured",
+                    "model",
+                    "base_url"
+                  ],
+                  "additionalProperties": false
+                }
+              },
               "embeddings": {
                 "type": "object",
                 "properties": {
@@ -10744,6 +10779,7 @@
             },
             "required": [
               "llm",
+              "llm_fallbacks",
               "embeddings"
             ],
             "additionalProperties": false

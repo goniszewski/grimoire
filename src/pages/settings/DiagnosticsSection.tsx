@@ -108,6 +108,18 @@ export function DiagnosticsSection() {
                     </span>
                     <span className="text-muted-foreground">LLM</span>
                     <span>{diagnosticsProviderLabel(diagnostics.providers.llm)}</span>
+                    {diagnostics.providers.llm_fallbacks?.length > 0 && (
+                      <>
+                        <span className="text-muted-foreground">Fallbacks</span>
+                        <span className="space-y-0.5">
+                          {diagnostics.providers.llm_fallbacks.map((fallback, index) => (
+                            <span key={`${fallback.provider}-${index}`} className="block">
+                              {index + 1}. {diagnosticsProviderLabel(fallback)}
+                            </span>
+                          ))}
+                        </span>
+                      </>
+                    )}
                     <span className="text-muted-foreground">Embeddings</span>
                     <span>{diagnosticsProviderLabel(diagnostics.providers.embeddings)}</span>
                     <span className="text-muted-foreground">Logs</span>

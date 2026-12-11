@@ -1810,6 +1810,22 @@ const schemas = {
             },
             ["provider", "configured", "model", "base_url"]
           ),
+          llm_fallbacks: arrayOf(
+            objectSchema(
+              {
+                provider: stringSchema("Fallback LLM provider"),
+                configured: booleanSchema("Whether this fallback can run with current settings"),
+                model: nullable(stringSchema("Resolved or selected fallback model")),
+                base_url: nullable(
+                  stringSchema("Fallback base URL with credentials, query strings, and fragments removed", {
+                    format: "uri",
+                  })
+                ),
+              },
+              ["provider", "configured", "model", "base_url"]
+            ),
+            "Fallback LLM providers in the order they are tried"
+          ),
           embeddings: objectSchema(
             {
               provider: stringSchema("Selected embedding provider"),
@@ -1825,7 +1841,7 @@ const schemas = {
             ["provider", "configured", "model", "base_url"]
           ),
         },
-        ["llm", "embeddings"]
+        ["llm", "llm_fallbacks", "embeddings"]
       ),
       backup: objectSchema(
         {

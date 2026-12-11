@@ -321,6 +321,7 @@ export interface ApiDiagnostics {
   };
   providers: {
     llm: ApiDiagnosticsProviderStatus;
+    llm_fallbacks: ApiDiagnosticsProviderStatus[];
     embeddings: ApiDiagnosticsProviderStatus;
   };
   backup: {
