@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   limit is not made worse. Rate-limit errors now say what happened.
 - Bookmark enrichment allows reasoning models room to answer, and DeepSeek is
   asked not to think before categorising.
+- The Add dialog accepts a list pasted from Safari's **Copy Links**, which puts
+  each tab's title above its link. The title lines are skipped instead of being
+  reported as invalid URLs.
 
 ## [1.6.0] - 2026-12-10
 
