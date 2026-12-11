@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
+import { parsePastedLinks } from "@/lib/pasted-links";
 import { isSafeExternalBookmarkUrl } from "@/lib/safe-url";
 import { toast } from "@/hooks/use-toast";
 import type { SharePrefill } from "@/lib/share-link";
@@ -110,7 +111,7 @@ export function AddBookmarkDialog({ open, onOpenChange, onAdd, prefill }: AddBoo
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const items = urls.split(/[\s]+/).map((value) => value.trim()).filter(Boolean);
+    const { links: items, skippedTitles } = parsePastedLinks(urls);
     if (items.length === 0 || items.length > 500) {
       setError("Enter 1–500 URLs, one per line.");
       return;
@@ -153,7 +154,8 @@ export function AddBookmarkDialog({ open, onOpenChange, onAdd, prefill }: AddBoo
       } else {
         clearDraft(newBookmarkDraftKey);
         resetForm();
-        const confirmation = `${saved} saved to Grimoire${readLater ? " and added to Later" : ""}. You can close the original tabs.`;
+        const skipped = skippedTitles > 0 ? ` Skipped ${skippedTitles} title ${skippedTitles === 1 ? "line" : "lines"}.` : "";
+        const confirmation = `${saved} saved to Grimoire${readLater ? " and added to Later" : ""}.${skipped} You can close the original tabs.`;
         if (items.length === 1) {
           toast({ title: "Bookmark saved", description: confirmation });
           onOpenChange(false);
@@ -221,7 +223,7 @@ export function AddBookmarkDialog({ open, onOpenChange, onAdd, prefill }: AddBoo
               Cancel
             </Button>
             <Button type="submit" disabled={!urls.trim() || submitting}>
-              {submitting ? "Saving…" : urls.trim().split(/\s+/).length === 1 ? "Save Bookmark" : "Save links"}
+              {submitting ? "Saving…" : parsePastedLinks(urls).links.length === 1 ? "Save Bookmark" : "Save links"}
             </Button>
           </div>
         </form>
