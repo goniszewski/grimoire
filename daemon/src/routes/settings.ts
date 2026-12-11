@@ -118,7 +118,10 @@ export function createSettingsRoute(): Hono {
       return c.json({ ok: true });
     } catch (err) {
       log.warn("AI provider connectivity test failed", { provider, error: String(err) });
-      return c.json({ ok: false, error: `Connection failed: ${String(err)}` });
+      const hint = String(err).includes("HTTP 429")
+        ? "The provider is rate limiting requests. Free models have low limits: wait, or choose another model. "
+        : "";
+      return c.json({ ok: false, error: `Connection failed: ${hint}${String(err)}` });
     }
   });
 

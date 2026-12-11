@@ -178,7 +178,8 @@ export async function enrichBookmark(
     ],
     {
       jsonMode: true,
-      maxTokens: 512,
+      // A cap, not a target: reasoning models count their thinking against it.
+      maxTokens: 4096,
       validateContent: validateResponse,
     }
   );

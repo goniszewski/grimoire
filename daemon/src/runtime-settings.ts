@@ -212,6 +212,8 @@ function resolveLlmConfig(settings: Settings): EffectiveLlmConfig | null {
       baseUrl: normalizeBaseUrl(config.base_url, KEYED_OPENAI_COMPATIBLE_BASE_URLS[provider]),
       apiKey,
       model,
+      // DeepSeek thinks by default, which categorising a bookmark does not need.
+      ...(provider === "deepseek" ? { extraBody: { thinking: { type: "disabled" } } } : {}),
     };
   }
 

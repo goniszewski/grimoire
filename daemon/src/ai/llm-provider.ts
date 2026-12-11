@@ -4,9 +4,8 @@ import {
   LlmConfig,
   LlmError,
   chatCompletion,
+  completeWithRetries,
 } from "./llm-client.js";
-import { log } from "../logger.js";
-import { abortable } from "../lib/abortable.js";
 
 export type OpenAiCompatibleLlmProvider =
   | "openai"
@@ -35,13 +34,6 @@ export interface AnthropicLlmConfig {
 export type ProviderLlmConfig = OpenAiCompatibleLlmConfig | AnthropicLlmConfig;
 
 const ANTHROPIC_VERSION = "2023-06-01";
-const REQUEST_TIMEOUT_MS = 30_000;
-const MAX_ATTEMPTS = 3;
-const BASE_DELAY_MS = 1_000;
-
-async function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function anthropicMessagesUrl(baseUrl: string): string {
   return `${baseUrl.replace(/\/+$/, "")}/messages`;
@@ -84,91 +76,27 @@ function anthropicText(json: unknown): string {
     .trim();
 }
 
-async function anthropicMessages(
+function anthropicMessages(
   config: AnthropicLlmConfig,
   messages: ChatMessage[],
   opts: LlmCompletionOptions = {}
 ): Promise<string> {
-  const url = anthropicMessagesUrl(config.baseUrl);
-  const body = anthropicRequestBody(config, messages, opts);
-  let lastErr: LlmError | null = null;
-
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "anthropic-version": ANTHROPIC_VERSION,
-          "x-api-key": config.apiKey,
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-
-      if (res.status === 429 || res.status >= 500) {
-        const text = await abortable(controller.signal, res.text()).catch(() => "");
-        lastErr = new LlmError(`HTTP ${res.status}: ${text.slice(0, 200)}`, true);
-        log.warn("Anthropic request failed (retryable)", {
-          attempt,
-          status: res.status,
-          model: config.model,
-        });
-        if (attempt < MAX_ATTEMPTS) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
-        continue;
-      }
-
-      if (!res.ok) {
-        const text = await abortable(controller.signal, res.text()).catch(() => "");
-        throw new LlmError(`HTTP ${res.status}: ${text.slice(0, 200)}`, false);
-      }
-
-      let json: unknown;
-      try {
-        json = await abortable(controller.signal, res.json());
-      } catch {
-        throw new LlmError("Failed to parse Anthropic response JSON", true);
-      }
-
-      const content = anthropicText(json);
-      if (!content) {
-        throw new LlmError("Anthropic returned empty content", true);
-      }
-
-      const validationError = opts.validateContent?.(content);
-      if (validationError) {
-        log.warn("Anthropic response failed validation (retryable)", {
-          attempt,
-          error: validationError,
-          model: config.model,
-        });
-        throw new LlmError(validationError, true);
-      }
-
-      return content;
-    } catch (err) {
-
-      if (err instanceof LlmError) {
-        if (!err.retryable) throw err;
-        lastErr = err;
-        if (attempt < MAX_ATTEMPTS) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
-        continue;
-      }
-
-      const msg = err instanceof Error ? err.message : String(err);
-      lastErr = new LlmError(`Request timeout/network error: ${msg}`, true);
-      log.warn("Anthropic request error (retryable)", { attempt, error: msg, model: config.model });
-      if (attempt < MAX_ATTEMPTS) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
-    } finally {
-      // Cleared only after the body is read: the deadline covers the whole response.
-      clearTimeout(timer);
-    }
-  }
-
-  throw lastErr ?? new LlmError("Anthropic request failed after all retries", true);
+  return completeWithRetries(
+    {
+      label: "Anthropic",
+      url: anthropicMessagesUrl(config.baseUrl),
+      headers: {
+        "Content-Type": "application/json",
+        "anthropic-version": ANTHROPIC_VERSION,
+        "x-api-key": config.apiKey,
+      },
+      body: anthropicRequestBody(config, messages, opts),
+      model: config.model,
+      readContent: (json) =>
+        Array.isArray((json as { content?: unknown })?.content) ? anthropicText(json) : undefined,
+    },
+    opts
+  );
 }
 
 export async function providerChatCompletion(
@@ -187,7 +115,7 @@ export async function testProviderConnection(config: ProviderLlmConfig): Promise
     await providerChatCompletion(
       config,
       [{ role: "user", content: "ping" }],
-      { maxTokens: 1 }
+      { maxTokens: 16, connectionTest: true }
     );
   } catch (err) {
     if (err instanceof LlmError && err.message.startsWith("HTTP 400:")) {

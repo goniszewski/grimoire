@@ -24,6 +24,20 @@ describe("AddBookmarkDialog failures", () => {
   });
 });
 
+describe("AddBookmarkDialog pasted link lists", () => {
+  it("saves only the links from Safari's titled list", async () => {
+    window.localStorage.clear();
+    const onAdd = vi.fn().mockResolvedValue(undefined);
+    render(<AddBookmarkDialog open onOpenChange={vi.fn()} onAdd={onAdd} />);
+    fireEvent.change(screen.getByPlaceholderText("https://example.com/article"), {
+      target: { value: "First tab title\nhttps://example.com/one\n\nSecond tab title\nhttps://example.com/two" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save links" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("2 saved to Grimoire. Skipped 2 title lines.");
+    expect(onAdd.mock.calls.map(([url]) => url)).toEqual(["https://example.com/one", "https://example.com/two"]);
+  });
+});
+
 describe("AddBookmarkDialog share-link prefill and drafts", () => {
   const urlBox = () => screen.getByPlaceholderText("https://example.com/article");
   const DRAFT = "grimoire:draft:v1:new";
