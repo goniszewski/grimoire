@@ -81,6 +81,102 @@ async function sleep(ms: number): Promise<void> {
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
+interface RetriedCompletion {
+  /** Names the API in errors and log lines. */
+  label: "LLM" | "Anthropic";
+  url: string;
+  headers: Record<string, string>;
+  body: Record<string, unknown>;
+  model: string;
+  /** The completion's text, or undefined when the response is not a completion. */
+  readContent: (json: unknown) => string | undefined;
+}
+
+/** POSTs a completion request, retrying transient failures. */
+export async function completeWithRetries(
+  request: RetriedCompletion,
+  opts: LlmCompletionOptions = {}
+): Promise<string> {
+  const { label, url, headers, body, model, readContent } = request;
+  const maxAttempts = opts.connectionTest ? 1 : MAX_ATTEMPTS;
+  let lastErr: LlmError | null = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+
+      // Rate-limit / server error → retryable
+      if (res.status === 429 || res.status >= 500) {
+        const text = await abortable(controller.signal, res.text()).catch(() => "");
+        lastErr = new LlmError(`HTTP ${res.status}: ${text.slice(0, 200)}`, true);
+        log.warn(`${label} request failed (retryable)`, { attempt, status: res.status, model });
+        if (attempt < maxAttempts) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+        continue;
+      }
+
+      // Auth / bad request → not retryable
+      if (!res.ok) {
+        const text = await abortable(controller.signal, res.text()).catch(() => "");
+        throw new LlmError(`HTTP ${res.status}: ${text.slice(0, 200)}`, false);
+      }
+
+      let json: unknown;
+      try {
+        json = await abortable(controller.signal, res.json());
+      } catch {
+        throw new LlmError(`Failed to parse ${label} response JSON`, true);
+      }
+
+      const content = readContent(json);
+      if (opts.connectionTest && content !== undefined) return "";
+
+      const trimmedContent = content?.trim();
+      if (!trimmedContent) {
+        throw new LlmError(`${label} returned empty content`, true);
+      }
+
+      const validationError = opts.validateContent?.(trimmedContent);
+      if (validationError) {
+        log.warn(`${label} response failed validation (retryable)`, {
+          attempt,
+          error: validationError,
+          model,
+        });
+        throw new LlmError(validationError, true);
+      }
+
+      return trimmedContent;
+    } catch (err) {
+
+      if (err instanceof LlmError) {
+        if (!err.retryable) throw err;
+        lastErr = err;
+        if (attempt < maxAttempts) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+        continue;
+      }
+
+      // AbortError (timeout) → retryable
+      const msg = err instanceof Error ? err.message : String(err);
+      lastErr = new LlmError(`Request timeout/network error: ${msg}`, true);
+      log.warn(`${label} request error (retryable)`, { attempt, error: msg, model });
+      if (attempt < maxAttempts) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+    } finally {
+      // Cleared only after the body is read: the deadline covers the whole response.
+      clearTimeout(timer);
+    }
+  }
+
+  throw lastErr ?? new LlmError(`${label} request failed after all retries`, true);
+}
+
 /**
  * Send a chat-completion request with automatic retry on transient errors.
  * Returns the assistant message content string.
@@ -108,87 +204,20 @@ export async function chatCompletion(
   if (opts.maxTokens) body.max_tokens = opts.maxTokens;
   if (opts.jsonMode) body.response_format = { type: "json_object" };
 
-  const maxAttempts = opts.connectionTest ? 1 : MAX_ATTEMPTS;
-  let lastErr: LlmError | null = null;
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-
-      // Rate-limit / server error → retryable
-      if (res.status === 429 || res.status >= 500) {
-        const text = await abortable(controller.signal, res.text()).catch(() => "");
-        lastErr = new LlmError(`HTTP ${res.status}: ${text.slice(0, 200)}`, true);
-        log.warn("LLM request failed (retryable)", {
-          attempt,
-          status: res.status,
-          model: config.model,
-        });
-        if (attempt < maxAttempts) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
-        continue;
-      }
-
-      // Auth / bad request → not retryable
-      if (!res.ok) {
-        const text = await abortable(controller.signal, res.text()).catch(() => "");
-        throw new LlmError(`HTTP ${res.status}: ${text.slice(0, 200)}`, false);
-      }
-
-      let json: unknown;
-      try {
-        json = await abortable(controller.signal, res.json());
-      } catch {
-        throw new LlmError("Failed to parse LLM response JSON", true);
-      }
-
-      const message = (json as { choices?: Array<{ message?: { content?: string } }> })
-        ?.choices?.[0]?.message;
-      if (opts.connectionTest && message) return "";
-      const content = message?.content;
-
-      if (typeof content !== "string" || !content.trim()) {
-        throw new LlmError("LLM returned empty content", true);
-      }
-
-      const trimmedContent = content.trim();
-      const validationError = opts.validateContent?.(trimmedContent);
-      if (validationError) {
-        log.warn("LLM response failed validation (retryable)", {
-          attempt,
-          error: validationError,
-          model: config.model,
-        });
-        throw new LlmError(validationError, true);
-      }
-
-      return trimmedContent;
-    } catch (err) {
-
-      if (err instanceof LlmError) {
-        if (!err.retryable) throw err;
-        lastErr = err;
-        if (attempt < maxAttempts) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
-        continue;
-      }
-
-      // AbortError (timeout) → retryable
-      const msg = err instanceof Error ? err.message : String(err);
-      lastErr = new LlmError(`Request timeout/network error: ${msg}`, true);
-      log.warn("LLM request error (retryable)", { attempt, error: msg, model: config.model });
-      if (attempt < maxAttempts) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
-    } finally {
-      // Cleared only after the body is read: the deadline covers the whole response.
-      clearTimeout(timer);
-    }
-  }
-
-  throw lastErr ?? new LlmError("LLM request failed after all retries", true);
+  return completeWithRetries(
+    {
+      label: "LLM",
+      url,
+      headers,
+      body,
+      model: config.model,
+      readContent: (json) => {
+        const message = (json as { choices?: Array<{ message?: { content?: unknown } }> })
+          ?.choices?.[0]?.message;
+        if (!message) return undefined;
+        return typeof message.content === "string" ? message.content : "";
+      },
+    },
+    opts
+  );
 }
