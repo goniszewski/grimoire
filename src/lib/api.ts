@@ -403,6 +403,11 @@ export interface ApiSettings {
       base_url: SettingsDto["ai"]["requesty"]["base_url"];
       model: SettingsDto["ai"]["requesty"]["model"];
     };
+    atlara: {
+      api_key: SettingsDto["ai"]["atlara"]["api_key"];
+      base_url: SettingsDto["ai"]["atlara"]["base_url"];
+      model: SettingsDto["ai"]["atlara"]["model"];
+    };
     litellm: {
       api_key: SettingsDto["ai"]["litellm"]["api_key"];
       base_url: SettingsDto["ai"]["litellm"]["base_url"];

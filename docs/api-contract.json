@@ -3655,6 +3655,7 @@
             "deepseek",
             "cheaperinference",
             "requesty",
+            "atlara",
             "litellm",
             "none"
           ]
@@ -3811,6 +3812,7 @@
                 "deepseek",
                 "cheaperinference",
                 "requesty",
+                "atlara",
                 "litellm",
                 "none"
               ]
@@ -3830,6 +3832,7 @@
                   "deepseek",
                   "cheaperinference",
                   "requesty",
+                  "atlara",
                   "litellm"
                 ]
               }
@@ -4015,6 +4018,30 @@
               ],
               "additionalProperties": false
             },
+            "atlara": {
+              "type": "object",
+              "properties": {
+                "api_key": {
+                  "type": "string",
+                  "description": "Redacted Atlara API key. Empty string means unset"
+                },
+                "base_url": {
+                  "type": "string",
+                  "description": "Atlara OpenAI-compatible base URL",
+                  "format": "uri"
+                },
+                "model": {
+                  "type": "string",
+                  "description": "Atlara chat model"
+                }
+              },
+              "required": [
+                "api_key",
+                "base_url",
+                "model"
+              ],
+              "additionalProperties": false
+            },
             "litellm": {
               "type": "object",
               "properties": {
@@ -4128,6 +4155,7 @@
             "deepseek",
             "cheaperinference",
             "requesty",
+            "atlara",
             "litellm",
             "embeddings"
           ],
@@ -4271,6 +4299,7 @@
                 "deepseek",
                 "cheaperinference",
                 "requesty",
+                "atlara",
                 "litellm",
                 "none"
               ]
@@ -4290,6 +4319,7 @@
                   "deepseek",
                   "cheaperinference",
                   "requesty",
+                  "atlara",
                   "litellm"
                 ]
               }
@@ -4440,6 +4470,26 @@
                 "model": {
                   "type": "string",
                   "description": "Requesty chat model"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "atlara": {
+              "type": "object",
+              "properties": {
+                "api_key": {
+                  "type": "string",
+                  "description": "Atlara API key, empty string clears it"
+                },
+                "base_url": {
+                  "type": "string",
+                  "description": "Atlara OpenAI-compatible base URL",
+                  "format": "uri"
+                },
+                "model": {
+                  "type": "string",
+                  "description": "Atlara chat model"
                 }
               },
               "required": [],
@@ -9265,6 +9315,7 @@
                 "deepseek",
                 "cheaperinference",
                 "requesty",
+                "atlara",
                 "litellm"
               ]
             }
