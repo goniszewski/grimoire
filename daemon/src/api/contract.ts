@@ -1088,7 +1088,7 @@ const schemas = {
     {
       enabled: booleanSchema("Whether this runtime feature is usable"),
       provider: stringSchema("Resolved provider", {
-        enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm", "none"],
+        enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "atlara", "litellm", "none"],
       }),
       model: nullable(stringSchema("Resolved model")),
       base_url: nullable(stringSchema("Resolved base URL", { format: "uri" })),
@@ -1139,10 +1139,10 @@ const schemas = {
       ai: objectSchema(
         {
           provider: stringSchema("LLM provider", {
-            enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm", "none"],
+            enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "atlara", "litellm", "none"],
           }),
       fallbacks: arrayOf(
-        stringSchema("Fallback LLM provider", { enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm"] }),
+        stringSchema("Fallback LLM provider", { enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "atlara", "litellm"] }),
         "Ordered fallback LLM providers tried when the primary fails. Each uses its own saved settings"
       ),
           openai: objectSchema(
@@ -1207,6 +1207,14 @@ const schemas = {
             },
             ["api_key", "base_url", "model"]
           ),
+          atlara: objectSchema(
+            {
+              api_key: stringSchema("Redacted Atlara API key. Empty string means unset"),
+              base_url: stringSchema("Atlara OpenAI-compatible base URL", { format: "uri" }),
+              model: stringSchema("Atlara chat model"),
+            },
+            ["api_key", "base_url", "model"]
+          ),
           litellm: objectSchema(
             {
               api_key: stringSchema("Redacted LiteLLM proxy virtual key. Empty string means unset"),
@@ -1259,6 +1267,7 @@ const schemas = {
           "deepseek",
           "cheaperinference",
           "requesty",
+          "atlara",
           "litellm",
           "embeddings",
         ]
@@ -1307,10 +1316,10 @@ const schemas = {
   SettingsPatch: objectSchema({
     ai: objectSchema({
       provider: stringSchema("LLM provider", {
-        enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm", "none"],
+        enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "atlara", "litellm", "none"],
       }),
       fallbacks: arrayOf(
-        stringSchema("Fallback LLM provider", { enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm"] }),
+        stringSchema("Fallback LLM provider", { enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "atlara", "litellm"] }),
         "Ordered fallback LLM providers; empty array disables fallback"
       ),
       openai: objectSchema({
@@ -1350,6 +1359,11 @@ const schemas = {
         api_key: stringSchema("Requesty API key, empty string clears it"),
         base_url: stringSchema("Requesty OpenAI-compatible base URL", { format: "uri" }),
         model: stringSchema("Requesty chat model"),
+      }),
+      atlara: objectSchema({
+        api_key: stringSchema("Atlara API key, empty string clears it"),
+        base_url: stringSchema("Atlara OpenAI-compatible base URL", { format: "uri" }),
+        model: stringSchema("Atlara chat model"),
       }),
       litellm: objectSchema({
         api_key: stringSchema("LiteLLM proxy virtual key, empty string clears it"),
@@ -3184,7 +3198,7 @@ export const apiContract = {
       request: {
         query: objectSchema({
           provider: stringSchema("Provider to test using its saved settings", {
-            enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm"],
+            enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "atlara", "litellm"],
           }),
         }),
       },

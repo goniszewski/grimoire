@@ -993,6 +993,20 @@ describe("settings-driven AI runtime configuration", () => {
         expectedOpenRouterTitle: null,
       },
       {
+        provider: "atlara",
+        patch: {
+          atlara: {
+            api_key: "atlara-key",
+            base_url: "https://api.atlara.ai/v1",
+            model: "DeepSeek-V4.1-Flash",
+          },
+        },
+        expectedUrl: "https://api.atlara.ai/v1/chat/completions",
+        expectedAuth: "Bearer atlara-key",
+        expectedModel: "DeepSeek-V4.1-Flash",
+        expectedOpenRouterTitle: null,
+      },
+      {
         provider: "litellm",
         patch: {
           litellm: {

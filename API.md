@@ -1825,8 +1825,8 @@ Request body:
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `ai` | object | no |  |
-| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | no | LLM provider |
-| `ai.fallbacks` | array<"openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm"> | no | Ordered fallback LLM providers; empty array disables fallback |
+| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "atlara" \| "litellm" \| "none" | no | LLM provider |
+| `ai.fallbacks` | array<"openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "atlara" \| "litellm"> | no | Ordered fallback LLM providers; empty array disables fallback |
 | `ai.openai` | object | no |  |
 | `ai.openai.api_key` | string | no | OpenAI API key, empty string clears it |
 | `ai.openai.model` | string | no | OpenAI chat model |
@@ -1857,6 +1857,10 @@ Request body:
 | `ai.requesty.api_key` | string | no | Requesty API key, empty string clears it |
 | `ai.requesty.base_url` | string | no | Requesty OpenAI-compatible base URL |
 | `ai.requesty.model` | string | no | Requesty chat model |
+| `ai.atlara` | object | no |  |
+| `ai.atlara.api_key` | string | no | Atlara API key, empty string clears it |
+| `ai.atlara.base_url` | string | no | Atlara OpenAI-compatible base URL |
+| `ai.atlara.model` | string | no | Atlara chat model |
 | `ai.litellm` | object | no |  |
 | `ai.litellm.api_key` | string | no | LiteLLM proxy virtual key, empty string clears it |
 | `ai.litellm.base_url` | string | no | LiteLLM proxy base URL |
@@ -1912,7 +1916,7 @@ Query parameters:
 
 | Field | Type | Required | Description |
 |---|---|---:|---|
-| `provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" | no | Provider to test using its saved settings |
+| `provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "atlara" \| "litellm" | no | Provider to test using its saved settings |
 
 Responses:
 
@@ -4408,7 +4412,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `enabled` | boolean | yes | Whether this runtime feature is usable |
-| `provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | Resolved provider |
+| `provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "atlara" \| "litellm" \| "none" | yes | Resolved provider |
 | `model` | string \| null | yes | Resolved model |
 | `base_url` | string \| null | yes | Resolved base URL |
 
@@ -4427,7 +4431,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 |---|---|---:|---|
 | `llm` | RuntimeLlmCapability | yes |  |
 | `llm.enabled` | boolean | yes | Whether this runtime feature is usable |
-| `llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | Resolved provider |
+| `llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "atlara" \| "litellm" \| "none" | yes | Resolved provider |
 | `llm.model` | string \| null | yes | Resolved model |
 | `llm.base_url` | string \| null | yes | Resolved base URL |
 | `llm_fallbacks` | array<RuntimeLlmCapability> | yes | Fallback LLM providers in order, including ones that are not fully configured |
@@ -4455,8 +4459,8 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `ai` | object | yes |  |
-| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | LLM provider |
-| `ai.fallbacks` | array<"openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm"> | yes | Ordered fallback LLM providers tried when the primary fails. Each uses its own saved settings |
+| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "atlara" \| "litellm" \| "none" | yes | LLM provider |
+| `ai.fallbacks` | array<"openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "atlara" \| "litellm"> | yes | Ordered fallback LLM providers tried when the primary fails. Each uses its own saved settings |
 | `ai.openai` | object | yes |  |
 | `ai.openai.api_key` | string | yes | Redacted OpenAI API key. Empty string means unset |
 | `ai.openai.model` | string | yes | OpenAI chat model |
@@ -4487,6 +4491,10 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | `ai.requesty.api_key` | string | yes | Redacted Requesty API key. Empty string means unset |
 | `ai.requesty.base_url` | string | yes | Requesty OpenAI-compatible base URL |
 | `ai.requesty.model` | string | yes | Requesty chat model |
+| `ai.atlara` | object | yes |  |
+| `ai.atlara.api_key` | string | yes | Redacted Atlara API key. Empty string means unset |
+| `ai.atlara.base_url` | string | yes | Atlara OpenAI-compatible base URL |
+| `ai.atlara.model` | string | yes | Atlara chat model |
 | `ai.litellm` | object | yes |  |
 | `ai.litellm.api_key` | string | yes | Redacted LiteLLM proxy virtual key. Empty string means unset |
 | `ai.litellm.base_url` | string | yes | LiteLLM proxy base URL |
@@ -4525,7 +4533,7 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | `runtime` | RuntimeCapabilities | yes |  |
 | `runtime.llm` | RuntimeLlmCapability | yes |  |
 | `runtime.llm.enabled` | boolean | yes | Whether this runtime feature is usable |
-| `runtime.llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | Resolved provider |
+| `runtime.llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "atlara" \| "litellm" \| "none" | yes | Resolved provider |
 | `runtime.llm.model` | string \| null | yes | Resolved model |
 | `runtime.llm.base_url` | string \| null | yes | Resolved base URL |
 | `runtime.llm_fallbacks` | array<RuntimeLlmCapability> | yes | Fallback LLM providers in order, including ones that are not fully configured |
@@ -4545,8 +4553,8 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `ai` | object | no |  |
-| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | no | LLM provider |
-| `ai.fallbacks` | array<"openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm"> | no | Ordered fallback LLM providers; empty array disables fallback |
+| `ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "atlara" \| "litellm" \| "none" | no | LLM provider |
+| `ai.fallbacks` | array<"openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "atlara" \| "litellm"> | no | Ordered fallback LLM providers; empty array disables fallback |
 | `ai.openai` | object | no |  |
 | `ai.openai.api_key` | string | no | OpenAI API key, empty string clears it |
 | `ai.openai.model` | string | no | OpenAI chat model |
@@ -4577,6 +4585,10 @@ Experimental v0.5 migrate request. Provide dataDir, dbPath, or archivePath.
 | `ai.requesty.api_key` | string | no | Requesty API key, empty string clears it |
 | `ai.requesty.base_url` | string | no | Requesty OpenAI-compatible base URL |
 | `ai.requesty.model` | string | no | Requesty chat model |
+| `ai.atlara` | object | no |  |
+| `ai.atlara.api_key` | string | no | Atlara API key, empty string clears it |
+| `ai.atlara.base_url` | string | no | Atlara OpenAI-compatible base URL |
+| `ai.atlara.model` | string | no | Atlara chat model |
 | `ai.litellm` | object | no |  |
 | `ai.litellm.api_key` | string | no | LiteLLM proxy virtual key, empty string clears it |
 | `ai.litellm.base_url` | string | no | LiteLLM proxy base URL |
@@ -4621,8 +4633,8 @@ Response data
 |---|---|---:|---|
 | `data` | Settings | yes |  |
 | `data.ai` | object | yes |  |
-| `data.ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | LLM provider |
-| `data.ai.fallbacks` | array<"openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm"> | yes | Ordered fallback LLM providers tried when the primary fails. Each uses its own saved settings |
+| `data.ai.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "atlara" \| "litellm" \| "none" | yes | LLM provider |
+| `data.ai.fallbacks` | array<"openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "atlara" \| "litellm"> | yes | Ordered fallback LLM providers tried when the primary fails. Each uses its own saved settings |
 | `data.ai.openai` | object | yes |  |
 | `data.ai.openai.api_key` | string | yes | Redacted OpenAI API key. Empty string means unset |
 | `data.ai.openai.model` | string | yes | OpenAI chat model |
@@ -4653,6 +4665,10 @@ Response data
 | `data.ai.requesty.api_key` | string | yes | Redacted Requesty API key. Empty string means unset |
 | `data.ai.requesty.base_url` | string | yes | Requesty OpenAI-compatible base URL |
 | `data.ai.requesty.model` | string | yes | Requesty chat model |
+| `data.ai.atlara` | object | yes |  |
+| `data.ai.atlara.api_key` | string | yes | Redacted Atlara API key. Empty string means unset |
+| `data.ai.atlara.base_url` | string | yes | Atlara OpenAI-compatible base URL |
+| `data.ai.atlara.model` | string | yes | Atlara chat model |
 | `data.ai.litellm` | object | yes |  |
 | `data.ai.litellm.api_key` | string | yes | Redacted LiteLLM proxy virtual key. Empty string means unset |
 | `data.ai.litellm.base_url` | string | yes | LiteLLM proxy base URL |
@@ -4691,7 +4707,7 @@ Response data
 | `data.runtime` | RuntimeCapabilities | yes |  |
 | `data.runtime.llm` | RuntimeLlmCapability | yes |  |
 | `data.runtime.llm.enabled` | boolean | yes | Whether this runtime feature is usable |
-| `data.runtime.llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "litellm" \| "none" | yes | Resolved provider |
+| `data.runtime.llm.provider` | "openai" \| "ollama" \| "anthropic" \| "openrouter" \| "openai_compatible" \| "deepseek" \| "cheaperinference" \| "requesty" \| "atlara" \| "litellm" \| "none" | yes | Resolved provider |
 | `data.runtime.llm.model` | string \| null | yes | Resolved model |
 | `data.runtime.llm.base_url` | string \| null | yes | Resolved base URL |
 | `data.runtime.llm_fallbacks` | array<RuntimeLlmCapability> | yes | Fallback LLM providers in order, including ones that are not fully configured |

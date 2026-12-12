@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Atlara is available as an AI provider in Settings, with its own API key,
+  base URL (`https://api.atlara.ai/v1`) and model (default `DeepSeek-V4.1-Flash`).
+  The key is left out of backups.
 - Fallback LLM providers: an ordered, optional list under Settings. When the
   primary provider fails during enrichment, Grimoire tries each fallback in
   turn (each keeps its own credentials). Local database errors are never
