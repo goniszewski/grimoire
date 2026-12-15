@@ -17,7 +17,13 @@ import type { ApiSettings } from "@/lib/api";
 import { settingsKeys } from "./form-state";
 import { RESTORE_RECOVERY_STORAGE_KEY, backupDeviceLabel, encryptedPackageDescription, formatBytes, readStoredRestoreRecovery, restoreSuccessDescription } from "./helpers";
 
-export function BackupSection({ data }: { data: { data: ApiSettings } | undefined }) {
+export function BackupSection({
+  data,
+  onDirtyChange,
+}: {
+  data: { data: ApiSettings } | undefined;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const qc = useQueryClient();
   const backupList = useBackupList();
   const createBackupMutation = useCreateBackup();
@@ -103,7 +109,16 @@ export function BackupSection({ data }: { data: { data: ApiSettings } | undefine
 
   // Read through a ref so a refetch never overwrites unsaved schedule edits.
   const scheduleDirtyRef = useRef(scheduleDirty);
-  scheduleDirtyRef.current = scheduleDirty;
+  useEffect(() => {
+    scheduleDirtyRef.current = scheduleDirty;
+  }, [scheduleDirty]);
+
+  // Report any unsaved backup-section edits so the page-level leave guard covers them.
+  const backupDirty = s3Dirty || scheduleDirty || destinationDirty;
+  useEffect(() => {
+    onDirtyChange?.(backupDirty);
+  }, [backupDirty, onDirtyChange]);
+
   useEffect(() => {
     if (!scheduleQuery.data || scheduleDirtyRef.current) return;
     setScheduleEnabled(scheduleQuery.data.enabled);
@@ -117,7 +132,9 @@ export function BackupSection({ data }: { data: { data: ApiSettings } | undefine
   // Skipped while the user has unsaved S3 edits, so an unrelated settings
   // refetch (for example after saving the AI form) can't wipe typed secrets.
   const s3DirtyRef = useRef(s3Dirty);
-  s3DirtyRef.current = s3Dirty;
+  useEffect(() => {
+    s3DirtyRef.current = s3Dirty;
+  }, [s3Dirty]);
   useEffect(() => {
     const s3 = data?.data?.backup?.s3;
     if (!s3 || s3DirtyRef.current) return;
@@ -129,6 +146,31 @@ export function BackupSection({ data }: { data: { data: ApiSettings } | undefine
       secret_key: s3.secret_key === "***" ? "" : (s3.secret_key ?? ""),
     }));
   }, [data]);
+
+  const [s3Saving, setS3Saving] = useState(false);
+
+  // Omit blank credential fields so we don't overwrite stored secrets when the
+  // user edits non-credential fields (access_key/secret_key are cleared to ""
+  // when the server returns them as redacted "***").
+  function saveS3Form(): Promise<void> {
+    const patch: NonNullable<NonNullable<ApiSettingsPatch["backup"]>["s3"]> = {
+      endpoint: s3Form.endpoint,
+      bucket: s3Form.bucket,
+      region: s3Form.region,
+      prefix: s3Form.prefix,
+      ...(s3Form.access_key ? { access_key: s3Form.access_key } : {}),
+      ...(s3Form.secret_key ? { secret_key: s3Form.secret_key } : {}),
+    };
+    setS3Saving(true);
+    return updateSettings({ backup: { s3: patch } })
+      .then(() => {
+        setS3Dirty(false);
+        qc.invalidateQueries({ queryKey: settingsKeys.all });
+      })
+      .finally(() => {
+        setS3Saving(false);
+      });
+  }
 
   function handleVerifyBackup(name: string) {
     setVerifyingBackupName(name);
@@ -223,6 +265,7 @@ export function BackupSection({ data }: { data: { data: ApiSettings } | undefine
             setRestoreRecovery(null);
             qc.clear();
           }}
+          onDismiss={() => setRestoreRecovery(null)}
         />
       )}
             <div id="settings-backup" className="scroll-mt-24 space-y-10">
@@ -497,6 +540,8 @@ export function BackupSection({ data }: { data: { data: ApiSettings } | undefine
                   <div className="space-y-1">
                     <Label className="text-xs">Access Key</Label>
                     <Input
+                      type="password"
+                      autoComplete="new-password"
                       value={s3Form.access_key}
                       onChange={(e) => { setS3Form((f) => ({ ...f, access_key: e.target.value })); setS3Dirty(true); }}
                       placeholder="AKIAIOSFODNN7EXAMPLE"
@@ -537,47 +582,47 @@ export function BackupSection({ data }: { data: { data: ApiSettings } | undefine
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={!s3Dirty || !s3Form.bucket}
+                    disabled={!s3Dirty || !s3Form.bucket || s3Saving}
                     onClick={() => {
-                      // Omit blank credential fields so we don't overwrite stored secrets
-                      // when the user edits non-credential fields (access_key/secret_key are
-                      // cleared to "" when the server returns them as redacted "***").
-                      const patch: NonNullable<NonNullable<ApiSettingsPatch["backup"]>["s3"]> = {
-                        endpoint: s3Form.endpoint,
-                        bucket: s3Form.bucket,
-                        region: s3Form.region,
-                        prefix: s3Form.prefix,
-                        ...(s3Form.access_key ? { access_key: s3Form.access_key } : {}),
-                        ...(s3Form.secret_key ? { secret_key: s3Form.secret_key } : {}),
-                      };
-                      updateSettings({ backup: { s3: patch } }).then(() => {
-                        setS3Dirty(false);
-                        toast.success("S3 settings saved");
-                        qc.invalidateQueries({ queryKey: settingsKeys.all });
-                      }).catch((err: Error) => {
-                        toast.error("Failed to save S3 settings", { description: err.message });
-                      });
+                      saveS3Form()
+                        .then(() => toast.success("S3 settings saved"))
+                        .catch((err: Error) => {
+                          toast.error("Failed to save S3 settings", { description: err.message });
+                        });
                     }}
                   >
+                    {s3Saving && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}
                     Save S3 settings
                   </Button>
 
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={testS3Mutation.isPending || !s3Form.bucket}
+                    disabled={testS3Mutation.isPending || !s3Form.bucket || s3Saving}
                     onClick={() => {
                       setS3TestResult(null);
-                      testS3Mutation.mutate(undefined, {
-                        onSuccess: (r) => {
-                          setS3TestResult(r);
-                          toast.success("S3 connection successful");
-                        },
-                        onError: (err: Error) => {
-                          setS3TestResult({ ok: false, message: err.message });
-                          toast.error("S3 connection failed", { description: err.message });
-                        },
-                      });
+                      // Test the edited form, not the stale saved config: save first
+                      // when there are unsaved changes (the daemon tests saved settings).
+                      const runTest = () =>
+                        testS3Mutation.mutate(undefined, {
+                          onSuccess: (r) => {
+                            setS3TestResult(r);
+                            toast.success("S3 connection successful");
+                          },
+                          onError: (err: Error) => {
+                            setS3TestResult({ ok: false, message: err.message });
+                            toast.error("S3 connection failed", { description: err.message });
+                          },
+                        });
+                      if (s3Dirty) {
+                        saveS3Form()
+                          .then(runTest)
+                          .catch((err: Error) => {
+                            toast.error("Failed to save S3 settings", { description: err.message });
+                          });
+                      } else {
+                        runTest();
+                      }
                     }}
                   >
                     {testS3Mutation.isPending ? (
