@@ -4341,12 +4341,112 @@
       }
     },
     "/capture/bookmarklet": {
+      "post": {
+        "tags": [
+          "Integrations"
+        ],
+        "summary": "Save a page from the bookmarklet bridge window.",
+        "description": "Called by the bridge window's Save button. It takes no integration token and is protected by the daemon's origin check, so web pages cannot call it. It behaves like `POST /capture` otherwise.",
+        "operationId": "postCaptureBookmarklet",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing active bookmark returned idempotently",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureResponse"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Bookmark captured and ingest queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin is not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "URL already exists in trash or archive",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds local JSON limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid capture request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Capture could not be persisted",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "x-grimoire-source-method": "POST"
+      },
       "get": {
         "tags": [
           "Integrations"
         ],
         "summary": "Bookmarklet capture bridge page.",
-        "description": "The browser bookmarklet opens this top-level HTML bridge to escape restrictive host-page frame CSP. The bridge is non-mutating, receives the capture payload and integration token only through a constrained postMessage handshake, and performs the authenticated same-origin POST /capture from the daemon origin. It is designed for the Settings → Browser Integration bookmarklet flow.",
+        "description": "The browser bookmarklet opens this top-level HTML bridge to escape restrictive host-page frame CSP. The bridge receives the page URL, title and selected text in the URL fragment, shows them, and saves only when the user clicks Save. No integration token is involved. It is designed for the Settings → Browser Integration bookmarklet flow.",
         "operationId": "getCaptureBookmarklet",
         "responses": {
           "200": {
@@ -4369,7 +4469,7 @@
           "Integrations"
         ],
         "summary": "Bookmarklet capture bridge script.",
-        "description": "Same-origin JavaScript for the bookmarklet bridge page. It accepts one postMessage request from its opener, sends the authenticated POST /capture, returns the HTTP result through postMessage, and closes the bridge window.",
+        "description": "Same-origin JavaScript for the bookmarklet bridge page. On Save it sends POST /capture/bookmarklet and reports the result in the bridge window.",
         "operationId": "getCaptureBookmarkletJs",
         "responses": {
           "200": {

@@ -94,20 +94,18 @@ Install Companion from the [Chrome Web Store](https://chromewebstore.google.com/
 For other browsers, or if you'd rather not install an extension, use the built-in bookmarklet:
 
 1. Open **Settings → Browser Integration**
-2. Create an integration token (the full secret is shown once — copy it if you need it elsewhere)
-3. While that new token is still on screen, use **copy the bookmarklet URL** (or the **Bookmarklet** button on that token row)
-4. In your browser, create a bookmark and paste the copied `javascript:…` URL into the bookmark’s URL field
+2. Use **Copy bookmarklet URL**
+3. In your browser, create a bookmark and paste the copied `javascript:…` URL into the bookmark’s URL field
 
-Existing tokens only store a prefix. You cannot regenerate a bookmarklet for an old token — create a new one. The bookmarklet embeds the token; treat it like a password.
+When clicked, the bookmarklet opens a local Grimoire capture window showing the
+page's address, title, and any selected text. Click **Save** there. A separate
+window avoids restrictive page CSPs such as GitHub's. Allow popups for the page
+if the browser blocks it.
 
-Replace bookmarklets created by older Grimoire versions after upgrading. The
-old full token is not recoverable, so create a new integration token and copy a
+The bookmarklet runs inside the page you are saving, so it holds no secret.
+Bookmarklets created by Grimoire 1.6.1 or earlier contain an integration token
+that those pages can read: delete them, **revoke their tokens**, and copy the
 new bookmarklet URL.
-
-When clicked, the bookmarklet opens a short-lived local Grimoire capture window
-and reports success only after the daemon confirms the save. This avoids
-restrictive page CSPs such as GitHub's. Allow popups for the page if the browser
-blocks the capture window.
 
 ### Save from your phone or Safari (Share menu)
 
