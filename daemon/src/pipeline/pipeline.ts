@@ -21,8 +21,9 @@ import { log } from "../logger.js";
 import { Config } from "../config.js";
 import { fetchPage } from "./fetcher.js";
 import { extractContent } from "./extractor.js";
-import { enrichBookmark } from "../ai/enrichment.js";
+import { enrichBookmark, EnrichmentPersistError } from "../ai/enrichment.js";
 import { getEmbedding, buildEmbedInput } from "../ai/embeddings.js";
+import { runWithLlmFallback } from "../ai/fallback.js";
 import { BookmarkRepository } from "../db/bookmark-repository.js";
 import { EmbeddingRepository } from "../db/embedding-repository.js";
 import { BookmarkContentRow } from "../db/types.js";
@@ -452,21 +453,33 @@ export async function runPipeline(
   const runtimeSettings = resolveRuntimeSettings();
 
   // ── Stage 3: ai_enrich ────────────────────────────────────────────────────
-  if (runtimeSettings.llmConfig) {
-    log.info("Pipeline: ai_enrich", { bookmarkId });
+  const llmChain = [
+    ...(runtimeSettings.llmConfig ? [runtimeSettings.llmConfig] : []),
+    ...runtimeSettings.llmFallbackConfigs,
+  ];
+  if (llmChain.length > 0) {
+    log.info("Pipeline: ai_enrich", { bookmarkId, providers: llmChain.length });
     try {
-      await keeper.around(() => enrichBookmark(db, runtimeSettings.llmConfig!, {
-        bookmarkId,
-        title,
-        content: extracted.markdown ?? "",
-      }, {
-        // A category is only filled in when missing, unless the caller asked to
-        // replace AI fields: import folders and capture-chosen categories are
-        // assigned before the ingest job and must survive it.
-        preserveCategory: options.replaceAiFields !== true,
-        preserveTags: preserveExistingFields,
-        preserveDescription: preserveExistingFields,
-      }));
+      await keeper.around(() =>
+        runWithLlmFallback(
+          llmChain,
+          (config) =>
+            enrichBookmark(db, config, {
+              bookmarkId,
+              title,
+              content: extracted.markdown ?? "",
+            }, {
+              // A category is only filled in when missing, unless the caller asked to
+              // replace AI fields: import folders and capture-chosen categories are
+              // assigned before the ingest job and must survive it.
+              preserveCategory: options.replaceAiFields !== true,
+              preserveTags: preserveExistingFields,
+              preserveDescription: preserveExistingFields,
+            }),
+          { bookmarkId },
+          (err) => !(err instanceof EnrichmentPersistError)
+        )
+      );
       log.info("Pipeline: ai_enrich done", { bookmarkId });
     } catch (err) {
       const message = errorMessage(err);

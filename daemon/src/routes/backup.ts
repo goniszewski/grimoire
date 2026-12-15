@@ -88,6 +88,7 @@ const LOCAL_BACKUP_NAME_RE = /^[A-Za-z0-9._-]+$/;
 type PortableSettings = {
   ai: {
     provider: Settings["ai"]["provider"];
+    fallbacks: Settings["ai"]["fallbacks"];
     openai: { model: string };
     ollama: Settings["ai"]["ollama"];
     anthropic: Omit<Settings["ai"]["anthropic"], "api_key">;
@@ -100,6 +101,7 @@ type PortableSettings = {
     embeddings: {
       provider: Settings["ai"]["embeddings"]["provider"];
       model: string;
+      ollama: Settings["ai"]["embeddings"]["ollama"];
       openai_compatible: Omit<Settings["ai"]["embeddings"]["openai_compatible"], "api_key">;
     };
   };
@@ -208,6 +210,7 @@ function portableSettings(settings: Settings): PortableSettings {
   return {
     ai: {
       provider: settings.ai.provider,
+      fallbacks: [...settings.ai.fallbacks],
       openai: {
         model: settings.ai.openai.model,
       },
@@ -234,6 +237,7 @@ function portableSettings(settings: Settings): PortableSettings {
       embeddings: {
         provider: settings.ai.embeddings.provider,
         model: settings.ai.embeddings.model,
+        ollama: { base_url: settings.ai.embeddings.ollama.base_url },
         openai_compatible: {
           base_url: settings.ai.embeddings.openai_compatible.base_url,
           model: settings.ai.embeddings.openai_compatible.model,

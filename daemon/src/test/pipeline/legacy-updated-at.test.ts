@@ -21,6 +21,7 @@ type Effective = ReturnType<typeof runtimeSettings.resolveRuntimeSettings>;
 function settingsWith(llm: boolean): Effective {
   return {
     llmConfig: llm ? LLM_CONFIG : null,
+    llmFallbackConfigs: [],
     embeddingConfig: null,
     runtime: { llm: { provider: "test" }, embeddings: { provider: "test" } },
   } as unknown as Effective;

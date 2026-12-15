@@ -26,7 +26,7 @@ function imageResponse(opts: {
     headers.set("content-length", opts.contentLength);
   }
 
-  const response = new Response(opts.body ?? new Uint8Array([1, 2, 3, 4]), {
+  const response = new Response((opts.body ?? new Uint8Array([1, 2, 3, 4])) as BodyInit, {
     status: 200,
     headers,
   });

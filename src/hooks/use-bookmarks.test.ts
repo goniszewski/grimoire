@@ -403,7 +403,7 @@ describe("useBookmarks — library view preferences", () => {
       from: null,
       to: new Date(2026, 6, 1),
     });
-    const params = mockedListBookmarks.mock.calls.at(-1)?.[0] ?? {};
+    const params = mockedListBookmarks.mock.calls[mockedListBookmarks.mock.calls.length - 1]?.[0] ?? {};
     expect(params.date_from).toBeUndefined();
     expect(params.date_to).toBeUndefined();
     expect(params.last_opened_from).toBeUndefined();

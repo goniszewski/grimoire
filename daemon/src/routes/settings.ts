@@ -1,7 +1,8 @@
 import { Hono, Context, type Next } from "hono";
 import { settingsManager, redactSettings, validateSettingsPatch } from "../settings.js";
 import { log } from "../logger.js";
-import { LITELLM_BASE_URL, resolveRuntimeSettings } from "../runtime-settings.js";
+import { LITELLM_BASE_URL, resolveRuntimeSettings, resolveLlmConfigForProvider } from "../runtime-settings.js";
+import { getEmbedding } from "../ai/embeddings.js";
 import { testProviderConnection } from "../ai/llm-provider.js";
 import { listProviderModels, trimTrailingSlashes } from "../ai/models-catalog.js";
 import { normalizeHttpsBaseUrl } from "../lib/base-url.js";
@@ -94,8 +95,15 @@ export function createSettingsRoute(): Hono {
    */
   app.post("/settings/test-ai", async (c) => {
     const settings = settingsManager.read();
-    const { provider } = settings.ai;
-    const { llmConfig } = resolveRuntimeSettings(settings);
+    const requested = c.req.query("provider");
+    const validProviders = ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek"];
+    if (requested !== undefined && !validProviders.includes(requested)) {
+      return c.json({ ok: false, error: `Unknown provider '${requested}'` });
+    }
+    const provider = (requested ?? settings.ai.provider) as typeof settings.ai.provider;
+    const llmConfig = requested
+      ? resolveLlmConfigForProvider(settings, provider)
+      : resolveRuntimeSettings(settings).llmConfig;
 
     if (!llmConfig) {
       const error = provider === "none"
@@ -122,6 +130,36 @@ export function createSettingsRoute(): Hono {
         ? "The provider is rate limiting requests. Free models have low limits: wait, or choose another model. "
         : "";
       return c.json({ ok: false, error: `Connection failed: ${hint}${String(err)}` });
+    }
+  });
+
+  /**
+   * POST /settings/test-embeddings
+   * Embeds a short probe string with the saved embedding provider.
+   * Returns { ok: true, message } or { ok: false, error }.
+   */
+  app.post("/settings/test-embeddings", async (c) => {
+    const { embeddingConfig } = resolveRuntimeSettings(settingsManager.read());
+    if (!embeddingConfig) {
+      return c.json({ ok: false, error: "Embedding provider is not configured" });
+    }
+    try {
+      const u = new URL(embeddingConfig.baseUrl);
+      if (u.protocol !== "http:" && u.protocol !== "https:") {
+        return c.json({ ok: false, error: "Embedding base URL must use http or https" });
+      }
+    } catch {
+      return c.json({ ok: false, error: "Embedding base URL is not a valid URL" });
+    }
+    try {
+      const vector = await getEmbedding(embeddingConfig, "grimoire connection test");
+      return c.json({ ok: true, message: `Received a ${vector.length}-dimension vector` });
+    } catch (err) {
+      log.warn("Embedding provider connectivity test failed", {
+        provider: embeddingConfig.provider,
+        error: String(err),
+      });
+      return c.json({ ok: false, error: `Connection failed: ${String(err)}` });
     }
   });
 

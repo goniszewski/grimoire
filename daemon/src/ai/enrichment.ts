@@ -141,6 +141,19 @@ function upsertTag(db: Database, name: string): string {
 
 // ─── Main export ──────────────────────────────────────────────────────────────
 
+/**
+ * Raised when the LLM answered correctly but saving the result failed. Falling
+ * back to another provider cannot fix a local database error and would bill a
+ * second request, so the fallback runner rethrows this immediately.
+ */
+export class EnrichmentPersistError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = "EnrichmentPersistError";
+    this.cause = cause;
+  }
+}
+
 export interface EnrichInput {
   bookmarkId: string;
   title: string;
@@ -196,61 +209,67 @@ export async function enrichBookmark(
     confidence: result.confidence,
   });
 
-  const existingFields = db
-    .query<{ category_id: string | null; tag_count: number; description: string | null }, [string]>(
-      `SELECT b.category_id,
-              b.description,
-              (SELECT COUNT(*) FROM bookmark_tags bt WHERE bt.bookmark_id = b.id) AS tag_count
-       FROM bookmarks b
-       WHERE b.id = ?`
-    )
-    .get(bookmarkId);
-  const shouldWriteCategory = !options.preserveCategory || !existingFields?.category_id;
-  const shouldWriteTags = !options.preserveTags || (existingFields?.tag_count ?? 0) === 0;
-  const shouldWriteDescription =
-    !options.preserveDescription || !(existingFields?.description?.trim());
+  try {
+    const existingFields = db
+      .query<{ category_id: string | null; tag_count: number; description: string | null }, [string]>(
+        `SELECT b.category_id,
+                b.description,
+                (SELECT COUNT(*) FROM bookmark_tags bt WHERE bt.bookmark_id = b.id) AS tag_count
+         FROM bookmarks b
+         WHERE b.id = ?`
+      )
+      .get(bookmarkId);
+    const shouldWriteCategory = !options.preserveCategory || !existingFields?.category_id;
+    const shouldWriteTags = !options.preserveTags || (existingFields?.tag_count ?? 0) === 0;
+    const shouldWriteDescription =
+      !options.preserveDescription || !(existingFields?.description?.trim());
 
-  // Persist atomically
-  db.transaction(() => {
-    // Summary → bookmark_content (full summary for search/detail view)
-    // Also denormalize a short excerpt into bookmarks.description so the list
-    // API can surface it without an extra JOIN (description is the fast-path
-    // field shown in bookmark cards).
-    if (result.summary) {
-      db.run(
-        `INSERT INTO bookmark_content (bookmark_id, summary)
-         VALUES (?, ?)
-         ON CONFLICT(bookmark_id) DO UPDATE SET summary = excluded.summary`,
-        [bookmarkId, result.summary]
-      );
-      if (shouldWriteDescription) {
-        // Truncate to 300 chars for the description quick-access field
-        const descriptionExcerpt = result.summary.slice(0, 300);
-        db.run("UPDATE bookmarks SET description = ? WHERE id = ?", [
-          descriptionExcerpt,
-          bookmarkId,
-        ]);
-      }
-    }
-
-    // Category
-    if (result.category && shouldWriteCategory) {
-      const categoryId = upsertCategory(db, result.category);
-      db.run("UPDATE bookmarks SET category_id = ? WHERE id = ?", [categoryId, bookmarkId]);
-    }
-
-    // Tags — merge with any existing tags (from import or manual)
-    if (shouldWriteTags) {
-      for (const tagName of result.tags) {
-        const tagId = upsertTag(db, tagName);
+    // Persist atomically.
+    db.transaction(() => {
+      // Summary → bookmark_content (full summary for search/detail view)
+      // Also denormalize a short excerpt into bookmarks.description so the list
+      // API can surface it without an extra JOIN (description is the fast-path
+      // field shown in bookmark cards).
+      if (result.summary) {
         db.run(
-          `INSERT OR IGNORE INTO bookmark_tags (bookmark_id, tag_id) VALUES (?, ?)`,
-          [bookmarkId, tagId]
+          `INSERT INTO bookmark_content (bookmark_id, summary)
+           VALUES (?, ?)
+           ON CONFLICT(bookmark_id) DO UPDATE SET summary = excluded.summary`,
+          [bookmarkId, result.summary]
         );
+        if (shouldWriteDescription) {
+          // Truncate to 300 chars for the description quick-access field
+          const descriptionExcerpt = result.summary.slice(0, 300);
+          db.run("UPDATE bookmarks SET description = ? WHERE id = ?", [
+            descriptionExcerpt,
+            bookmarkId,
+          ]);
+        }
       }
-    }
 
-    // Advance status
-    db.run("UPDATE bookmarks SET status = 'ai_enriched' WHERE id = ?", [bookmarkId]);
-  })();
+      // Category
+      if (result.category && shouldWriteCategory) {
+        const categoryId = upsertCategory(db, result.category);
+        db.run("UPDATE bookmarks SET category_id = ? WHERE id = ?", [categoryId, bookmarkId]);
+      }
+
+      // Tags — merge with any existing tags (from import or manual)
+      if (shouldWriteTags) {
+        for (const tagName of result.tags) {
+          const tagId = upsertTag(db, tagName);
+          db.run(
+            `INSERT OR IGNORE INTO bookmark_tags (bookmark_id, tag_id) VALUES (?, ?)`,
+            [bookmarkId, tagId]
+          );
+        }
+      }
+
+      // Advance status
+      db.run("UPDATE bookmarks SET status = 'ai_enriched' WHERE id = ?", [bookmarkId]);
+    })();
+  } catch (err) {
+    // Not the provider's fault: tag it so the pipeline does not retry the
+    // (billed) request against a fallback LLM.
+    throw new EnrichmentPersistError(err);
+  }
 }

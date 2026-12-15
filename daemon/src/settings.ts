@@ -47,8 +47,15 @@ export interface ApiKeyProviderSettings {
   model: string;
 }
 
+export type FallbackAiProvider = Exclude<AiProvider, "none">;
+
 export interface AiSettings {
   provider: AiProvider;
+  /**
+   * Ordered fallback LLM providers, tried when the primary (or an earlier
+   * fallback) fails. Each uses its own saved credentials under `ai.<provider>`.
+   */
+  fallbacks: FallbackAiProvider[];
   openai: {
     api_key: string;
     model: string;
@@ -68,6 +75,10 @@ export interface AiSettings {
   embeddings: {
     provider: EmbeddingProvider;
     model: string;
+    /** Empty api_key falls back to the OpenAI LLM key, then EMBEDDING_API_KEY. */
+    openai: { api_key: string };
+    /** Empty base_url falls back to the Ollama LLM base URL. */
+    ollama: { base_url: string };
     openai_compatible: ApiKeyProviderSettings;
   };
 }
@@ -124,6 +135,7 @@ export interface Settings {
 const DEFAULT_SETTINGS: Settings = {
   ai: {
     provider: Config.LLM_API_KEY ? "openai" : "none",
+    fallbacks: [],
     openai: {
       // Runtime resolution falls back to Config.LLM_API_KEY without persisting it.
       api_key: "",
@@ -167,6 +179,8 @@ const DEFAULT_SETTINGS: Settings = {
     embeddings: {
       provider: "openai",
       model: Config.EMBEDDING_MODEL,
+      openai: { api_key: "" },
+      ollama: { base_url: "" },
       openai_compatible: {
         api_key: "",
         base_url: "http://localhost:8000/v1",
@@ -203,6 +217,11 @@ const DEFAULT_SETTINGS: Settings = {
 };
 
 const REDACTED_SECRET = "***";
+
+/** A fresh copy of the built-in defaults (the shared object is never exposed). */
+export function getDefaultSettings(): Settings {
+  return structuredClone(DEFAULT_SETTINGS);
+}
 
 // ─── Deep merge helper ────────────────────────────────────────────────────────
 
@@ -242,6 +261,7 @@ function removeRedactedSecretPlaceholders(patch: Partial<Settings>): Partial<Set
   for (const provider of ["deepseek", "cheaperinference", "requesty", "litellm"] as const) {
     removeIfRedacted(sanitized.ai?.[provider], "api_key");
   }
+  removeIfRedacted(sanitized.ai?.embeddings?.openai, "api_key");
   removeIfRedacted(sanitized.ai?.embeddings?.openai_compatible, "api_key");
   removeIfRedacted(sanitized.app?.lock, "pin_hash");
   removeIfRedacted(sanitized.backup?.s3, "access_key");
@@ -366,6 +386,23 @@ export function validateSettingsPatch(patch: unknown): string | null {
       }
     }
 
+    if ("fallbacks" in a) {
+      const f = a.fallbacks;
+      if (!Array.isArray(f)) return "`ai.fallbacks` must be an array";
+      const seen = new Set<string>();
+      for (const item of f) {
+        if (
+          typeof item !== "string" ||
+          item === "none" ||
+          !VALID_AI_PROVIDERS.has(item as AiProvider)
+        ) {
+          return `\`ai.fallbacks\` entries must be one of: ${[...VALID_AI_PROVIDERS].filter((x) => x !== "none").join(", ")}`;
+        }
+        if (seen.has(item)) return "`ai.fallbacks` must not contain duplicates";
+        seen.add(item);
+      }
+    }
+
     if ("embeddings" in a) {
       const e = a.embeddings;
       if (typeof e !== "object" || e === null || Array.isArray(e)) {
@@ -376,6 +413,35 @@ export function validateSettingsPatch(patch: unknown): string | null {
         return `\`ai.embeddings.provider\` must be one of: ${[...VALID_EMBEDDING_PROVIDERS].join(", ")}`;
       }
       if ("model" in ee && (typeof ee.model !== "string" || !(ee.model as string).trim())) return "`ai.embeddings.model` must be a non-empty string";
+      if ("openai" in ee) {
+        const o = ee.openai;
+        if (typeof o !== "object" || o === null || Array.isArray(o)) {
+          return "`ai.embeddings.openai` must be an object";
+        }
+        const oo = o as Record<string, unknown>;
+        if ("api_key" in oo && typeof oo.api_key !== "string") return "`ai.embeddings.openai.api_key` must be a string";
+      }
+      if ("ollama" in ee) {
+        const o = ee.ollama;
+        if (typeof o !== "object" || o === null || Array.isArray(o)) {
+          return "`ai.embeddings.ollama` must be an object";
+        }
+        const oo = o as Record<string, unknown>;
+        if ("base_url" in oo) {
+          if (typeof oo.base_url !== "string") return "`ai.embeddings.ollama.base_url` must be a string";
+          if ((oo.base_url as string).trim()) {
+            let url: URL;
+            try {
+              url = new URL(oo.base_url as string);
+            } catch {
+              return "`ai.embeddings.ollama.base_url` must be a valid URL";
+            }
+            if (url.protocol !== "http:" && url.protocol !== "https:") {
+              return "`ai.embeddings.ollama.base_url` must use http or https";
+            }
+          }
+        }
+      }
       if ("openai_compatible" in ee) {
         const error = validateProviderConfig("ai.embeddings.openai_compatible", ee.openai_compatible);
         if (error) return error;
@@ -513,6 +579,9 @@ export function redactSettings(settings: Settings): object {
       litellm: redactApiKeyProvider(settings.ai.litellm),
       embeddings: {
         ...settings.ai.embeddings,
+        openai: {
+          api_key: settings.ai.embeddings.openai.api_key ? "***" : "",
+        },
         openai_compatible: {
           ...settings.ai.embeddings.openai_compatible,
           api_key: settings.ai.embeddings.openai_compatible.api_key ? "***" : "",
