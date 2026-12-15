@@ -119,7 +119,7 @@ export class JobQueue {
       if (job.status === JobStatus.Pending) {
         this.order.shift();
         job.status = JobStatus.Running;
-        job.startedAt = new Date();
+        job.startedAt = this.now();
         this.pendingCount--;
         return job;
       }

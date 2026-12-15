@@ -35,15 +35,34 @@ export async function runWithLlmFallback<T>(
   run: (config: ProviderLlmConfig) => Promise<T>,
   context: Record<string, unknown> = {},
   /** Return false for errors another provider cannot fix; they are rethrown as-is. */
-  shouldFallback: (err: unknown) => boolean = () => true
+  shouldFallback: (err: unknown) => boolean = () => true,
+  /** Optional wall-clock budget for the whole chain; checked between attempts and races the in-flight attempt. */
+  options: { deadlineMs?: number } = {}
 ): Promise<T> {
   if (configs.length === 0) throw new Error("No LLM provider is configured");
 
+  const deadline = options.deadlineMs !== undefined ? Date.now() + options.deadlineMs : null;
   const attempts: FallbackAttemptFailure[] = [];
   let lastErr: unknown;
   for (const [index, config] of configs.entries()) {
+    if (deadline !== null && Date.now() >= deadline) {
+      const deadlineErr = new Error(`LLM fallback chain deadline of ${options.deadlineMs}ms exceeded`);
+      attempts.push({ provider: config.provider, model: config.model, error: deadlineErr.message });
+      throw new LlmFallbackExhaustedError(attempts, lastErr ?? deadlineErr);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const result = await run(config);
+      const result = await (deadline === null
+        ? run(config)
+        : Promise.race([
+            run(config),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(
+                () => reject(new Error(`LLM fallback chain deadline of ${options.deadlineMs}ms exceeded`)),
+                Math.max(0, deadline - Date.now())
+              );
+            }),
+          ]));
       if (index > 0) {
         log.info("LLM fallback provider succeeded", {
           ...context,
@@ -66,6 +85,8 @@ export async function runWithLlmFallback<T>(
         error,
         ...(next ? { next: next.provider } : {}),
       });
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
   throw new LlmFallbackExhaustedError(attempts, lastErr);

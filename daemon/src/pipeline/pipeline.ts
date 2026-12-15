@@ -477,7 +477,10 @@ export async function runPipeline(
               preserveDescription: preserveExistingFields,
             }),
           { bookmarkId },
-          (err) => !(err instanceof EnrichmentPersistError)
+          (err) => !(err instanceof EnrichmentPersistError),
+          // Cap the whole chain so one bookmark with a dead primary cannot
+          // block the single pipeline worker for minutes.
+          { deadlineMs: 120_000 }
         )
       );
       log.info("Pipeline: ai_enrich done", { bookmarkId });
