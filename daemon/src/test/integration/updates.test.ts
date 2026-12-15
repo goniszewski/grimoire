@@ -133,7 +133,7 @@ describe("Updates API", () => {
     expect(problem.detail).toContain("channel must be stable or beta");
   });
 
-  it("GET /updates/check rejects arbitrary source query parameters", async () => {
+  it("GET /updates/check rejects private/loopback source query parameters", async () => {
     globalThis.fetch = (async (url, init) => {
       calls.push({ url: String(url), init });
       return releasesResponse([]);
@@ -146,7 +146,39 @@ describe("Updates API", () => {
     expect(res.status).toBe(422);
     expect(calls).toHaveLength(0);
     const problem = await res.json() as { detail?: string };
-    expect(problem.detail).toContain("source query parameter is not accepted");
+    expect(problem.detail).toContain("private or loopback");
+  });
+
+  it("GET /updates/check rejects source query parameters with embedded credentials", async () => {
+    globalThis.fetch = (async (url, init) => {
+      calls.push({ url: String(url), init });
+      return releasesResponse([]);
+    }) as typeof fetch;
+
+    const res = await app.request(
+      `/updates/check?source=${encodeURIComponent("https://user:pass@example.com/releases")}`
+    );
+
+    expect(res.status).toBe(422);
+    expect(calls).toHaveLength(0);
+    const problem = await res.json() as { detail?: string };
+    expect(problem.detail).toContain("embedded credentials");
+  });
+
+  it("GET /updates/check accepts a public source query parameter", async () => {
+    globalThis.fetch = (async (url, init) => {
+      calls.push({ url: String(url), init });
+      return releasesResponse(
+        newerReleaseFixtures({ beta: "2026-05-19T10:00:00Z", stable: "2026-05-18T10:00:00Z" })
+      );
+    }) as typeof fetch;
+
+    const res = await app.request(
+      `/updates/check?channel=stable&source=${encodeURIComponent("https://mirror.example.com/releases")}`
+    );
+
+    expect(res.status).toBe(200);
+    expect(calls[0]?.url).toBe("https://mirror.example.com/releases");
   });
 
   it("GET /updates/check includes the source and HTTP status when the release source fails", async () => {

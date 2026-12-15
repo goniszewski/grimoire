@@ -65,6 +65,18 @@ function parseIntParam(val: string | null | undefined, fallback: number, min = 0
   return isNaN(n) ? fallback : Math.max(n, min);
 }
 
+/**
+ * Strictly parse a contract-declared integer query param.
+ * Returns null when the value is present but not a plain non-negative
+ * integer or falls below `min` — routes turn that into a 422.
+ */
+function parseStrictIntParam(val: string | null | undefined, fallback: number, min: number): number | null {
+  if (val === undefined || val === null || val === "") return fallback;
+  if (!/^\d+$/.test(val)) return null;
+  const n = parseInt(val, 10);
+  return n < min ? null : n;
+}
+
 function hasActivePipelineJob(db: Database, bookmarkId: string): boolean {
   const row = db
     .query<{ count: number }, [string, JobStatus, JobStatus]>(
@@ -218,11 +230,20 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
 
   // GET /bookmarks — list with pagination + filters
   router.get("/bookmarks", (c) => {
-    const archived = c.req.query("archived") === "true";
+    const archivedRaw = c.req.query("archived");
+    if (archivedRaw !== undefined && archivedRaw !== "true" && archivedRaw !== "false") {
+      return problem(c, 422, "Unprocessable Entity", "archived must be 'true' or 'false'");
+    }
+    const archived = archivedRaw === "true";
     // Archive page may have large collections; allow up to 500 for archived queries
     const maxLimit = archived ? 500 : 100;
-    const limit = Math.min(parseIntParam(c.req.query("limit"), 20), maxLimit);
-    const offset = parseIntParam(c.req.query("offset"), 0);
+    const rawLimit = parseStrictIntParam(c.req.query("limit"), 20, 1);
+    const rawOffset = parseStrictIntParam(c.req.query("offset"), 0, 0);
+    if (rawLimit === null || rawOffset === null) {
+      return problem(c, 422, "Unprocessable Entity", "limit must be an integer >= 1 and offset an integer >= 0");
+    }
+    const limit = Math.min(rawLimit, maxLimit);
+    const offset = rawOffset;
     const parsedFilters = parseBookmarkRouteFilters((name) => c.req.query(name), (name) => c.req.queries(name));
     if (!parsedFilters.ok) {
       return problem(c, 422, "Unprocessable Entity", parsedFilters.detail);
@@ -278,6 +299,23 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
   });
 
   // GET /bookmarks/:id — single bookmark with content
+  // GET /bookmarks/status?ids=a,b,c — batch pipeline status so list views poll
+  // one request instead of one per card. Unknown ids are omitted.
+  router.get("/bookmarks/status", (c) => {
+    const raw = c.req.query("ids");
+    if (!raw) {
+      return problem(c, 422, "Unprocessable Entity", "ids query parameter is required (comma-separated bookmark ids)");
+    }
+    const ids = [...new Set(raw.split(",").map((s) => s.trim()).filter(Boolean))];
+    if (ids.length === 0 || ids.length > 500) {
+      return problem(c, 422, "Unprocessable Entity", "ids must contain between 1 and 500 bookmark ids");
+    }
+    return ok(
+      c,
+      ids.map(pipelineStatusFor).filter((s) => s !== null)
+    );
+  });
+
   router.get("/bookmarks/:id", (c) => {
     const bm = repo.findByIdWithContent(c.req.param("id"));
     if (!bm) return problem(c, 404, "Not Found", "Bookmark not found");
@@ -439,8 +477,13 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
 
   // GET /trash — list trashed bookmarks (newest first) with the exact trash total
   router.get("/trash", (c) => {
-    const limit = Math.min(parseIntParam(c.req.query("limit"), TRASH_PAGE_MAX, 1), TRASH_PAGE_MAX);
-    const offset = parseIntParam(c.req.query("offset"), 0);
+    const rawLimit = parseStrictIntParam(c.req.query("limit"), TRASH_PAGE_MAX, 1);
+    const rawOffset = parseStrictIntParam(c.req.query("offset"), 0, 0);
+    if (rawLimit === null || rawOffset === null) {
+      return problem(c, 422, "Unprocessable Entity", "limit must be an integer in 1..500 and offset an integer >= 0");
+    }
+    const limit = Math.min(rawLimit, TRASH_PAGE_MAX);
+    const offset = rawOffset;
     const total = repo.countTrashed();
     const items = repo.listTrashed(limit, offset);
     return c.json({
@@ -465,25 +508,24 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
         "Related bookmarks require an embedding provider to be configured");
     }
 
-    const limit = Math.min(
-      parseInt(c.req.query("limit") ?? "10", 10) || 10,
-      50
-    );
+    const rawLimit = parseStrictIntParam(c.req.query("limit"), 10, 1);
+    if (rawLimit === null) {
+      return problem(c, 422, "Unprocessable Entity", "limit must be an integer in 1..50");
+    }
+    const limit = Math.min(rawLimit, 50);
 
     const related = searchRepo.findRelated(id, embeddingConfig.model, limit);
     return ok(c, related);
   });
 
-  // GET /bookmarks/:id/status — pipeline job status
-  router.get("/bookmarks/:id/status", (c) => {
-    const id = c.req.param("id");
+  // Shape the pipeline status payload for one bookmark (shared by the single
+  // and batch status routes).
+  function pipelineStatusFor(id: string) {
     const bm = repo.findById(id);
-    if (!bm) return problem(c, 404, "Not Found", "Bookmark not found");
-
+    if (!bm) return null;
     const job = repo.getPipelineStatus(id);
     const lastFailure = getPipelineFailure(deps.db, id);
-
-    return ok(c, {
+    return {
       bookmarkId: id,
       bookmarkStatus: bm.status,
       last_failure: lastFailure,
@@ -498,7 +540,15 @@ export function createBookmarksRoute(deps: BookmarksDeps): Hono {
             finished_at: job.finished_at,
           }
         : null,
-    });
+    };
+  }
+
+  // GET /bookmarks/:id/status — pipeline job status
+  router.get("/bookmarks/:id/status", (c) => {
+    const id = c.req.param("id");
+    const status = pipelineStatusFor(id);
+    if (!status) return problem(c, 404, "Not Found", "Bookmark not found");
+    return ok(c, status);
   });
 
   // POST /bookmarks/:id/retry — enqueue reprocessing for one bookmark

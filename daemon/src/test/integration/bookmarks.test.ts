@@ -17,6 +17,37 @@ describe("Bookmarks API", () => {
 
   // ─── POST /bookmarks ──────────────────────────────────────────────────────
 
+  it("GET /bookmarks/status returns batch pipeline status and validates ids", async () => {
+    const create = async (url: string) =>
+      (await app.request("/bookmarks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      })) as Response;
+    const a = (await (await create("https://example.com/a")).json()) as { data: { id: string } };
+    const b = (await (await create("https://example.com/b")).json()) as { data: { id: string } };
+
+    const res = await app.request(`/bookmarks/status?ids=${a.data.id},${b.data.id},bm_missing`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: Array<{ bookmarkId: string; bookmarkStatus: string }> };
+    expect(body.data.map((s) => s.bookmarkId).sort()).toEqual([a.data.id, b.data.id].sort());
+    expect(body.data[0].bookmarkStatus).toBe("saved");
+
+    const noIds = await app.request("/bookmarks/status");
+    expect(noIds.status).toBe(422);
+    const tooMany = await app.request(
+      `/bookmarks/status?ids=${Array.from({ length: 501 }, (_, i) => `bm_${i}`).join(",")}`
+    );
+    expect(tooMany.status).toBe(422);
+  });
+
+  it("GET /bookmarks/status is not swallowed by the /bookmarks/:id detail route", async () => {
+    const res = await app.request("/bookmarks/status?ids=bm_none");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: unknown[] };
+    expect(body.data).toEqual([]);
+  });
+
   it("POST /bookmarks creates a bookmark and enqueues a job", async () => {
     const res = await app.request("/bookmarks", {
       method: "POST",

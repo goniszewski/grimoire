@@ -14,6 +14,14 @@ function parseIntParam(val: string | null | undefined, fallback: number, min = 0
   return isNaN(n) ? fallback : Math.max(n, min);
 }
 
+/** Strict integer parse for contract-declared params; null means invalid (route returns 422). */
+function parseStrictIntParam(val: string | null | undefined, fallback: number, min: number): number | null {
+  if (val === undefined || val === null || val === "") return fallback;
+  if (!/^\d+$/.test(val)) return null;
+  const n = parseInt(val, 10);
+  return n < min ? null : n;
+}
+
 function problem(c: Context, status: 400 | 422, title: string, detail?: string) {
   return c.json(
     {
@@ -35,8 +43,13 @@ export function createSearchRoute(deps: SearchDeps): Hono {
   router.get("/search", async (c: Context) => {
     const q = c.req.query("q") ?? undefined;
     const rawMode = c.req.query("mode") ?? "keyword";
-    const limit = Math.min(parseIntParam(c.req.query("limit"), 20), 100);
-    const offset = parseIntParam(c.req.query("offset"), 0);
+    const rawLimit = parseStrictIntParam(c.req.query("limit"), 20, 1);
+    const rawOffset = parseStrictIntParam(c.req.query("offset"), 0, 0);
+    if (rawLimit === null || rawOffset === null) {
+      return problem(c, 422, "Unprocessable Entity", "limit must be an integer >= 1 and offset an integer >= 0");
+    }
+    const limit = Math.min(rawLimit, 100);
+    const offset = rawOffset;
     const parsedFilters = parseBookmarkRouteFilters((name) => c.req.query(name), (name) => c.req.queries(name));
     const parsedSort = parseBookmarkRouteSort((name) => c.req.query(name));
 

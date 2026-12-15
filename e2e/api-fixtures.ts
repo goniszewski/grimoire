@@ -47,6 +47,7 @@ export function makeSettings(aiProvider: SettingsDto["ai"]["provider"] = "none")
   return {
     ai: {
       provider: aiProvider,
+      fallbacks: [],
       openai: { api_key: openaiConfigured ? "***" : "", model: "gpt-4o-mini" },
       ollama: { base_url: "http://localhost:11434", model: "llama3" },
       anthropic: {
@@ -83,6 +84,8 @@ export function makeSettings(aiProvider: SettingsDto["ai"]["provider"] = "none")
       embeddings: {
         provider: "openai",
         model: "text-embedding-3-small",
+        openai: { api_key: "" },
+        ollama: { base_url: "http://localhost:11434", model: "nomic-embed-text" },
         openai_compatible: {
           api_key: "",
           base_url: "http://localhost:8000/v1",
@@ -118,6 +121,7 @@ export function makeSettings(aiProvider: SettingsDto["ai"]["provider"] = "none")
             ? "http://localhost:11434/v1"
             : null,
       },
+      llm_fallbacks: [],
       embeddings: {
         enabled: embeddingsEnabled,
         provider: "openai",

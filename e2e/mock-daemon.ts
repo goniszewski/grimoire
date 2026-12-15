@@ -128,10 +128,41 @@ function cloneBookmark(bookmark: BookmarkSeed): MutableBookmark {
   };
 }
 
+function deepMergeSettings(target: unknown, patch: unknown): unknown {
+  if (patch && typeof patch === "object" && !Array.isArray(patch)) {
+    const base = target && typeof target === "object" && !Array.isArray(target) ? { ...(target as object) } : {};
+    for (const [key, value] of Object.entries(patch as object)) {
+      base[key as keyof typeof base] = deepMergeSettings((target as Record<string, unknown>)?.[key], value) as never;
+    }
+    return base;
+  }
+  return patch;
+}
+
+/** Redact secret fields the way the real daemon's redactSettings does. */
+function redactMockSettings(settings: SettingsDto): SettingsDto {
+  const clone = JSON.parse(JSON.stringify(settings)) as SettingsDto;
+  const ai = clone.ai as Record<string, Record<string, unknown>>;
+  for (const key of Object.keys(ai)) {
+    if (typeof ai[key]?.api_key === "string" && ai[key].api_key) ai[key].api_key = "***";
+  }
+  const emb = ai.embeddings as Record<string, Record<string, unknown>>;
+  for (const key of Object.keys(emb)) {
+    if (typeof emb[key]?.api_key === "string" && emb[key].api_key) emb[key].api_key = "***";
+  }
+  const s3 = clone.backup.s3;
+  if (s3.access_key) s3.access_key = "***";
+  if (s3.secret_key) s3.secret_key = "***";
+  if (clone.app.lock.pin_hash) clone.app.lock.pin_hash = "***";
+  return clone;
+}
+
 function listResponse(bookmarks: MutableBookmark[], url?: URL) {
   const rawLimit = url?.searchParams.get("limit");
   const rawOffset = url?.searchParams.get("offset");
-  const limit = rawLimit ? Math.max(1, Number.parseInt(rawLimit, 10) || 200) : 200;
+  // Match the real daemon: default 20, cap 100 (500 when archived=true).
+  const maxLimit = url?.searchParams.get("archived") === "true" ? 500 : 100;
+  const limit = rawLimit ? Math.min(Math.max(1, Number.parseInt(rawLimit, 10) || 20), maxLimit) : 20;
   const offset = rawOffset ? Math.max(0, Number.parseInt(rawOffset, 10) || 0) : 0;
   const page = bookmarks.slice(offset, offset + limit);
 
@@ -165,9 +196,13 @@ function applyReadLaterFilter(bookmarks: MutableBookmark[], url: URL): MutableBo
   return bookmarks.filter((bookmark) => bookmark.read_later === readLater);
 }
 
-function csvField(value: string | number | null): string {
-  const text = String(value ?? "");
-  if (text.includes(",") || text.includes('"') || text.includes("\n")) {
+// Mirror daemon/src/routes/export.ts escapeCSV: defang formula prefixes and quote.
+const FORMULA_PREFIX = /^[=+\-@\t\r]/;
+
+function csvField(value: string | number | null | undefined): string {
+  let text = String(value ?? "").replace(/\r/g, " ");
+  if (FORMULA_PREFIX.test(text)) text = `'${text}`;
+  if (text.includes('"') || text.includes(",") || text.includes("\n") || text.startsWith("'")) {
     return `"${text.replace(/"/g, '""')}"`;
   }
   return text;
@@ -230,6 +265,9 @@ function makeRestoreResult(bookmarkCount: number): RestoreResultDto {
     checksum_verified: true,
     rollback_path: "/tmp/little-imp-smoke/rollback",
     restart_required: true,
+    restart_command: "systemctl --user restart littleimpd",
+    health_url: "http://127.0.0.1:3210/health",
+    rollback_instructions: ["Restore the rollback snapshot from the rollback path."],
   };
 }
 
@@ -294,6 +332,7 @@ async function handleBookmarkRoute(route: Route, state: MockDaemonState, url: UR
       data: {
         bookmarkId,
         bookmarkStatus: bookmark?.status ?? "saved",
+        last_failure: null,
         job: null,
       },
     });
@@ -427,15 +466,26 @@ async function handleExport(route: Route, state: MockDaemonState, url: URL) {
   if (rows === "invalid") return fulfillInvalidReadLater(route);
 
   if (format === "csv") {
+    // Same 15 columns as the real daemon export (daemon/src/routes/export.ts).
     const body = [
-      "url,title,read_later,opened_count,last_opened_at",
+      "id,url,title,summary,tags,category,domain,is_pinned,read_later,opened_count,last_opened_at,created_at,is_archived,read_at,notes",
       ...rows.map((bookmark) =>
         [
+          csvField(bookmark.id),
           csvField(bookmark.url),
           csvField(bookmark.title),
+          csvField(bookmark.description),
+          csvField(bookmark.tags.join(";")),
+          csvField(bookmark.category_id),
+          csvField(bookmark.domain),
+          csvField(bookmark.is_pinned),
           csvField(bookmark.read_later),
           csvField(bookmark.opened_count),
           csvField(bookmark.last_opened_at),
+          csvField(bookmark.created_at),
+          csvField(bookmark.is_archived),
+          csvField(bookmark.read_at),
+          csvField(bookmark.notes),
         ].join(",")
       ),
     ].join("\n");
@@ -466,7 +516,8 @@ async function handleBackup(route: Route, state: MockDaemonState, url: URL) {
     state.requests.createdBackups += 1;
     const entry = makeBackupEntry(`smoke-backup-${state.requests.createdBackups}`);
     state.backupEntries.unshift(entry);
-    return fulfillJson(route, makeBackupResult(entry));
+    // Contract declares 201 for backup creation.
+    return fulfillJson(route, makeBackupResult(entry), 201);
   }
 
   if (pathname === "/backup/verify" && method === "POST") {
@@ -561,20 +612,50 @@ export async function installMockDaemon(
     if (pathname === "/categories") return fulfillJson(route, { data: [] });
     if (pathname === "/domains") return fulfillJson(route, { data: [] });
     if (pathname === "/tags") return fulfillJson(route, { data: [] });
-    if (pathname === "/suggestions") return fulfillJson(route, { data: [], meta: { pending: 0, total: 0 } });
+    if (pathname === "/suggestions") return fulfillJson(route, { data: [], meta: { pending: 0 } });
 
     if (pathname === "/settings" && method === "GET") return fulfillJson(route, { data: state.settings });
     if (pathname === "/settings" && method === "PUT") {
-      state.settings = { ...state.settings, ...(request.postDataJSON() as Partial<SettingsDto>) };
-      return fulfillJson(route, { data: state.settings });
+      // Mirror the real daemon: deep-merge the patch, keep secrets redacted.
+      const patch = request.postDataJSON() as Record<string, unknown>;
+      state.settings = deepMergeSettings(state.settings, patch) as SettingsDto;
+      return fulfillJson(route, { data: redactMockSettings(state.settings) });
     }
-    if (pathname === "/settings/test-ai") return fulfillJson(route, { ok: true, message: "Connected" });
+    if (pathname === "/settings/test-ai") {
+      const provider = url.searchParams.get("provider");
+      const testable = ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm"];
+      if (provider !== null && !testable.includes(provider)) {
+        return fulfillJson(route, { ok: false, error: `Unknown provider '${provider}'` });
+      }
+      return fulfillJson(route, { ok: true, message: "Connected" });
+    }
     if (pathname === "/settings/test-embeddings") return fulfillJson(route, { ok: true, message: "Connected" });
     if (pathname === "/settings/test-s3") return fulfillJson(route, { ok: true, message: "Connected" });
 
+    if (pathname === "/bookmarks/status" && method === "GET") {
+      const ids = (url.searchParams.get("ids") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+      const data = ids
+        .map((id) => state.bookmarks.find((b) => b.id === id))
+        .filter((b) => !!b)
+        .map((b) => ({
+          bookmarkId: b.id,
+          bookmarkStatus: b.status ?? "saved",
+          last_failure: null,
+          job: null,
+        }));
+      return fulfillJson(route, { data });
+    }
+
     if (pathname.startsWith("/bookmarks")) return handleBookmarkRoute(route, state, url);
     if (pathname === "/trash") {
-      return fulfillJson(route, { data: state.bookmarks.filter((bookmark) => bookmark.is_trashed === 1) });
+      const trashed = state.bookmarks.filter((bookmark) => bookmark.is_trashed === 1);
+      const limit = Math.min(Number.parseInt(url.searchParams.get("limit") ?? "500", 10) || 500, 500);
+      const offset = Math.max(0, Number.parseInt(url.searchParams.get("offset") ?? "0", 10) || 0);
+      const page = trashed.slice(offset, offset + limit);
+      return fulfillJson(route, {
+        data: page,
+        pagination: { total: trashed.length, limit, offset, has_more: offset + page.length < trashed.length },
+      });
     }
     if (pathname === "/search") return handleSearch(route, state, url);
 
