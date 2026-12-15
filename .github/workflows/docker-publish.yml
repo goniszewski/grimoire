@@ -22,6 +22,12 @@ on:
 permissions:
   contents: read
 
+# Serialize runs so a tag push and a manual promote_latest run cannot race on
+# the rolling `latest` tag.
+concurrency:
+  group: docker-publish-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   IMAGE: goniszewski/grimoire
 

@@ -167,7 +167,7 @@ expired review dates fail the check. The same gate runs in CI (Quality Gates,
 - Any local process that can reach `127.0.0.1:3210` can call unprotected REST
   routes. This is part of the local-first trust model.
 - Grimoire is not designed for multi-user hosts or shared public servers in
-  `1.1.0`.
+  `1.6.1`.
 - DNS rebinding is not fully mitigated and is accepted only because the daemon
   is loopback-only.
 - Content extraction fetches user-supplied public URLs. Protections reduce
@@ -209,7 +209,7 @@ When contributing:
 
 ## Future Security Work
 
-These are not shipped in `1.1.0`:
+These are not shipped in `1.6.1`:
 
 - Optional authentication for future public or multi-user modes.
 - Per-client rate limiting for authenticated non-local deployment modes.
