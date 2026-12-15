@@ -239,15 +239,23 @@ export class BookmarkRepository {
     if (rows.length === 0) return [];
 
     const ids = rows.map((r) => r.id);
-    const placeholders = ids.map(() => "?").join(",");
-    const tagRows = this.db
-      .query<{ bookmark_id: string; name: string }, string[]>(
-        `SELECT bt.bookmark_id, t.name FROM tags t
-         JOIN bookmark_tags bt ON bt.tag_id = t.id
-         WHERE bt.bookmark_id IN (${placeholders})
-         ORDER BY t.name`
-      )
-      .all(...ids);
+    // Chunk the IN (...) list: SQLite caps bound variables (~32766), so one
+    // giant placeholder list fails on large libraries (same cap as listTrashed).
+    const tagRows: { bookmark_id: string; name: string }[] = [];
+    for (let i = 0; i < ids.length; i += 900) {
+      const chunk = ids.slice(i, i + 900);
+      const placeholders = chunk.map(() => "?").join(",");
+      tagRows.push(
+        ...this.db
+          .query<{ bookmark_id: string; name: string }, string[]>(
+            `SELECT bt.bookmark_id, t.name FROM tags t
+             JOIN bookmark_tags bt ON bt.tag_id = t.id
+             WHERE bt.bookmark_id IN (${placeholders})
+             ORDER BY t.name`
+          )
+          .all(...chunk)
+      );
+    }
 
     const tagMap = new Map<string, string[]>();
     for (const tr of tagRows) {
