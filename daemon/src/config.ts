@@ -126,9 +126,12 @@ export const Config = {
   LLM_MODEL: process.env.LLM_MODEL ?? "gpt-4o-mini",
 
   // ─── Embeddings (TASK-008) ────────────────────────────────────────────────────
-  // Shares API key with LLM by default; set EMBEDDING_API_KEY to override.
+  // Set EMBEDDING_API_KEY for a third-party embedding endpoint. It is never
+  // derived from LLM_API_KEY: an LLM key must not be sent to another host.
+  // For the default api.openai.com endpoint the LLM key is still used as a
+  // fallback (see runtime-settings.ts).
   // Leave EMBEDDING_API_KEY empty to disable embedding generation.
-  EMBEDDING_API_KEY: process.env.EMBEDDING_API_KEY ?? process.env.LLM_API_KEY ?? "",
+  EMBEDDING_API_KEY: process.env.EMBEDDING_API_KEY ?? "",
   EMBEDDING_BASE_URL: process.env.EMBEDDING_BASE_URL ?? process.env.LLM_BASE_URL ?? "https://api.openai.com/v1",
   EMBEDDING_MODEL: process.env.EMBEDDING_MODEL ?? "text-embedding-3-small",
 

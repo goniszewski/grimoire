@@ -1,5 +1,6 @@
 import { Config } from "./config.js";
 import { settingsManager } from "./settings.js";
+import { redactUrlForLog } from "./lib/public-url.js";
 import type { AiProvider, EmbeddingProvider, Settings } from "./settings.js";
 import type { EmbeddingConfig } from "./ai/embeddings.js";
 import type { ProviderLlmConfig } from "./ai/llm-provider.js";
@@ -265,14 +266,16 @@ function resolveEmbeddingConfig(settings: Settings): EffectiveEmbeddingConfig | 
     const model = clean(settings.ai.embeddings.model) || Config.EMBEDDING_MODEL;
     const baseUrl = normalizeBaseUrl(Config.EMBEDDING_BASE_URL, OPENAI_BASE_URL);
     const savedKey = cleanSecret(settings.ai.openai.api_key);
-    const envKey = cleanSecret(Config.EMBEDDING_API_KEY) || cleanSecret(Config.LLM_API_KEY);
+    // An embedding-specific env key only ever goes to the host it was
+    // configured for; the LLM key must never cross to a third-party host.
+    const envKey = cleanSecret(Config.EMBEDDING_API_KEY);
     // An embedding-specific key is set for this purpose and always wins.
     // The saved OpenAI LLM key is an OpenAI secret and is only ever sent to
     // api.openai.com. When EMBEDDING_BASE_URL points at another host (a proxy
     // or third-party endpoint), only the env key configured for that host is used.
     const apiKey =
       cleanSecret(settings.ai.embeddings.openai.api_key) ||
-      (isOpenAiHost(baseUrl) ? savedKey || envKey : envKey);
+      (isOpenAiHost(baseUrl) ? savedKey || envKey || cleanSecret(Config.LLM_API_KEY) : envKey);
     if (!apiKey || !model) return null;
     return {
       provider: "openai",
@@ -318,7 +321,8 @@ function runtimeCapability(
     enabled: effective !== null,
     provider: effective?.provider ?? provider,
     model: effective?.model ?? model,
-    base_url: effective?.baseUrl ?? baseUrl,
+    // Never expose embedded credentials in API responses (GET /settings runtime).
+    base_url: (effective?.baseUrl ?? baseUrl) ? redactUrlForLog(effective?.baseUrl ?? baseUrl ?? "") : null,
   };
 }
 
