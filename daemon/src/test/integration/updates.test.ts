@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
+import * as dns from "node:dns/promises";
 import { createApp } from "../../server.js";
 import { JobQueue } from "../../queue.js";
 import { makeTestDb } from "../helpers/db.js";
@@ -24,8 +25,14 @@ describe("Updates API", () => {
   let db: Database;
   let originalFetch: typeof globalThis.fetch;
   let calls: FetchCall[];
+  let dnsLookup: ReturnType<typeof spyOn<typeof dns, "lookup">>;
 
   beforeEach(() => {
+    // The route resolves the source host (SSRF guard) before it calls fetch.
+    // Stub that lookup so results never depend on the machine's DNS answers.
+    dnsLookup = spyOn(dns, "lookup").mockImplementation(
+      (async () => [{ address: "93.184.216.34", family: 4 }]) as unknown as typeof dns.lookup
+    );
     db = makeTestDb();
     app = createApp({ db, queue: new JobQueue(), startTime: new Date(), version: "0.0.0-test" });
     originalFetch = globalThis.fetch;
@@ -34,6 +41,7 @@ describe("Updates API", () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    dnsLookup.mockRestore();
     db.close();
   });
 
@@ -87,7 +95,9 @@ describe("Updates API", () => {
 
     const res = await app.request(`/updates/check?channel=stable`);
 
-    expect(res.status).toBe(200);
+    // Compare the body too, so a failure shows the problem detail.
+    expect({ status: res.status, body: await res.clone().json() }).toMatchObject({ status: 200 });
+    expect(dnsLookup).toHaveBeenCalledWith("api.github.com", { all: true });
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe(DEFAULT_UPDATE_SOURCE);
     expect(calls[0].init?.headers).toEqual({

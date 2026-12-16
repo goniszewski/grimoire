@@ -38,6 +38,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Deleting a tag no longer passes an extra argument to the API client.
 - Unsaved S3 credentials are no longer wiped when an unrelated settings
   refetch occurs.
+
+### Security
+- The bookmarklet no longer carries an integration token. A page saved with an
+  older bookmarklet could read its token and later add bookmarks with it
+  (GHSA-vp4q-j46w-q97p). **Delete old bookmarklets, revoke their tokens, and copy
+  the new one from Settings → Browser Integration.** The capture window now shows
+  what will be saved and waits for you to click **Save**.
+
 ## [1.6.1] - 2026-12-11
 
 ### Fixed

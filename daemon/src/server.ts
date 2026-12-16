@@ -182,7 +182,7 @@ function isValidCspSourceOrigin(origin: string): boolean {
   }
 }
 
-function securityHeaders(path?: string): Record<string, string> {
+function securityHeaders(): Record<string, string> {
   const connectSrc = ["'self'", ...[...allowedBrowserOrigins()].filter(isValidCspSourceOrigin)].join(" ");
   return {
     "Content-Security-Policy": [
@@ -197,10 +197,7 @@ function securityHeaders(path?: string): Record<string, string> {
       "font-src 'self' data: https://fonts.gstatic.com",
       `connect-src ${connectSrc}`,
     ].join("; "),
-    // The bookmarklet bridge is intentionally opened from arbitrary web pages.
-    // Keep its opener relationship so it can return the capture result via
-    // postMessage; every other daemon document remains isolated.
-    "Cross-Origin-Opener-Policy": path === "/capture/bookmarklet" ? "unsafe-none" : "same-origin",
+    "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=()",
     "Referrer-Policy": "no-referrer",
@@ -213,7 +210,7 @@ function bodyLimitFor(path: string, method: string): number | null {
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return null;
   if (path === "/import") return IMPORT_MAX_BYTES;
   if (path === "/import/preview") return IMPORT_MAX_BYTES;
-  if (path === "/capture") return CAPTURE_JSON_BODY_MAX_BYTES;
+  if (path === "/capture" || path === "/capture/bookmarklet") return CAPTURE_JSON_BODY_MAX_BYTES;
   if (LOCAL_JSON_BODY_LIMIT_PATHS.has(path)) return LOCAL_JSON_BODY_MAX_BYTES;
   const large = LARGE_JSON_BODY_LIMIT_PATHS.get(path);
   if (large != null) return large;
@@ -232,7 +229,7 @@ function declaredContentLength(c: Context): number | "invalid" | null {
 
 async function applySecurityHeaders(c: Context, next: Next): Promise<void> {
   await next();
-  for (const [name, value] of Object.entries(securityHeaders(c.req.path))) {
+  for (const [name, value] of Object.entries(securityHeaders())) {
     c.header(name, value);
   }
 }
