@@ -196,6 +196,6 @@ describe("EmbeddingRepository vector index", () => {
     expect(embeddings.getAllForModel("test-model", new Set([bookmark.id])).map((r) => r.bookmarkId)).toEqual([
       bookmark.id,
     ]);
-    expect(embeddings.getAllForModel("test-model").length).toBe(1);
+    expect(embeddings.getAllForModel("test-model")).toHaveLength(1);
   });
 });

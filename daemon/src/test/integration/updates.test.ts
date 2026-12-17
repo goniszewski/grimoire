@@ -143,36 +143,21 @@ describe("Updates API", () => {
     expect(problem.detail).toContain("channel must be stable or beta");
   });
 
-  it("GET /updates/check rejects private/loopback source query parameters", async () => {
+  it.each([
+    ["private/loopback", "http://127.0.0.1:11434/releases", "private or loopback"],
+    ["embedded credentials in", "https://user:pass@example.com/releases", "embedded credentials"],
+  ])("GET /updates/check rejects %s source query parameters", async (_label, source, detail) => {
     globalThis.fetch = (async (url, init) => {
       calls.push({ url: String(url), init });
       return releasesResponse([]);
     }) as typeof fetch;
 
-    const res = await app.request(
-      `/updates/check?source=${encodeURIComponent("http://127.0.0.1:11434/releases")}`
-    );
+    const res = await app.request(`/updates/check?source=${encodeURIComponent(source)}`);
 
     expect(res.status).toBe(422);
     expect(calls).toHaveLength(0);
     const problem = await res.json() as { detail?: string };
-    expect(problem.detail).toContain("private or loopback");
-  });
-
-  it("GET /updates/check rejects source query parameters with embedded credentials", async () => {
-    globalThis.fetch = (async (url, init) => {
-      calls.push({ url: String(url), init });
-      return releasesResponse([]);
-    }) as typeof fetch;
-
-    const res = await app.request(
-      `/updates/check?source=${encodeURIComponent("https://user:pass@example.com/releases")}`
-    );
-
-    expect(res.status).toBe(422);
-    expect(calls).toHaveLength(0);
-    const problem = await res.json() as { detail?: string };
-    expect(problem.detail).toContain("embedded credentials");
+    expect(problem.detail).toContain(detail);
   });
 
   it("GET /updates/check accepts a public source query parameter", async () => {

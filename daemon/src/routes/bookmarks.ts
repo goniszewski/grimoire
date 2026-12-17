@@ -1,4 +1,5 @@
 import { Hono, Context } from "hono";
+import { parseIntParam, parseStrictIntParam } from "../lib/query-params.js";
 import { Database } from "bun:sqlite";
 import { randomUUID } from "crypto";
 import { JobQueue } from "../queue.js";
@@ -58,24 +59,6 @@ function urlValidationDetail(raw: string): string {
 
 /** GET /trash returns at most this many rows per request. */
 const TRASH_PAGE_MAX = 500;
-
-function parseIntParam(val: string | null | undefined, fallback: number, min = 0): number {
-  if (!val) return fallback;
-  const n = parseInt(val, 10);
-  return isNaN(n) ? fallback : Math.max(n, min);
-}
-
-/**
- * Strictly parse a contract-declared integer query param.
- * Returns null when the value is present but not a plain non-negative
- * integer or falls below `min` — routes turn that into a 422.
- */
-function parseStrictIntParam(val: string | null | undefined, fallback: number, min: number): number | null {
-  if (val === undefined || val === null || val === "") return fallback;
-  if (!/^\d+$/.test(val)) return null;
-  const n = parseInt(val, 10);
-  return n < min ? null : n;
-}
 
 function hasActivePipelineJob(db: Database, bookmarkId: string): boolean {
   const row = db

@@ -1,4 +1,5 @@
 import { Hono, Context } from "hono";
+import { parseIntParam, parseStrictIntParam } from "../lib/query-params.js";
 import { Database } from "bun:sqlite";
 import { SearchRepository, SearchMode } from "../db/search-repository.js";
 import { resolveRuntimeSettings } from "../runtime-settings.js";
@@ -6,20 +7,6 @@ import { parseBookmarkRouteFilters, parseBookmarkRouteSort } from "./bookmark-fi
 
 interface SearchDeps {
   db: Database;
-}
-
-function parseIntParam(val: string | null | undefined, fallback: number, min = 0): number {
-  if (!val) return fallback;
-  const n = parseInt(val, 10);
-  return isNaN(n) ? fallback : Math.max(n, min);
-}
-
-/** Strict integer parse for contract-declared params; null means invalid (route returns 422). */
-function parseStrictIntParam(val: string | null | undefined, fallback: number, min: number): number | null {
-  if (val === undefined || val === null || val === "") return fallback;
-  if (!/^\d+$/.test(val)) return null;
-  const n = parseInt(val, 10);
-  return n < min ? null : n;
 }
 
 function problem(c: Context, status: 400 | 422, title: string, detail?: string) {

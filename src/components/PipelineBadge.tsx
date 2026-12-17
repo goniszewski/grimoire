@@ -23,7 +23,7 @@ type BatchStatusItem = BookmarkStatusEntry;
 const BatchStatusContext = createContext<Map<string, BatchStatusItem> | null>(null);
 
 export function PipelineStatusBatchProvider({ ids, children }: { ids: string[]; children: ReactNode }) {
-  const idsKey = useMemo(() => [...ids].sort().join(","), [ids]);
+  const idsKey = useMemo(() => [...ids].sort((a, b) => a.localeCompare(b)).join(","), [ids]);
   const { data } = useQuery({
     queryKey: ["pipeline-status-batch", idsKey],
     queryFn: async () => (await getBookmarkStatuses(idsKey ? idsKey.split(",") : [])).data,
