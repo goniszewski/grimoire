@@ -993,6 +993,20 @@ describe("settings-driven AI runtime configuration", () => {
         expectedOpenRouterTitle: null,
       },
       {
+        provider: "hopscotch",
+        patch: {
+          hopscotch: {
+            api_key: "hopscotch-key",
+            base_url: "https://api.hopscotchlabs.ai/v1",
+            model: "z-ai/glm-5.3",
+          },
+        },
+        expectedUrl: "https://api.hopscotchlabs.ai/v1/chat/completions",
+        expectedAuth: "Bearer hopscotch-key",
+        expectedModel: "z-ai/glm-5.3",
+        expectedOpenRouterTitle: null,
+      },
+      {
         provider: "litellm",
         patch: {
           litellm: {

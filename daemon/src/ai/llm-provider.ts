@@ -15,6 +15,7 @@ export type OpenAiCompatibleLlmProvider =
   | "deepseek"
   | "cheaperinference"
   | "requesty"
+  | "hopscotch"
   | "litellm";
 
 export interface OpenAiCompatibleLlmConfig extends LlmConfig {
