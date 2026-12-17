@@ -48,6 +48,15 @@ function requestySettings(prefix: "backup" | "current") {
   };
 }
 
+// Shared fixture for the Hopscotch provider block in settings payloads.
+function hopscotchSettings(prefix: "backup" | "current") {
+  return {
+    api_key: `${prefix}-hopscotch-secret`,
+    base_url: "https://api.hopscotchlabs.ai/v1",
+    model: "z-ai/glm-5.3",
+  };
+}
+
 // Shared fixture for the LiteLLM proxy block: the key is a proxy virtual key.
 function litellmSettings(prefix: "backup" | "current") {
   return { api_key: `${prefix}-litellm-virtual-key`, base_url: "https://litellm.backup.example", model: `${prefix}-proxy-alias` };
@@ -212,6 +221,7 @@ describe("Backup API", () => {
         },
         cheaperinference: cheaperInferenceSettings("backup"),
         requesty: requestySettings("backup"),
+        hopscotch: hopscotchSettings("backup"),
         litellm: litellmSettings("backup"),
         embeddings: {
           provider: "openai_compatible",
@@ -954,6 +964,7 @@ describe("Backup API", () => {
         },
         cheaperinference: cheaperInferenceSettings("backup"),
         requesty: requestySettings("backup"),
+        hopscotch: hopscotchSettings("backup"),
         litellm: litellmSettings("backup"),
         embeddings: {
           provider: "openai_compatible",
@@ -1014,6 +1025,7 @@ describe("Backup API", () => {
         },
         cheaperinference: cheaperInferenceSettings("current"),
         requesty: requestySettings("current"),
+        hopscotch: hopscotchSettings("current"),
         litellm: litellmSettings("current"),
         embeddings: {
           provider: "openai",
