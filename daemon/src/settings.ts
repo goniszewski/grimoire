@@ -291,6 +291,10 @@ const VALID_AI_PROVIDERS = new Set<AiProvider>([
   "litellm",
   "none",
 ]);
+/** Providers that can be connectivity-tested (everything except the disabled "none"). */
+export const TESTABLE_AI_PROVIDERS: readonly string[] = [...VALID_AI_PROVIDERS].filter(
+  (p) => p !== "none"
+);
 const VALID_EMBEDDING_PROVIDERS = new Set<EmbeddingProvider>([
   "openai",
   "ollama",
@@ -316,6 +320,9 @@ function validateProviderConfig(path: string, value: unknown): string | null {
     }
     if (url.protocol !== "http:" && url.protocol !== "https:") {
       return `\`${path}.base_url\` must use http or https`;
+    }
+    if (url.username || url.password) {
+      return `\`${path}.base_url\` must not include embedded credentials`;
     }
   }
   if ("model" in record && (typeof record.model !== "string" || !(record.model as string).trim())) {
@@ -439,6 +446,9 @@ export function validateSettingsPatch(patch: unknown): string | null {
             if (url.protocol !== "http:" && url.protocol !== "https:") {
               return "`ai.embeddings.ollama.base_url` must use http or https";
             }
+            if (url.username || url.password) {
+              return "`ai.embeddings.ollama.base_url` must not include embedded credentials";
+            }
           }
         }
       }
@@ -552,8 +562,61 @@ function redactApiKeyProvider(provider: ApiKeyProviderSettings): ApiKeyProviderS
   return { ...provider, api_key: provider.api_key ? "***" : "" };
 }
 
+/** Keys whose string values are URLs that must never carry credentials in API responses. */
+const CREDENTIAL_URL_KEYS = new Set(["base_url", "endpoint"]);
+
+/**
+ * Strip only embedded credentials from a saved URL. Query/fragment are kept so
+ * a client that round-trips the value in a PATCH does not rewrite a working
+ * base_url (e.g. one carrying `?api-version=...`). A URL without credentials
+ * is returned byte-for-byte unchanged.
+ */
+function stripUrlCredentials(value: string): string {
+  try {
+    const url = new URL(value);
+    if (!url.username && !url.password) return value;
+    url.username = "";
+    url.password = "";
+    return url.toString();
+  } catch {
+    return value;
+  }
+}
+
+/** Deep-walk a settings-shaped object and strip embedded credentials from URL fields. */
+function redactCredentialedUrlFields<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((v) => redactCredentialedUrlFields(v)) as T;
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] =
+        CREDENTIAL_URL_KEYS.has(k) && typeof v === "string" && v
+          ? stripUrlCredentials(v)
+          : redactCredentialedUrlFields(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+/**
+ * Rejects an `ai.fallbacks` list that names the effective primary provider.
+ * The runtime silently drops that entry, so reject it at write time instead.
+ */
+export function validateFallbackPrimaryOverlap(patch: unknown, currentProvider: AiProvider): string | null {
+  const ai = (patch as { ai?: unknown } | null)?.ai;
+  if (!ai || typeof ai !== "object") return null;
+  const a = ai as { provider?: unknown; fallbacks?: unknown };
+  const primary = typeof a.provider === "string" ? (a.provider as AiProvider) : currentProvider;
+  if (!Array.isArray(a.fallbacks)) return null;
+  if (a.fallbacks.includes(primary)) {
+    return "`ai.fallbacks` must not contain the primary `ai.provider`";
+  }
+  return null;
+}
+
 export function redactSettings(settings: Settings): object {
-  return {
+  return redactCredentialedUrlFields({
     ...settings,
     ai: {
       ...settings.ai,
@@ -603,7 +666,7 @@ export function redactSettings(settings: Settings): object {
         access_key: settings.backup.s3.access_key ? "***" : "",
       },
     } as Settings["backup"],
-  };
+  });
 }
 
 // ─── Override merge (persisted file shape) ────────────────────────────────────

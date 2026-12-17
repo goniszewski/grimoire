@@ -756,6 +756,26 @@ export async function getBookmarkStatus(id: string): Promise<BookmarkPipelineSta
   return apiFetch<BookmarkPipelineStatusResponseDto>(`/bookmarks/${id}/status`);
 }
 
+export interface BookmarkStatusEntry {
+  bookmarkId: string;
+  bookmarkStatus: "saved" | "fetched" | "extracted" | "ai_enriched" | "indexed";
+  last_failure: { stage: string; message: string } | null;
+  job: {
+    id: string;
+    type: string;
+    status: string;
+    error: string | null;
+    created_at: string;
+    started_at: string | null;
+    finished_at: string | null;
+  } | null;
+}
+
+export async function getBookmarkStatuses(ids: string[]): Promise<{ data: BookmarkStatusEntry[] }> {
+  const q = new URLSearchParams({ ids: ids.join(",") });
+  return apiFetch(`/bookmarks/status?${q.toString()}`) as Promise<{ data: BookmarkStatusEntry[] }>;
+}
+
 export async function getRelatedBookmarks(id: string, limit = 5): Promise<RelatedBookmarksResponseDto> {
   return apiFetch<RelatedBookmarksResponseDto>(`/bookmarks/${id}/related?limit=${limit}`);
 }

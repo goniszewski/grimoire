@@ -122,10 +122,11 @@ export async function completeWithRetries(
         continue;
       }
 
-      // Auth / bad request → not retryable
+      // Auth / bad request → not retryable. The response body is never relayed:
+      // a hostile or compromised endpoint could echo the Authorization header.
       if (!res.ok) {
-        const text = await abortable(controller.signal, res.text()).catch(() => "");
-        throw new LlmError(`HTTP ${res.status}: ${text.slice(0, 200)}`, false);
+        await abortable(controller.signal, res.text()).catch(() => "");
+        throw new LlmError(`HTTP ${res.status}`, false);
       }
 
       let json: unknown;

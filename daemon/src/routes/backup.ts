@@ -20,6 +20,7 @@ import { tmpdir } from "os";
 import { version as APP_VERSION } from "../../package.json";
 import { Config } from "../config.js";
 import { log } from "../logger.js";
+import { sanitizeUpstreamError } from "../lib/upstream-error.js";
 import { settingsManager, type Settings } from "../settings.js";
 import { backupCronError, effectiveBackupCron, nextCronRunAt } from "../lib/cron.js";
 import {
@@ -1916,7 +1917,7 @@ export function createBackupRoute(deps: BackupDeps): Hono {
       return c.json({ ok: true, message: "S3 connection successful" });
     } catch (err) {
       log.warn("S3 connection test failed", { error: String(err) });
-      return c.json({ error: `S3 connection failed: ${String(err)}` }, 422);
+      return c.json({ error: `S3 connection failed: ${sanitizeUpstreamError(err)}` }, 422);
     }
   });
 

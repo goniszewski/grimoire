@@ -739,6 +739,7 @@ Responses:
 | Status | Content type | Schema | Description |
 |---|---|---|---|
 | `200` | application/json | `BookmarkListResponse` | Trashed bookmarks |
+| `422` | application/problem+json | `ProblemDetails` | Invalid limit or offset |
 
 #### GET /bookmarks/:id/related
 
@@ -772,6 +773,35 @@ Request:
 
 ```bash
 curl "http://127.0.0.1:3210/bookmarks/bm_123/related?limit=5"
+```
+
+#### GET /bookmarks/status
+
+Batch pipeline status for many bookmarks in one request.
+
+List views poll this instead of one `GET /bookmarks/:id/status` per card. Unknown ids are omitted from the response.
+
+Query parameters:
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `ids` | string | no | Comma-separated bookmark ids, at most 500 per request |
+
+Responses:
+
+| Status | Content type | Schema | Description |
+|---|---|---|---|
+| `200` | application/json | `object` | Pipeline status for each requested id |
+| `422` | application/problem+json | `ProblemDetails` | Invalid ids parameter |
+
+Examples:
+
+**Poll pipeline status for a page of bookmarks**
+
+Request:
+
+```bash
+curl "http://127.0.0.1:3210/bookmarks/status?ids=bm_1,bm_2,bm_3"
 ```
 
 #### GET /bookmarks/:id/status

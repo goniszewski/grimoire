@@ -1,6 +1,7 @@
 import { Hono, Context } from "hono";
 import { Database } from "bun:sqlite";
 import { BookmarkRepository } from "../db/bookmark-repository.js";
+import { log } from "../logger.js";
 
 interface DomainsDeps {
   db: Database;
@@ -37,8 +38,8 @@ export function createDomainsRoute(deps: DomainsDeps): Hono {
     try {
       return ok(c, repo.listDomains());
     } catch (err) {
-      return problem(c, 500, "Internal Server Error",
-        err instanceof Error ? err.message : "Failed to query domains");
+      log.error("Failed to list domains", { error: err instanceof Error ? err.message : String(err) });
+      return problem(c, 500, "Internal Server Error", "Failed to query domains");
     }
   });
 

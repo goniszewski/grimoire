@@ -143,20 +143,37 @@ describe("Updates API", () => {
     expect(problem.detail).toContain("channel must be stable or beta");
   });
 
-  it("GET /updates/check rejects arbitrary source query parameters", async () => {
+  it.each([
+    ["private/loopback", "http://127.0.0.1:11434/releases", "private or loopback"],
+    ["embedded credentials in", "https://user:pass@example.com/releases", "embedded credentials"],
+  ])("GET /updates/check rejects %s source query parameters", async (_label, source, detail) => {
     globalThis.fetch = (async (url, init) => {
       calls.push({ url: String(url), init });
       return releasesResponse([]);
     }) as typeof fetch;
 
-    const res = await app.request(
-      `/updates/check?source=${encodeURIComponent("http://127.0.0.1:11434/releases")}`
-    );
+    const res = await app.request(`/updates/check?source=${encodeURIComponent(source)}`);
 
     expect(res.status).toBe(422);
     expect(calls).toHaveLength(0);
     const problem = await res.json() as { detail?: string };
-    expect(problem.detail).toContain("source query parameter is not accepted");
+    expect(problem.detail).toContain(detail);
+  });
+
+  it("GET /updates/check accepts a public source query parameter", async () => {
+    globalThis.fetch = (async (url, init) => {
+      calls.push({ url: String(url), init });
+      return releasesResponse(
+        newerReleaseFixtures({ beta: "2026-05-19T10:00:00Z", stable: "2026-05-18T10:00:00Z" })
+      );
+    }) as typeof fetch;
+
+    const res = await app.request(
+      `/updates/check?channel=stable&source=${encodeURIComponent("https://mirror.example.com/releases")}`
+    );
+
+    expect(res.status).toBe(200);
+    expect(calls[0]?.url).toBe("https://mirror.example.com/releases");
   });
 
   it("GET /updates/check includes the source and HTTP status when the release source fails", async () => {

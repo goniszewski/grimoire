@@ -2488,7 +2488,10 @@ export const apiContract = {
           offset: integerSchema("Rows to skip (default 0)", { minimum: 0 }),
         }),
       },
-      responses: { "200": jsonResponse("Trashed bookmarks", ref("BookmarkListResponse")) },
+      responses: {
+        "200": jsonResponse("Trashed bookmarks", ref("BookmarkListResponse")),
+        "422": problemResponse("Invalid limit or offset"),
+      },
     },
     {
       method: "GET",
@@ -2508,6 +2511,32 @@ export const apiContract = {
         {
           title: "List related bookmarks",
           request: 'curl "http://127.0.0.1:3210/bookmarks/bm_123/related?limit=5"',
+        },
+      ],
+    },
+    {
+      method: "GET",
+      path: "/bookmarks/status",
+      tag: "Bookmarks",
+      summary: "Batch pipeline status for many bookmarks in one request.",
+      description:
+        "List views poll this instead of one `GET /bookmarks/:id/status` per card. Unknown ids are omitted from the response.",
+      request: {
+        query: objectSchema({
+          ids: stringSchema("Comma-separated bookmark ids, at most 500 per request"),
+        }),
+      },
+      responses: {
+        "200": jsonResponse(
+          "Pipeline status for each requested id",
+          envelope(arrayOf(ref("BookmarkPipelineStatus"), "Pipeline status per requested bookmark"))
+        ),
+        "422": problemResponse("Invalid ids parameter"),
+      },
+      examples: [
+        {
+          title: "Poll pipeline status for a page of bookmarks",
+          request: 'curl "http://127.0.0.1:3210/bookmarks/status?ids=bm_1,bm_2,bm_3"',
         },
       ],
     },

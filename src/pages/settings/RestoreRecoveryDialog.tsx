@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import type { ApiRestoreResult } from "@/lib/api";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
+import { useEffect, useRef } from "react";
 
 interface RestoreRecoveryDialogProps {
   result: ApiRestoreResult;
@@ -10,6 +11,8 @@ interface RestoreRecoveryDialogProps {
   checking: boolean;
   onCheckNow: () => void;
   onContinue: () => void;
+  /** Dismiss the overlay (e.g. "continue later"); the stored state is cleared by the caller. */
+  onDismiss: () => void;
 }
 
 export function RestoreRecoveryDialog({
@@ -18,14 +21,30 @@ export function RestoreRecoveryDialog({
   checking,
   onCheckNow,
   onContinue,
+  onDismiss,
 }: RestoreRecoveryDialogProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  // Focus the dialog on mount and close on Escape so the overlay can never
+  // trap the user when the daemon stays unhealthy.
+  useEffect(() => {
+    dialogRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onDismiss();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onDismiss]);
+
   return (
     <div className="fixed inset-0 z-50 bg-background/95 backdrop-blur-sm px-4 py-6 overflow-y-auto">
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="restore-recovery-title"
-        className="mx-auto max-w-2xl rounded border bg-background shadow-lg"
+        tabIndex={-1}
+        className="mx-auto max-w-2xl rounded border bg-background shadow-lg outline-none"
       >
         <div className="border-b px-5 py-4 space-y-1">
           <h2 id="restore-recovery-title" className="text-base font-semibold">
@@ -84,6 +103,11 @@ export function RestoreRecoveryDialog({
           </div>
         </div>
         <div className="flex items-center justify-end gap-2 border-t px-5 py-4">
+          {!healthy && (
+            <Button variant="ghost" size="sm" onClick={onDismiss}>
+              Continue later
+            </Button>
+          )}
           <Button variant="outline" size="sm" onClick={onCheckNow} disabled={checking}>
             {checking && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}
             Check now

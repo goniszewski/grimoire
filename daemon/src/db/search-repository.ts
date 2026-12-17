@@ -281,10 +281,7 @@ export class SearchRepository {
       // Relevance order only needs the requested page, so ask the vector index
       // for a bounded k instead of ranking every embedding in JS. Every allowed
       // embedded bookmark still counts as a match for `total`.
-      let total = 0;
-      for (const id of this.embRepo.listBookmarkIdsForModel(embeddingConfig!.model)) {
-        if (allowedIds.has(id)) total++;
-      }
+      const total = this.countFilteredForModel(opts, embeddingConfig!.model);
       const page = this.embRepo
         .findNearest(embeddingConfig!.model, queryVec, {
           limit,
@@ -311,7 +308,7 @@ export class SearchRepository {
       })
       .map((e) => ({ id: e.bookmarkId, score: e.score }));
 
-    const total = scored.length;
+    const total = this.countFilteredForModel(opts, embeddingConfig!.model);
     const scoreMap = new Map(scored.map((s) => [s.id, s.score]));
     const orderedRows = Array.from(this.fetchBookmarksByIds(scored.map((s) => s.id)).values()).sort(
       (a, b) => compareBookmarksBySort(a, b, opts, (left, right) => {
@@ -524,8 +521,8 @@ export class SearchRepository {
     return items;
   }
 
-  /** Return a Set of bookmark IDs that pass the structural filters (not archived, tag, domain, etc). */
-  private getFilteredBookmarkIds(opts: SearchOptions): Set<string> {
+  /** Structural (non-FTS) filter conditions shared by id listing and counting. */
+  private buildFilterConditions(opts: SearchOptions): { conditions: string[]; params: (string | number)[] } {
     const conditions: string[] = ["b.is_archived = 0", "b.is_trashed = 0"];
     const params: (string | number)[] = [];
 
@@ -536,7 +533,12 @@ export class SearchRepository {
     if (opts.date_to)   { conditions.push("b.created_at <= ?"); params.push(normalizeDateUpperBound(opts.date_to)); }
     if (opts.read_later !== undefined) { conditions.push("b.read_later = ?"); params.push(opts.read_later); }
     appendBookmarkParityFilterConditions(conditions, params, opts);
+    return { conditions, params };
+  }
 
+  /** Return a Set of bookmark IDs that pass the structural filters (not archived, tag, domain, etc). */
+  private getFilteredBookmarkIds(opts: SearchOptions): Set<string> {
+    const { conditions, params } = this.buildFilterConditions(opts);
     const rows = this.db
       .query<{ id: string }, (string | number)[]>(
         `SELECT b.id FROM bookmarks b WHERE ${conditions.join(" AND ")}`
@@ -544,6 +546,20 @@ export class SearchRepository {
       .all(...params);
 
     return new Set(rows.map((r) => r.id));
+  }
+
+  /** COUNT of filtered bookmarks that have an embedding for `model` — a cheap total for semantic search. */
+  private countFilteredForModel(opts: SearchOptions, model: string): number {
+    const { conditions, params } = this.buildFilterConditions(opts);
+    return (
+      this.db
+        .query<{ count: number }, (string | number)[]>(
+          `SELECT COUNT(*) AS count FROM bookmarks b
+           JOIN embeddings e ON e.bookmark_id = b.id
+           WHERE e.model = ? AND ${conditions.join(" AND ")}`
+        )
+        .get(model, ...params)?.count ?? 0
+    );
   }
 
   /** Fetch BookmarkRow by IDs as a Map for O(1) lookup. */

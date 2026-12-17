@@ -1292,6 +1292,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Invalid limit or offset",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         },
         "x-grimoire-source-method": "GET"
@@ -1351,6 +1361,65 @@
           },
           "422": {
             "description": "Embedding provider is not configured",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "x-grimoire-source-method": "GET"
+      }
+    },
+    "/bookmarks/status": {
+      "get": {
+        "tags": [
+          "Bookmarks"
+        ],
+        "summary": "Batch pipeline status for many bookmarks in one request.",
+        "description": "List views poll this instead of one `GET /bookmarks/:id/status` per card. Unknown ids are omitted from the response.",
+        "operationId": "getBookmarksStatus",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated bookmark ids, at most 500 per request",
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated bookmark ids, at most 500 per request"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pipeline status for each requested id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Response data",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "description": "Pipeline status per requested bookmark",
+                      "items": {
+                        "$ref": "#/components/schemas/BookmarkPipelineStatus"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid ids parameter",
             "content": {
               "application/problem+json": {
                 "schema": {

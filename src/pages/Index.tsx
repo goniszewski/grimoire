@@ -6,6 +6,7 @@ import { AppSidebar } from "@/components/AppSidebar";
 import { SearchBar } from "@/components/SearchBar";
 import { BookmarkCard } from "@/components/BookmarkCard";
 import { BookmarkGalleryCard } from "@/components/BookmarkGalleryCard";
+import { PipelineStatusBatchProvider } from "@/components/PipelineBadge";
 import { AddBookmarkDialog } from "@/components/AddBookmarkDialog";
 import { LIBRARY_PAGE_SIZE_OPTIONS, SortOption, useBookmarks, useRelatedBookmarks } from "@/hooks/use-bookmarks";
 import { useDaemonStatus } from "@/hooks/use-daemon-status";
@@ -300,6 +301,13 @@ const Index = () => {
   const galleryBookmarks = useMemo(
     () => (galleryImagesOnly ? store.filteredBookmarks.filter((b) => !!b.screenshot) : store.filteredBookmarks),
     [galleryImagesOnly, store.filteredBookmarks],
+  );
+
+  // Ids of the cards currently rendered — polled as one batch request instead of
+  // one pipeline-status request per card (see PipelineStatusBatchProvider).
+  const badgeIds = useMemo(
+    () => (viewMode === "gallery" ? galleryBookmarks : store.filteredBookmarks).map((b) => b.id),
+    [viewMode, galleryBookmarks, store.filteredBookmarks],
   );
 
   // Select only what is visible: in gallery "Images only" mode, hidden bookmarks must not be bulk-acted on.
@@ -874,6 +882,7 @@ const Index = () => {
             )}
 
             {/* Bookmark grid */}
+            <PipelineStatusBatchProvider ids={badgeIds}>
             {store.isLoading ? (
               <div className="rounded-lg border px-4 py-12 text-center text-sm text-muted-foreground">
                 Loading bookmarks...
@@ -1056,6 +1065,7 @@ const Index = () => {
                 </div>
               </div>
             )}
+            </PipelineStatusBatchProvider>
           </main>
         </div>
       </div>

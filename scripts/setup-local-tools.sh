@@ -22,6 +22,13 @@ FORCE="${1:-}"
 
 NODE_VERSION="22.14.0"
 NODE_URL_BASE="https://nodejs.org/dist/v${NODE_VERSION}"
+NODE_SHASUMS_URL="${NODE_URL_BASE}/SHASUMS256.txt"
+
+# Pinned Bun release (not "latest"); integrity verified against the release's
+# SHASUMS256.txt manifest below.
+BUN_VERSION="1.4.5"
+BUN_URL_BASE="https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}"
+BUN_SHASUMS_URL="${BUN_URL_BASE}/SHASUMS256.txt"
 
 mkdir -p "$BIN_DIR"
 
@@ -50,13 +57,57 @@ esac
 
 echo "Detected: ${OS_LABEL}-${ARCH_LABEL}"
 
-# ─── Helper: download and extract only when missing ───────────────────────────
+# ─── Helpers ──────────────────────────────────────────────────────────────────
 
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    echo ""
+  fi
+}
+
+# Download $1 to $2 and verify its sha256 against the manifest at $3.
+# Fails closed: any download/checksum error aborts the script.
+verify_download() {
+  local url="$1" dest="$2" shasums_url="$3"
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "  ✗ curl is required to download toolchains"
+    return 1
+  fi
+  if ! curl -fsSL "$url" -o "$dest"; then
+    echo "  ✗ Failed to download $url"
+    rm -f "$dest"
+    return 1
+  fi
+  local sums
+  sums="$(mktemp /tmp/littleimp-shasums-XXXXXX)"
+  if ! curl -fsSL "$shasums_url" -o "$sums"; then
+    echo "  ✗ Failed to download checksum manifest $shasums_url"
+    rm -f "$dest" "$sums"
+    return 1
+  fi
+  local expected actual
+  expected="$(awk -v f="$(basename "$url")" '$2 == f {print $1}' "$sums")"
+  actual="$(sha256_of "$dest")"
+  rm -f "$sums"
+  if [ -z "$expected" ] || [ -z "$actual" ] || [ "$expected" != "$actual" ]; then
+    echo "  ✗ SHA-256 mismatch for $url (expected ${expected:-<none>}, got ${actual:-<none>})"
+    rm -f "$dest"
+    return 1
+  fi
+  echo "  ✓ SHA-256 verified for $(basename "$url")"
+}
+
+# download_and_extract <label> <url> <dest_dir> <marker> [shasums_url]
 download_if_missing() {
   local label="$1"      # human-readable name
   local url="$2"
   local dest_dir="$3"
   local marker="$4"     # path whose existence signals "already extracted"
+  local shasums_url="${5:-}"
 
   if [ -e "$marker" ] && [ "$FORCE" != "--force" ]; then
     echo "  ✓ $label already present at $dest_dir (use --force to re-download)"
@@ -70,7 +121,12 @@ download_if_missing() {
   local tmpfile
   tmpfile="$(mktemp /tmp/littleimp-tool-XXXXXX)"
 
-  if ! curl -fsSL "$url" -o "$tmpfile"; then
+  if [ -n "$shasums_url" ]; then
+    if ! verify_download "$url" "$tmpfile" "$shasums_url"; then
+      rm -f "$tmpfile"
+      exit 1
+    fi
+  elif ! curl -fsSL "$url" -o "$tmpfile"; then
     echo "  ✗ Failed to download $label from $url"
     rm -f "$tmpfile"
     exit 1
@@ -107,7 +163,7 @@ esac
 NODE_ARCHIVE="node-v${NODE_VERSION}-${NODE_ARCH}.tar.gz"
 NODE_URL="${NODE_URL_BASE}/${NODE_ARCHIVE}"
 
-download_if_missing "Node.js v${NODE_VERSION} (${NODE_ARCH})" "$NODE_URL" "$NODE_DIR" "$NODE_DIR"
+download_if_missing "Node.js v${NODE_VERSION} (${NODE_ARCH})" "$NODE_URL" "$NODE_DIR" "$NODE_DIR" "$NODE_SHASUMS_URL"
 
 # Node.js tarball extracts into a subfolder; find the actual bin/ directory
 NODE_BIN="$(find "$NODE_DIR" -name node -type f 2>/dev/null | head -1)"
@@ -125,11 +181,11 @@ chmod +x "$NODE_BIN_DIR/node" "$NODE_BIN_DIR/npm" "$NODE_BIN_DIR/npx"
 
 # ─── Bun ───────────────────────────────────────────────────────────────────────
 
-BUN_DIR="$LOCAL_DIR/bun-latest"
+BUN_DIR="$LOCAL_DIR/bun-v${BUN_VERSION}"
 BUN_ARCHIVE="bun-${OS_LABEL}-${ARCH_BUN}.zip"
-BUN_URL="https://github.com/oven-sh/bun/releases/latest/download/${BUN_ARCHIVE}"
+BUN_URL="${BUN_URL_BASE}/${BUN_ARCHIVE}"
 
-download_if_missing "Bun (${OS_LABEL}-${ARCH_BUN})" "$BUN_URL" "$BUN_DIR" "$BUN_DIR"
+download_if_missing "Bun v${BUN_VERSION} (${OS_LABEL}-${ARCH_BUN})" "$BUN_URL" "$BUN_DIR" "$BUN_DIR" "$BUN_SHASUMS_URL"
 
 # Bun's zip extracts into a folder named bun-<os>-<arch>/; find the binary
 if [ -f "$BUN_DIR/bun" ]; then

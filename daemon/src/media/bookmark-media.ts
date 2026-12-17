@@ -72,6 +72,9 @@ function resolveSafeMediaUrl(pageUrl: string, rawUrl: string | null): string | n
     const resolved = new URL(decoded, pageUrl);
     if (resolved.protocol !== "http:" && resolved.protocol !== "https:") return null;
     if (isPrivateHost(resolved.hostname)) return null;
+    // Never fetch or persist embedded credentials from page-supplied media URLs.
+    resolved.username = "";
+    resolved.password = "";
     resolved.hash = "";
     return resolved.toString();
   } catch {
@@ -208,6 +211,9 @@ function safeHttpMediaUrl(value: string, base?: URL): URL | null {
 
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
   if (isPrivateHost(parsed.hostname)) return null;
+  // Strip embedded credentials so they are neither sent nor persisted.
+  parsed.username = "";
+  parsed.password = "";
   parsed.hash = "";
   return parsed;
 }
