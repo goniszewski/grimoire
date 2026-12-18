@@ -48,6 +48,15 @@ function requestySettings(prefix: "backup" | "current") {
   };
 }
 
+// Shared fixture for the Opper provider block in settings payloads.
+function opperSettings(prefix: "backup" | "current") {
+  return {
+    api_key: `${prefix}-opper-secret`,
+    base_url: "https://api.opper.ai/v3/compat",
+    model: "gpt-5.4-mini",
+  };
+}
+
 // Shared fixture for the LiteLLM proxy block: the key is a proxy virtual key.
 function litellmSettings(prefix: "backup" | "current") {
   return { api_key: `${prefix}-litellm-virtual-key`, base_url: "https://litellm.backup.example", model: `${prefix}-proxy-alias` };
@@ -212,6 +221,7 @@ describe("Backup API", () => {
         },
         cheaperinference: cheaperInferenceSettings("backup"),
         requesty: requestySettings("backup"),
+        opper: opperSettings("backup"),
         litellm: litellmSettings("backup"),
         embeddings: {
           provider: "openai_compatible",
@@ -954,6 +964,7 @@ describe("Backup API", () => {
         },
         cheaperinference: cheaperInferenceSettings("backup"),
         requesty: requestySettings("backup"),
+        opper: opperSettings("backup"),
         litellm: litellmSettings("backup"),
         embeddings: {
           provider: "openai_compatible",
@@ -1014,6 +1025,7 @@ describe("Backup API", () => {
         },
         cheaperinference: cheaperInferenceSettings("current"),
         requesty: requestySettings("current"),
+        opper: opperSettings("current"),
         litellm: litellmSettings("current"),
         embeddings: {
           provider: "openai",

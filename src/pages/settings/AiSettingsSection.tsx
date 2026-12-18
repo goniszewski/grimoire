@@ -96,6 +96,7 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
         deepseek: secretProviderPatch(ai.deepseek),
         cheaperinference: secretProviderPatch(ai.cheaperinference),
         requesty: secretProviderPatch(ai.requesty),
+        opper: secretProviderPatch(ai.opper),
         litellm: secretProviderPatch(ai.litellm),
         embeddings: {
           provider: embeddings.provider,
@@ -522,6 +523,7 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
                 {p === "deepseek" && renderApiKeyProviderFields("deepseek")}
                 {p === "cheaperinference" && renderApiKeyProviderFields("cheaperinference")}
                 {p === "requesty" && renderApiKeyProviderFields("requesty")}
+                {p === "opper" && renderApiKeyProviderFields("opper")}
                 {p === "litellm" && (
                   <>
                     {renderApiKeyFields("litellm")}
@@ -571,6 +573,7 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
                       <SelectItem value="deepseek">DeepSeek</SelectItem>
                       <SelectItem value="cheaperinference">Cheaper Inference</SelectItem>
                       <SelectItem value="requesty">Requesty</SelectItem>
+                      <SelectItem value="opper">Opper</SelectItem>
                       <SelectItem value="litellm">LiteLLM</SelectItem>
                       <SelectItem value="none">None</SelectItem>
                     </SelectContent>
