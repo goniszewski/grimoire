@@ -993,6 +993,20 @@ describe("settings-driven AI runtime configuration", () => {
         expectedOpenRouterTitle: null,
       },
       {
+        provider: "opper",
+        patch: {
+          opper: {
+            api_key: "opper-key",
+            base_url: "https://api.opper.ai/v3/compat",
+            model: "gpt-5.4-mini",
+          },
+        },
+        expectedUrl: "https://api.opper.ai/v3/compat/chat/completions",
+        expectedAuth: "Bearer opper-key",
+        expectedModel: "gpt-5.4-mini",
+        expectedOpenRouterTitle: null,
+      },
+      {
         provider: "litellm",
         patch: {
           litellm: {

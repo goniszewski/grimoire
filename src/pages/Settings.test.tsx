@@ -116,6 +116,11 @@ function settingsResponse(aiPatch: Record<string, unknown> = {}) {
       base_url: "https://router.requesty.ai/v1",
       model: "openai/gpt-4o-mini",
     },
+    opper: {
+      api_key: "",
+      base_url: "https://api.opper.ai/v3/compat",
+      model: "gpt-5.4-mini",
+    },
     litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
     embeddings: {
       provider: "openai" as const,
