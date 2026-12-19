@@ -52,6 +52,7 @@ const KEYED_OPENAI_COMPATIBLE_BASE_URLS = {
   deepseek: "https://api.deepseek.com",
   cheaperinference: "https://api.cheaperinference.com/v1",
   requesty: "https://router.requesty.ai/v1",
+  straitly: "https://api.straitly.ai/v1",
 } as const;
 type KeyedOpenAiCompatibleProvider = keyof typeof KEYED_OPENAI_COMPATIBLE_BASE_URLS;
 
@@ -69,6 +70,7 @@ const AI_PROVIDERS = new Set<AiProvider>([
   "deepseek",
   "cheaperinference",
   "requesty",
+  "straitly",
   "litellm",
   "none",
 ]);
