@@ -993,6 +993,20 @@ describe("settings-driven AI runtime configuration", () => {
         expectedOpenRouterTitle: null,
       },
       {
+        provider: "straitly",
+        patch: {
+          straitly: {
+            api_key: "straitly-key",
+            base_url: "https://api.straitly.ai/v1",
+            model: "gpt-5.4-mini",
+          },
+        },
+        expectedUrl: "https://api.straitly.ai/v1/chat/completions",
+        expectedAuth: "Bearer straitly-key",
+        expectedModel: "gpt-5.4-mini",
+        expectedOpenRouterTitle: null,
+      },
+      {
         provider: "litellm",
         patch: {
           litellm: {

@@ -102,7 +102,7 @@ over the environment until you change them in Settings or delete the keys from
 
 Additional LLM providers are configured through persisted Settings after
 startup: Anthropic, OpenRouter, custom OpenAI-compatible chat endpoints,
-DeepSeek international, Cheaper Inference, and Requesty each have separate API
+DeepSeek international, Cheaper Inference, Requesty, and Straitly each have separate API
 key, base URL, and model fields. A LiteLLM proxy takes a base URL, a model chosen from the
 list the proxy serves, and an optional virtual key.
 Embeddings are configured independently of the LLM provider, so you can use a
