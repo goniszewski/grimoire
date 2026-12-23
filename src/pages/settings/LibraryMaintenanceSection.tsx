@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { PIPELINE_STATUS_BATCH_KEY } from "@/lib/pipeline-query-keys";
 import { getReprocessStatus, reprocessBookmarks } from "@/lib/api";
 import type { ApiReprocessBatch, ApiReprocessRequest } from "@/lib/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -29,6 +30,7 @@ export function LibraryMaintenanceSection({ embeddingsActive }: { embeddingsActi
       reprocessBookmarks({ mode, replace_ai_fields: replaceAiFields }),
     onSuccess: (result) => {
       setReprocessBatch(result.data);
+      qc.invalidateQueries({ queryKey: [PIPELINE_STATUS_BATCH_KEY] });
       if (result.data.status_url) {
         qc.invalidateQueries({ queryKey: ["reprocess", result.data.batch_id] });
       }

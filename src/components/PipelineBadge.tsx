@@ -11,6 +11,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode }
 import { getBookmarkStatus, getBookmarkStatuses, type BookmarkStatusEntry } from "@/lib/api";
 import { bookmarkKeys } from "@/hooks/use-bookmarks";
 import { PIPELINE_FAILURE_LABELS } from "@/lib/pipeline-labels";
+import { PIPELINE_STATUS_BATCH_KEY } from "@/lib/pipeline-query-keys";
 
 // ─── Batch status context ────────────────────────────────────────────────────
 // List pages wrap their cards in this provider so N cards share one polling
@@ -25,7 +26,7 @@ const BatchStatusContext = createContext<Map<string, BatchStatusItem> | null>(nu
 export function PipelineStatusBatchProvider({ ids, children }: { ids: string[]; children: ReactNode }) {
   const idsKey = useMemo(() => [...ids].sort((a, b) => a.localeCompare(b)).join(","), [ids]);
   const { data } = useQuery({
-    queryKey: ["pipeline-status-batch", idsKey],
+    queryKey: [PIPELINE_STATUS_BATCH_KEY, idsKey],
     queryFn: async () => (await getBookmarkStatuses(idsKey ? idsKey.split(",") : [])).data,
     enabled: ids.length > 0,
     staleTime: 5_000,

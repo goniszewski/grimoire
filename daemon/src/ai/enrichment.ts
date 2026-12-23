@@ -169,6 +169,8 @@ export interface EnrichOptions {
    * legacy migrate / import with preserveExistingContent).
    */
   preserveDescription?: boolean;
+  /** Cancels the LLM request; nothing is saved once it has aborted. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -194,6 +196,7 @@ export async function enrichBookmark(
       // A cap, not a target: reasoning models count their thinking against it.
       maxTokens: 4096,
       validateContent: validateResponse,
+      signal: options.signal,
     }
   );
 
@@ -208,6 +211,10 @@ export async function enrichBookmark(
     tagCount: result.tags.length,
     confidence: result.confidence,
   });
+
+  // The response can arrive as the deadline expires. Everything from here to
+  // the commit is synchronous, so this check cannot go stale.
+  options.signal?.throwIfAborted();
 
   try {
     const existingFields = db

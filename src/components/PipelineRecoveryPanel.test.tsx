@@ -4,9 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { PipelineRecoveryPanel } from "./PipelineRecoveryPanel";
+import { PipelineStatusBatchProvider } from "./PipelineBadge";
 
 vi.mock("@/lib/api", () => ({
   getBookmarkStatus: vi.fn(),
+  getBookmarkStatuses: vi.fn(),
   retryBookmarkPipeline: vi.fn(),
   dismissBookmarkFailure: vi.fn(),
 }));
@@ -96,6 +98,27 @@ describe("PipelineRecoveryPanel", () => {
 
     await user.click(screen.getByRole("button", { name: /dismiss/i }));
     await waitFor(() => expect(mockedDismissBookmarkFailure).toHaveBeenCalledWith("bm-1"));
+  });
+
+  it.each(["Retry", "Dismiss"])("refetches the list's batch status after %s", async (action) => {
+    const user = userEvent.setup();
+    vi.mocked(api.getBookmarkStatuses).mockResolvedValue({ data: [] });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <PipelineStatusBatchProvider ids={["bm-1"]}>
+            <PipelineRecoveryPanel bookmarkId="bm-1" />
+          </PipelineStatusBatchProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const button = await screen.findByRole("button", { name: action });
+    await waitFor(() => expect(api.getBookmarkStatuses).toHaveBeenCalledTimes(1));
+    await user.click(button);
+
+    await waitFor(() => expect(api.getBookmarkStatuses).toHaveBeenCalledTimes(2));
   });
 
   it("hides stale failure actions while a retry job is active", async () => {

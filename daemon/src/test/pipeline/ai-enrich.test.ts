@@ -450,6 +450,70 @@ describe("enrichBookmark", () => {
     expect(row?.summary).toBe("From fallback");
   });
 
+  it("saves nothing when the answer arrives after the chain deadline", async () => {
+    const bookmarkId = insertBookmark(db);
+    const chain = [{ ...LLM_CONFIG, kind: "openai-compatible", provider: "openai" }] as unknown as ProviderLlmConfig[];
+    let answered: Promise<unknown> = Promise.resolve();
+    // Ignores the abort signal, like a response that is already on its way.
+    globalThis.fetch = mockFetch(() => {
+      const late = new Promise<Response>((resolve) =>
+        setTimeout(() => resolve(makeLlmResponse(
+          JSON.stringify({ summary: "Too late", tags: ["x"], category: "Article", confidence: 0.8 })
+        )), 60)
+      );
+      answered = late;
+      return late;
+    });
+
+    await expect(
+      runWithLlmFallback(
+        chain,
+        (config, signal) => enrichBookmark(db, config, { bookmarkId, title: "T", content: "C" }, { signal }),
+        {},
+        () => true,
+        { deadlineMs: 15 }
+      )
+    ).rejects.toThrow("deadline");
+    await answered;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const summary = db
+      .query<{ summary: string | null }, [string]>("SELECT summary FROM bookmark_content WHERE bookmark_id = ?")
+      .get(bookmarkId);
+    const bookmark = db
+      .query<{ status: string }, [string]>("SELECT status FROM bookmarks WHERE id = ?")
+      .get(bookmarkId);
+    expect(summary).toBeNull();
+    expect(bookmark?.status).toBe("extracted");
+  });
+
+  it("cancels the in-flight request at the deadline and does not retry it", async () => {
+    const bookmarkId = insertBookmark(db);
+    const chain = [{ ...LLM_CONFIG, kind: "openai-compatible", provider: "openai" }] as unknown as ProviderLlmConfig[];
+    const signals: AbortSignal[] = [];
+    globalThis.fetch = mockFetch((_input, init) => {
+      const signal = init!.signal!;
+      signals.push(signal);
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    });
+
+    await expect(
+      runWithLlmFallback(
+        chain,
+        (config, signal) => enrichBookmark(db, config, { bookmarkId, title: "T", content: "C" }, { signal }),
+        {},
+        () => true,
+        { deadlineMs: 15 }
+      )
+    ).rejects.toThrow("deadline");
+    expect(signals[0]?.aborted).toBe(true);
+    // Longer than the client's first retry backoff (1 s).
+    await new Promise((resolve) => setTimeout(resolve, 1_300));
+    expect(signals).toHaveLength(1);
+  });
+
   it("throws on LLM HTTP 400 (non-retryable) error", async () => {
     const bookmarkId = insertBookmark(db);
 

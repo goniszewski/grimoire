@@ -463,7 +463,7 @@ export async function runPipeline(
       await keeper.around(() =>
         runWithLlmFallback(
           llmChain,
-          (config) =>
+          (config, signal) =>
             enrichBookmark(db, config, {
               bookmarkId,
               title,
@@ -475,6 +475,7 @@ export async function runPipeline(
               preserveCategory: options.replaceAiFields !== true,
               preserveTags: preserveExistingFields,
               preserveDescription: preserveExistingFields,
+              signal,
             }),
           { bookmarkId },
           (err) => !(err instanceof EnrichmentPersistError),

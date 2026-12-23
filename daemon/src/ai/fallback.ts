@@ -29,23 +29,28 @@ export class LlmFallbackExhaustedError extends Error {
  * Run `run` against each configured provider in order and return the first
  * success. `run` must have no side effects before it succeeds (enrichment only
  * writes after a valid response), otherwise a retry could double-apply.
+ *
+ * `run` receives a signal that aborts when the chain's deadline expires. The
+ * chain stops waiting at that point, so `run` must not write anything once the
+ * signal has aborted.
  */
 export async function runWithLlmFallback<T>(
   configs: ProviderLlmConfig[],
-  run: (config: ProviderLlmConfig) => Promise<T>,
+  run: (config: ProviderLlmConfig, signal: AbortSignal) => Promise<T>,
   context: Record<string, unknown> = {},
   /** Return false for errors another provider cannot fix; they are rethrown as-is. */
   shouldFallback: (err: unknown) => boolean = () => true,
-  /** Optional wall-clock budget for the whole chain; checked between attempts and races the in-flight attempt. */
+  /** Optional wall-clock budget for the whole chain; checked between attempts and cancels the in-flight attempt. */
   options: { deadlineMs?: number } = {}
 ): Promise<T> {
   if (configs.length === 0) throw new Error("No LLM provider is configured");
 
   const deadline = options.deadlineMs !== undefined ? Date.now() + options.deadlineMs : null;
+  const expired = new AbortController();
   const attempts: FallbackAttemptFailure[] = [];
   let lastErr: unknown;
   for (const [index, config] of configs.entries()) {
-    if (deadline !== null && Date.now() >= deadline) {
+    if (deadline !== null && (expired.signal.aborted || Date.now() >= deadline)) {
       const deadlineErr = new Error(`LLM fallback chain deadline of ${options.deadlineMs}ms exceeded`);
       attempts.push({ provider: config.provider, model: config.model, error: deadlineErr.message });
       throw new LlmFallbackExhaustedError(attempts, lastErr ?? deadlineErr);
@@ -53,14 +58,16 @@ export async function runWithLlmFallback<T>(
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const result = await (deadline === null
-        ? run(config)
+        ? run(config, expired.signal)
         : Promise.race([
-            run(config),
+            run(config, expired.signal),
             new Promise<never>((_, reject) => {
-              timer = setTimeout(
-                () => reject(new Error(`LLM fallback chain deadline of ${options.deadlineMs}ms exceeded`)),
-                Math.max(0, deadline - Date.now())
-              );
+              timer = setTimeout(() => {
+                const reason = new Error(`LLM fallback chain deadline of ${options.deadlineMs}ms exceeded`);
+                // Reject first so the chain reports the deadline, not the abort it causes.
+                reject(reason);
+                expired.abort(reason);
+              }, Math.max(0, deadline - Date.now()));
             }),
           ]));
       if (index > 0) {

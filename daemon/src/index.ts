@@ -11,6 +11,7 @@ import { shouldPreserveExistingOnReprocess } from "./pipeline/reprocess-preserve
 import { OrganizationAgent } from "./ai/organization-agent.js";
 import { BookmarkRepository } from "./db/bookmark-repository.js";
 import { pruneFinishedJobs } from "./db/job-retention.js";
+import { recoverStrandedBookmarks } from "./pipeline/recover-stranded.js";
 import type { IngestJobPayload, ReprocessJobPayload } from "./types/job.js";
 import { join } from "path";
 import { createScheduledBackupTask } from "./backup/scheduled.js";
@@ -120,25 +121,9 @@ const app = createApp({
 });
 
 // --- Start ---
-// Recover bookmarks stranded by a crash between create and job enqueue: still
-// 'saved' with no ingest/reprocess job pending or running.
-const stranded = db
-  .query<{ id: string; url: string }, []>(
-    `SELECT b.id, b.url FROM bookmarks b
-     WHERE b.status = 'saved'
-       AND NOT EXISTS (
-         SELECT 1 FROM jobs j
-         WHERE json_extract(j.payload, '$.bookmarkId') = b.id
-           AND j.type IN ('ingest', 'reprocess')
-           AND j.status IN ('pending', 'running')
-       )`
-  )
-  .all();
-for (const row of stranded) {
-  queue.enqueue("ingest", { bookmarkId: row.id, url: row.url });
-}
-if (stranded.length > 0) {
-  log.info("Recovered bookmarks stranded before their ingest job was enqueued", { count: stranded.length });
+const recovered = recoverStrandedBookmarks(db, queue);
+if (recovered > 0) {
+  log.info("Recovered bookmarks stranded before their ingest job was enqueued", { count: recovered });
 }
 
 worker.start();
