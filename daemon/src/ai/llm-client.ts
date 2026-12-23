@@ -53,6 +53,8 @@ export interface LlmCompletionOptions {
    * provider failures.
    */
   validateContent?: (content: string) => string | null;
+  /** Cancels the request and any further retries; the call rejects with the signal's reason. */
+  signal?: AbortSignal;
 }
 
 // ─── Error types ─────────────────────────────────────────────────────────────
@@ -102,35 +104,38 @@ export async function completeWithRetries(
   let lastErr: LlmError | null = null;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    opts.signal?.throwIfAborted();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const signal = opts.signal ? AbortSignal.any([controller.signal, opts.signal]) : controller.signal;
 
     try {
       const res = await fetch(url, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
-        signal: controller.signal,
+        signal,
       });
 
       // Rate-limit / server error → retryable
       if (res.status === 429 || res.status >= 500) {
-        const text = await abortable(controller.signal, res.text()).catch(() => "");
+        const text = await abortable(signal, res.text()).catch(() => "");
         lastErr = new LlmError(`HTTP ${res.status}: ${text.slice(0, 200)}`, true);
         log.warn(`${label} request failed (retryable)`, { attempt, status: res.status, model });
         if (attempt < maxAttempts) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
         continue;
       }
 
-      // Auth / bad request → not retryable
+      // Auth / bad request → not retryable. The response body is never relayed:
+      // a hostile or compromised endpoint could echo the Authorization header.
       if (!res.ok) {
-        const text = await abortable(controller.signal, res.text()).catch(() => "");
-        throw new LlmError(`HTTP ${res.status}: ${text.slice(0, 200)}`, false);
+        await abortable(signal, res.text()).catch(() => "");
+        throw new LlmError(`HTTP ${res.status}`, false);
       }
 
       let json: unknown;
       try {
-        json = await abortable(controller.signal, res.json());
+        json = await abortable(signal, res.json());
       } catch {
         throw new LlmError(`Failed to parse ${label} response JSON`, true);
       }
@@ -155,6 +160,7 @@ export async function completeWithRetries(
 
       return trimmedContent;
     } catch (err) {
+      opts.signal?.throwIfAborted();
 
       if (err instanceof LlmError) {
         if (!err.retryable) throw err;

@@ -5,6 +5,7 @@ import type { Database } from "bun:sqlite";
 import { createApp } from "../../server.js";
 import { JobQueue } from "../../queue.js";
 import { makeTestDb } from "../helpers/db.js";
+import { resetIntegrationAuthThrottle } from "../../lib/integration-auth.js";
 
 type IntegrationTokenRecord = {
   id: string;
@@ -49,6 +50,7 @@ describe("integration token authentication", () => {
   let app: ReturnType<typeof createApp>;
 
   beforeEach(() => {
+    resetIntegrationAuthThrottle();
     db = makeTestDb();
     queue = new JobQueue(db);
     app = createApp({ db, queue, startTime: new Date(), version: "0.0.0-test", staticDir: false });
@@ -72,6 +74,19 @@ describe("integration token authentication", () => {
     const json = (await res.json()) as IntegrationTokenCreateResponse;
     return json.data;
   }
+
+  it("throttles repeated bad tokens even when every guess is different", async () => {
+    let last = 0;
+    for (let i = 0; i < 40; i++) {
+      const res = await app.request("/mcp", {
+        method: "POST",
+        headers: { ...bearer(`guess-${i}`), "Content-Type": "application/json" },
+        body: mcpInitializeBody(),
+      });
+      last = res.status;
+    }
+    expect(last).toBe(429);
+  });
 
   it("filters MCP list_bookmarks by category ID", async () => {
     const category = new CategoryRepository(db).create("Engineering", null);

@@ -11,6 +11,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { bookmarkKeys } from "@/hooks/use-bookmarks";
 import { PIPELINE_FAILURE_LABELS } from "@/lib/pipeline-labels";
+import { PIPELINE_STATUS_BATCH_KEY } from "@/lib/pipeline-query-keys";
 
 interface PipelineRecoveryPanelProps {
   bookmarkId: string;
@@ -34,6 +35,7 @@ export function PipelineRecoveryPanel({ bookmarkId }: PipelineRecoveryPanelProps
     mutationFn: () => retryBookmarkPipeline(bookmarkId),
     onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["pipeline-status", bookmarkId] });
+      qc.invalidateQueries({ queryKey: [PIPELINE_STATUS_BATCH_KEY] });
       qc.invalidateQueries({ queryKey: bookmarkKeys.lists() });
       qc.invalidateQueries({ queryKey: ["bookmark-detail", bookmarkId] });
       toast.success("Retry queued", {
@@ -49,6 +51,7 @@ export function PipelineRecoveryPanel({ bookmarkId }: PipelineRecoveryPanelProps
     mutationFn: () => dismissBookmarkFailure(bookmarkId),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["pipeline-status", bookmarkId] });
+      qc.invalidateQueries({ queryKey: [PIPELINE_STATUS_BATCH_KEY] });
       qc.invalidateQueries({ queryKey: bookmarkKeys.lists() });
       qc.invalidateQueries({ queryKey: ["bookmark-detail", bookmarkId] });
     },

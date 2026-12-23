@@ -37,23 +37,13 @@ export function createUpdatesRoute(): Hono {
       throw err;
     }
 
-    // HTTP update checks always use the default / env-configured source.
-    // Arbitrary `source` query params are rejected to prevent SSRF via GET
-    // (which is not covered by Origin enforcement for unsafe methods).
-    if (c.req.query("source") != null && c.req.query("source") !== "") {
-      return problem(
-        c,
-        422,
-        "Unprocessable Entity",
-        "The source query parameter is not accepted on the HTTP update check. Configure LITTLEIMP_UPDATE_SOURCE or use the CLI."
-      );
-    }
-
     try {
       const result = await checkForUpdates({
         channel,
-        // Private/loopback hosts are still rejected by resolveUpdateSource.
-        source: process.env.LITTLEIMP_UPDATE_SOURCE,
+        // The documented `source` query param is honored; resolveUpdateSource
+        // rejects non-http(s) URLs, embedded credentials, and private/loopback
+        // hosts, so a GET cannot be used for SSRF.
+        source: c.req.query("source") ?? process.env.LITTLEIMP_UPDATE_SOURCE,
       });
       return c.json({ data: result });
     } catch (err) {

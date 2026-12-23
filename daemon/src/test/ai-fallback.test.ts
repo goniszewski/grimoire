@@ -67,6 +67,23 @@ describe("runWithLlmFallback", () => {
     expect(called).toEqual(["a"]);
   });
 
+  it("aborts the attempt's signal when the deadline expires", async () => {
+    let signal: AbortSignal | undefined;
+    await expect(
+      runWithLlmFallback(
+        [cfg("a")],
+        (_config, attemptSignal) => {
+          signal = attemptSignal;
+          return new Promise<never>(() => {});
+        },
+        {},
+        () => true,
+        { deadlineMs: 20 }
+      )
+    ).rejects.toThrow("deadline of 20ms exceeded");
+    expect(signal?.aborted).toBe(true);
+  });
+
   it("keeps the plain error message for a single provider", async () => {
     await expect(
       runWithLlmFallback([cfg("a")], async () => {

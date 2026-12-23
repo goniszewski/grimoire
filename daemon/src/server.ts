@@ -395,7 +395,17 @@ export function createApp(deps: AppDeps): Hono {
     log.error("Unhandled request error", {
       error: err instanceof Error ? err.message : String(err),
     });
-    return c.json({ error: message }, 500);
+    // Problem+json, matching the 500 shape most routes declare in the contract.
+    return c.json(
+      {
+        type: "https://littleimp.app/problems/internal-server-error",
+        title: "Internal Server Error",
+        status: 500,
+        detail: message,
+      },
+      500,
+      { "Content-Type": "application/problem+json" }
+    );
   });
 
   // Routes

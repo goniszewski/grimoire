@@ -11,6 +11,7 @@ import { shouldPreserveExistingOnReprocess } from "./pipeline/reprocess-preserve
 import { OrganizationAgent } from "./ai/organization-agent.js";
 import { BookmarkRepository } from "./db/bookmark-repository.js";
 import { pruneFinishedJobs } from "./db/job-retention.js";
+import { recoverStrandedBookmarks } from "./pipeline/recover-stranded.js";
 import type { IngestJobPayload, ReprocessJobPayload } from "./types/job.js";
 import { join } from "path";
 import { createScheduledBackupTask } from "./backup/scheduled.js";
@@ -120,6 +121,11 @@ const app = createApp({
 });
 
 // --- Start ---
+const recovered = recoverStrandedBookmarks(db, queue);
+if (recovered > 0) {
+  log.info("Recovered bookmarks stranded before their ingest job was enqueued", { count: recovered });
+}
+
 worker.start();
 scheduler.start();
 

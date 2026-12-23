@@ -242,7 +242,12 @@ test.describe("Core bookmark journey", () => {
     const trashedBm = makeApiBookmark({ is_trashed: 1, trashed_at: new Date().toISOString() });
 
     await page.route(`${BASE}/trash`, (route) =>
-      route.fulfill({ json: { data: [trashedBm] } })
+      route.fulfill({
+        json: {
+          data: [trashedBm],
+          pagination: { total: 1, limit: 500, offset: 0, has_more: false },
+        },
+      })
     );
     await page.route(`${BASE}/health`, (route) =>
       route.fulfill({ json: makeHealthResponse() })

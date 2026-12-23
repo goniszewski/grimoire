@@ -27,8 +27,6 @@ import { UpdatesSection } from "./settings/UpdatesSection";
 import { DiagnosticsSection } from "./settings/DiagnosticsSection";
 import { BackupSection } from "./settings/BackupSection";
 
-export { settingsKeys };
-
 const Divider = () => <div className="border-t" />;
 
 const LocalSettings = () => {
@@ -39,23 +37,26 @@ const LocalSettings = () => {
   });
 
   const [aiDirty, setAiDirty] = useState(false);
+  const [backupDirty, setBackupDirty] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const handleAiDirty = useCallback((dirty: boolean) => setAiDirty(dirty), []);
+  const handleBackupDirty = useCallback((dirty: boolean) => setBackupDirty(dirty), []);
   const embeddingsActive = data?.data?.runtime?.embeddings?.enabled === true;
+  const anyDirty = aiDirty || backupDirty;
 
-  // Warn on tab close / reload while AI edits are unsaved.
+  // Warn on tab close / reload while any settings edits are unsaved.
   useEffect(() => {
-    if (!aiDirty) return;
+    if (!anyDirty) return;
     const handler = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [aiDirty]);
+  }, [anyDirty]);
 
   function handleBack() {
-    if (aiDirty) setConfirmLeave(true);
+    if (anyDirty) setConfirmLeave(true);
     else navigate("/");
   }
 
@@ -64,9 +65,9 @@ const LocalSettings = () => {
       <AlertDialog open={confirmLeave} onOpenChange={setConfirmLeave}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Discard unsaved AI settings?</AlertDialogTitle>
+            <AlertDialogTitle>Discard unsaved settings?</AlertDialogTitle>
             <AlertDialogDescription>
-              You changed provider settings but haven&apos;t saved them. Leaving now discards those changes.
+              You changed settings but haven&apos;t saved them. Leaving now discards those changes.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -86,7 +87,7 @@ const LocalSettings = () => {
               <SettingsIcon className="h-4 w-4" />
               Settings
             </h1>
-            {aiDirty && <p className="text-xs text-warning font-mono">Unsaved AI changes</p>}
+            {anyDirty && <p className="text-xs text-warning font-mono">Unsaved changes</p>}
           </div>
         </div>
       </header>
@@ -126,7 +127,7 @@ const LocalSettings = () => {
                 <DiagnosticsSection />
               </div>
               <Divider />
-              <BackupSection data={data} />
+              <BackupSection data={data} onDirtyChange={handleBackupDirty} />
             </>
           )}
         </div>

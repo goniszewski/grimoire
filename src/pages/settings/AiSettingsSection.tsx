@@ -38,7 +38,9 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
   // through a ref so an unrelated refetch never overwrites unsaved edits,
   // without re-syncing stale data the moment a save clears the dirty flag.
   const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty;
+  useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirty]);
   useEffect(() => {
     if (!data?.data || dirtyRef.current) return;
     const aiSettings = data.data.ai as Partial<ApiSettings["ai"]> | undefined;
@@ -410,13 +412,15 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
     items: ReturnType<typeof catalogModelItems>;
     query: { isLoading: boolean; isError: boolean; error: unknown; refetch: () => unknown };
     searchPlaceholder: string;
+    /** Accessible name; must be unique per picker on the page. */
+    ariaLabel: string;
   }) {
     return (
       <Combobox
         value={opts.value}
         onValueChange={opts.onValueChange}
         items={opts.items}
-        ariaLabel="Model"
+        ariaLabel={opts.ariaLabel}
         placeholder="Select a model…"
         searchPlaceholder={opts.searchPlaceholder}
         emptyText="No matching models"
@@ -501,6 +505,7 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
                         items: openRouterModelItems,
                         query: openRouterModelsQuery,
                         searchPlaceholder: "Search OpenRouter models…",
+                        ariaLabel: "OpenRouter model",
                       })}
                       <div className="flex items-center gap-2 pt-1">
                         <Checkbox
@@ -533,6 +538,7 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
                         items: liteLLMModelItems,
                         query: liteLLMModelsQuery,
                         searchPlaceholder: "Search proxy models…",
+                        ariaLabel: "LiteLLM proxy model",
                       })}
                       <p className="text-xs text-muted-foreground">
                         Models served by the saved proxy. Save after changing the proxy URL or key to refresh the list.

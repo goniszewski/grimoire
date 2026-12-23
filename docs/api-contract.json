@@ -7633,6 +7633,13 @@
           "schema": {
             "ref": "BookmarkListResponse"
           }
+        },
+        "422": {
+          "description": "Invalid limit or offset",
+          "contentType": "application/problem+json",
+          "schema": {
+            "ref": "ProblemDetails"
+          }
         }
       }
     },
@@ -7696,6 +7703,62 @@
         {
           "title": "List related bookmarks",
           "request": "curl \"http://127.0.0.1:3210/bookmarks/bm_123/related?limit=5\""
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/bookmarks/status",
+      "tag": "Bookmarks",
+      "summary": "Batch pipeline status for many bookmarks in one request.",
+      "description": "List views poll this instead of one `GET /bookmarks/:id/status` per card. Unknown ids are omitted from the response.",
+      "request": {
+        "query": {
+          "type": "object",
+          "properties": {
+            "ids": {
+              "type": "string",
+              "description": "Comma-separated bookmark ids, at most 500 per request"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Pipeline status for each requested id",
+          "contentType": "application/json",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "array",
+                "description": "Pipeline status per requested bookmark",
+                "items": {
+                  "ref": "BookmarkPipelineStatus"
+                }
+              }
+            },
+            "required": [
+              "data"
+            ],
+            "additionalProperties": false,
+            "description": "Response data"
+          }
+        },
+        "422": {
+          "description": "Invalid ids parameter",
+          "contentType": "application/problem+json",
+          "schema": {
+            "ref": "ProblemDetails"
+          }
+        }
+      },
+      "examples": [
+        {
+          "title": "Poll pipeline status for a page of bookmarks",
+          "request": "curl \"http://127.0.0.1:3210/bookmarks/status?ids=bm_1,bm_2,bm_3\""
         }
       ]
     },

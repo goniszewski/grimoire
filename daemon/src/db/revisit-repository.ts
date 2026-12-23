@@ -65,10 +65,20 @@ export class RevisitRepository {
     const row = this.activeRound();
     if (!row) return;
     const ids = JSON.parse(row.item_ids) as string[];
-    const available = this.db.query<{ id: string }, [string]>(
-      `SELECT b.id FROM bookmarks b WHERE b.id = ? AND ${ACTIVE}`
-    );
-    const remaining = ids.slice(row.position).filter((id) => !!available.get(id));
+    const pending = ids.slice(row.position);
+    // One chunked IN (...) query instead of one lookup per remaining id.
+    const availableIds = new Set<string>();
+    for (let i = 0; i < pending.length; i += 500) {
+      const chunk = pending.slice(i, i + 500);
+      const placeholders = chunk.map(() => "?").join(",");
+      const rows = this.db
+        .query<{ id: string }, string[]>(
+          `SELECT b.id FROM bookmarks b WHERE b.id IN (${placeholders}) AND ${ACTIVE}`
+        )
+        .all(...chunk);
+      for (const r of rows) availableIds.add(r.id);
+    }
+    const remaining = pending.filter((id) => availableIds.has(id));
     if (remaining.length === ids.length - row.position) return;
     const nextIds = [...ids.slice(0, row.position), ...remaining];
     this.db.query(

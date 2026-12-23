@@ -848,7 +848,7 @@ describe("Settings fallback providers and embedding tools", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
 
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent("Discard unsaved AI settings?");
+    expect(dialog).toHaveTextContent("Discard unsaved settings?");
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
@@ -1037,7 +1037,7 @@ describe("Settings AI providers", () => {
 
     render(<Settings />, { wrapper: makeWrapper() });
 
-    const modelCombobox = await screen.findByRole("combobox", { name: "Model" });
+    const modelCombobox = await screen.findByRole("combobox", { name: "OpenRouter model" });
     const initialTestButton = screen
       .getAllByRole("button", { name: "Test connection" })
       .find((button) => !button.hasAttribute("disabled"));
@@ -1104,7 +1104,7 @@ describe("Settings AI providers", () => {
     render(<Settings />, { wrapper: makeWrapper() });
 
     // The leading "~" fallback prefix is stripped from the stored model value.
-    const trigger = await screen.findByRole("combobox", { name: "Model" });
+    const trigger = await screen.findByRole("combobox", { name: "OpenRouter model" });
     fireEvent.click(trigger);
     fireEvent.change(screen.getByPlaceholderText("Search OpenRouter models…"), {
       target: { value: "gpt-5.2" },
@@ -1192,7 +1192,7 @@ describe("Settings AI providers", () => {
 
     render(<Settings />, { wrapper: makeWrapper() });
 
-    const trigger = await screen.findByRole("combobox", { name: "Model" });
+    const trigger = await screen.findByRole("combobox", { name: "OpenRouter model" });
     fireEvent.click(trigger);
     fireEvent.change(screen.getByPlaceholderText("Search OpenRouter models…"), {
       target: { value: "my/custom-router-model" },
@@ -1224,7 +1224,7 @@ describe("Settings AI providers", () => {
 
     render(<Settings />, { wrapper: makeWrapper() });
 
-    const trigger = await screen.findByRole("combobox", { name: "Model" });
+    const trigger = await screen.findByRole("combobox", { name: "OpenRouter model" });
     fireEvent.click(trigger);
 
     expect(await screen.findByText("HTTP 502")).toBeInTheDocument();
@@ -1256,7 +1256,7 @@ describe("Settings AI providers", () => {
     expect(screen.queryByRole("checkbox", { name: "Free models only" })).not.toBeInTheDocument();
     expect(screen.getByDisplayValue("http://localhost:4000")).toBeInTheDocument();
 
-    fireEvent.click(await screen.findByRole("combobox", { name: "Model" }));
+    fireEvent.click(await screen.findByRole("combobox", { name: "LiteLLM proxy model" }));
     fireEvent.change(screen.getByPlaceholderText("Search proxy models…"), { target: { value: "claude" } });
     fireEvent.click(await screen.findByRole("option", { name: /claude-sonnet/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));

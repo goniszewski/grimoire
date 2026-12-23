@@ -436,16 +436,25 @@ function handleExport(state: DemoState, url: URL): Response {
   const rows = (filtered as typeof state.bookmarks).map(bookmarkResponse);
   const format = url.searchParams.get("format") === "csv" ? "csv" : "json";
   if (format === "csv") {
+    // Same 15 columns as the daemon export (daemon/src/routes/export.ts).
     const body = [
-      "url,title,description,tags,read_later,opened_count,last_opened_at",
+      "id,url,title,summary,tags,category,domain,is_pinned,read_later,opened_count,last_opened_at,created_at,is_archived,read_at,notes",
       ...rows.map((row) => [
+        csvField(row.id),
         csvField(row.url),
         csvField(row.title),
         csvField(row.description),
         csvField(row.tags.join(";")),
+        csvField(row.category_id ?? null),
+        csvField(row.domain),
+        csvField(row.is_pinned),
         csvField(row.read_later),
         csvField(row.opened_count),
         csvField(row.last_opened_at),
+        csvField(row.created_at),
+        csvField(row.is_archived),
+        csvField(row.read_at),
+        csvField(row.notes),
       ].join(",")),
     ].join("\n") + "\n";
     return new Response(body, {
@@ -466,6 +475,19 @@ export async function handleDemoRequest(request: Request): Promise<Response> {
 
   if (pathname === "/health" && method === "GET") {
     return json({ status: "ok", version: "1.0.0-demo", uptime: 1000, queueSize: 0 });
+  }
+  if (pathname === "/bookmarks/status" && method === "GET") {
+    const ids = (url.searchParams.get("ids") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    const data = ids
+      .map((id) => state.bookmarks.find((b) => b.id === id))
+      .filter((b): b is NonNullable<typeof b> => !!b)
+      .map((b) => ({
+        bookmarkId: b.id,
+        bookmarkStatus: b.status ?? "indexed",
+        last_failure: null,
+        job: null,
+      }));
+    return json({ data });
   }
   if (pathname.startsWith("/bookmarks")) return handleBookmarks(request, state, pathname, url);
   if (pathname === "/trash" && method === "GET") {

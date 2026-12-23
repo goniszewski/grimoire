@@ -79,7 +79,38 @@ export class EmbeddingRepository {
    * For very large libraries (>100k bookmarks) this would need pagination,
    * but is fine for the expected scale of a personal bookmark manager.
    */
-  getAllForModel(model: string): EmbeddingRecord[] {
+  getAllForModel(model: string, allowedIds?: Set<string>): EmbeddingRecord[] {
+    const toRecord = (row: EmbeddingRow): EmbeddingRecord => ({
+      bookmarkId: row.bookmark_id,
+      model: row.model,
+      dimensions: row.dimensions,
+      vector: unpackFloat32(row.vector),
+      createdAt: row.created_at,
+    });
+
+    // When the caller already knows the allowed id set, push it into SQL
+    // (chunked, under SQLite's bound-variable cap) so filtered searches do
+    // not unpack vectors for excluded bookmarks.
+    if (allowedIds) {
+      if (allowedIds.size === 0) return [];
+      const ids = [...allowedIds];
+      const records: EmbeddingRecord[] = [];
+      for (let i = 0; i < ids.length; i += 900) {
+        const chunk = ids.slice(i, i + 900);
+        const placeholders = chunk.map(() => "?").join(",");
+        const rows = this.db
+          .query<EmbeddingRow, (string | number)[]>(
+            `SELECT e.* FROM embeddings e
+             JOIN bookmarks b ON b.id = e.bookmark_id
+             WHERE e.model = ? AND b.is_archived = 0 AND b.is_trashed = 0
+               AND e.bookmark_id IN (${placeholders})`
+          )
+          .all(model, ...chunk);
+        records.push(...rows.map(toRecord));
+      }
+      return records;
+    }
+
     const rows = this.db
       .query<EmbeddingRow, [string]>(
         `SELECT e.* FROM embeddings e
@@ -88,13 +119,7 @@ export class EmbeddingRepository {
       )
       .all(model);
 
-    return rows.map((row) => ({
-      bookmarkId: row.bookmark_id,
-      model: row.model,
-      dimensions: row.dimensions,
-      vector: unpackFloat32(row.vector),
-      createdAt: row.created_at,
-    }));
+    return rows.map(toRecord);
   }
 
   /** Active (not archived/trashed) bookmark ids with an embedding for `model`; no vector data is read. */
@@ -338,9 +363,8 @@ export class EmbeddingRepository {
     vector: number[],
     options: FindNearestEmbeddingOptions
   ): NearestEmbeddingRecord[] {
-    return this.getAllForModel(model)
+    return this.getAllForModel(model, options.allowedIds)
       .filter((record) => record.bookmarkId !== options.excludeBookmarkId)
-      .filter((record) => !options.allowedIds || options.allowedIds.has(record.bookmarkId))
       .map((record) => {
         const score = cosineSimilarity(vector, record.vector);
         return { bookmarkId: record.bookmarkId, score, distance: 1 - score };

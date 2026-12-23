@@ -7,10 +7,44 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
-import { getBookmarkStatus } from "@/lib/api";
+import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { getBookmarkStatus, getBookmarkStatuses, type BookmarkStatusEntry } from "@/lib/api";
 import { bookmarkKeys } from "@/hooks/use-bookmarks";
 import { PIPELINE_FAILURE_LABELS } from "@/lib/pipeline-labels";
+import { PIPELINE_STATUS_BATCH_KEY } from "@/lib/pipeline-query-keys";
+
+// ─── Batch status context ────────────────────────────────────────────────────
+// List pages wrap their cards in this provider so N cards share one polling
+// request (GET /bookmarks/status?ids=…) instead of N per-card requests.
+
+// One GET /bookmarks/:id/status entry (plain interface to avoid deep
+// contract-type instantiation in the context generic).
+type BatchStatusItem = BookmarkStatusEntry;
+
+const BatchStatusContext = createContext<Map<string, BatchStatusItem> | null>(null);
+
+export function PipelineStatusBatchProvider({ ids, children }: { ids: string[]; children: ReactNode }) {
+  const idsKey = useMemo(() => [...ids].sort((a, b) => a.localeCompare(b)).join(","), [ids]);
+  const { data } = useQuery({
+    queryKey: [PIPELINE_STATUS_BATCH_KEY, idsKey],
+    queryFn: async () => (await getBookmarkStatuses(idsKey ? idsKey.split(",") : [])).data,
+    enabled: ids.length > 0,
+    staleTime: 5_000,
+    refetchInterval: (query) => {
+      const list = query.state.data;
+      if (!list) return 3000;
+      const anyActive = list.some(
+        (s) =>
+          s.bookmarkStatus !== "indexed" ||
+          s.job?.status === "pending" ||
+          s.job?.status === "running"
+      );
+      return anyActive ? 3000 : false;
+    },
+  });
+  const map = useMemo(() => new Map((data ?? []).map((s) => [s.bookmarkId, s])), [data]);
+  return <BatchStatusContext.Provider value={map}>{children}</BatchStatusContext.Provider>;
+}
 
 const statusStyles: Record<PipelineStatus, string> = {
   saved: "bg-pipeline-saved/15 text-pipeline-saved border-pipeline-saved/30",
@@ -38,6 +72,10 @@ type StatusSnapshot = { bookmarkStatus: PipelineStatus; jobActive: boolean };
 export function PipelineBadge({ bookmarkId, initialStatus, className, trackIndexed = false }: PipelineBadgeProps) {
   const qc = useQueryClient();
   const previous = useRef<StatusSnapshot>({ bookmarkStatus: initialStatus, jobActive: false });
+  // When a list-level batch provider is present, the badge reads from it and
+  // skips its own per-card request.
+  const batch = useContext(BatchStatusContext);
+  const batchStatus = batch?.get(bookmarkId) ?? null;
 
   const { data } = useQuery({
     queryKey: ["pipeline-status", bookmarkId],
@@ -55,14 +93,17 @@ export function PipelineBadge({ bookmarkId, initialStatus, className, trackIndex
       if (query.state.data?.last_failure) return false;
       return 3000;
     },
-    enabled: !!bookmarkId && (trackIndexed || initialStatus !== "indexed"),
+    enabled: !!bookmarkId && !batch && (trackIndexed || initialStatus !== "indexed"),
     staleTime: 5_000,
   });
 
+  // Prefer the list-level batch result when available.
+  const resolved = batchStatus ?? data;
+
   // Refresh the list and the open detail only when processing actually finishes,
   // not every time an already-indexed badge mounts.
-  const dataStatus = data?.bookmarkStatus;
-  const dataJobStatus = data?.job?.status;
+  const dataStatus = resolved?.bookmarkStatus;
+  const dataJobStatus = resolved?.job?.status;
   useEffect(() => {
     if (!dataStatus) return;
     const jobActive = dataJobStatus === "pending" || dataJobStatus === "running";
@@ -76,12 +117,12 @@ export function PipelineBadge({ bookmarkId, initialStatus, className, trackIndex
     }
   }, [dataStatus, dataJobStatus, bookmarkId, qc]);
 
-  const status: PipelineStatus = data?.bookmarkStatus ?? initialStatus;
-  const jobStatus = data?.job?.status;
+  const status: PipelineStatus = resolved?.bookmarkStatus ?? initialStatus;
+  const jobStatus = resolved?.job?.status;
   const hasActiveJob = jobStatus === "pending" || jobStatus === "running";
-  const jobFailed = data?.job?.status === "failed";
-  const jobError = data?.job?.error;
-  const lastFailure = data?.last_failure ?? null;
+  const jobFailed = resolved?.job?.status === "failed";
+  const jobError = resolved?.job?.error;
+  const lastFailure = resolved?.last_failure ?? null;
   const hasFailure = !hasActiveJob && (jobFailed || !!lastFailure);
   const failureLabel = lastFailure
     ? PIPELINE_FAILURE_LABELS[lastFailure.stage]

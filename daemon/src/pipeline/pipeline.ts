@@ -463,7 +463,7 @@ export async function runPipeline(
       await keeper.around(() =>
         runWithLlmFallback(
           llmChain,
-          (config) =>
+          (config, signal) =>
             enrichBookmark(db, config, {
               bookmarkId,
               title,
@@ -475,9 +475,13 @@ export async function runPipeline(
               preserveCategory: options.replaceAiFields !== true,
               preserveTags: preserveExistingFields,
               preserveDescription: preserveExistingFields,
+              signal,
             }),
           { bookmarkId },
-          (err) => !(err instanceof EnrichmentPersistError)
+          (err) => !(err instanceof EnrichmentPersistError),
+          // Cap the whole chain so one bookmark with a dead primary cannot
+          // block the single pipeline worker for minutes.
+          { deadlineMs: 120_000 }
         )
       );
       log.info("Pipeline: ai_enrich done", { bookmarkId });
