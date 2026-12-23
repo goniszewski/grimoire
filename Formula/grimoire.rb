@@ -9,11 +9,11 @@ class Grimoire < Formula
   depends_on "bun"
 
   if OS.mac?
-    url "https://github.com/goniszewski/grimoire/releases/download/v1.6.1/grimoire-1.6.1-macos.tar.gz"
-    sha256 "f1394ea88df5c324d8f2c0a6d7c9d5e30ba471c1b7962300524da9239b108da4"
+    url "https://github.com/goniszewski/grimoire/releases/download/v1.6.2/grimoire-1.6.2-macos.tar.gz"
+    sha256 "8872dd369ba04f61f9d4b613f7c4478726368dd7f2a257a90abfcb9a9663ed4d"
   elsif OS.linux?
-    url "https://github.com/goniszewski/grimoire/releases/download/v1.6.1/grimoire-1.6.1-linux.tar.gz"
-    sha256 "5f88c6e26027d553b5c7e5e3499b519ffa65af5c559b3046d9fd1e4adb6af785"
+    url "https://github.com/goniszewski/grimoire/releases/download/v1.6.2/grimoire-1.6.2-linux.tar.gz"
+    sha256 "539e9a4403dd88d3b34df5e0a2773d0984fadede330a6af9fb7b83bf5d2dd30f"
   end
 
   def install
