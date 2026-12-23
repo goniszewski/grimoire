@@ -19,7 +19,7 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1186.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "hono": "^4.13.24",
+    "hono": "^4.13.26",
     "htmlparser2": "^12.0.0",
     "linkpeek": "^3.4.3",
     "pdf-parse": "^2.4.5",
