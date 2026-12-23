@@ -36,8 +36,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   to that provider's default unless you typed a custom one.
 - `Settings.tsx` was split into section components under `src/pages/settings/`.
 - **Check before upgrading:** `LLM_API_KEY` is now used for embeddings only
-  when the embedding endpoint is `api.openai.com`. If `EMBEDDING_BASE_URL`
-  (which defaults to `LLM_BASE_URL`) points elsewhere, set
+  when the embedding endpoint is `api.openai.com` or the same address as
+  `LLM_BASE_URL`. If `EMBEDDING_BASE_URL` points anywhere else, set
   `EMBEDDING_API_KEY` or save an embedding key in Settings.
 - Settings rejects provider URLs with embedded credentials, and credentials in
   already saved URLs are removed from API responses.

@@ -266,16 +266,20 @@ function resolveEmbeddingConfig(settings: Settings): EffectiveEmbeddingConfig | 
     const model = clean(settings.ai.embeddings.model) || Config.EMBEDDING_MODEL;
     const baseUrl = normalizeBaseUrl(Config.EMBEDDING_BASE_URL, OPENAI_BASE_URL);
     const savedKey = cleanSecret(settings.ai.openai.api_key);
-    // An embedding-specific env key only ever goes to the host it was
-    // configured for; the LLM key must never cross to a third-party host.
+    // An embedding-specific key only ever goes to the host it was configured
+    // for, and it always wins.
     const envKey = cleanSecret(Config.EMBEDDING_API_KEY);
-    // An embedding-specific key is set for this purpose and always wins.
     // The saved OpenAI LLM key is an OpenAI secret and is only ever sent to
-    // api.openai.com. When EMBEDDING_BASE_URL points at another host (a proxy
-    // or third-party endpoint), only the env key configured for that host is used.
+    // api.openai.com. LLM_API_KEY also serves embeddings at exactly the
+    // LLM_BASE_URL address, where it is configured to go anyway. For any other
+    // endpoint (a proxy or third party), only an embedding key is used.
+    const llmEnvKey = cleanSecret(Config.LLM_API_KEY);
+    const sharesLlmEndpoint = baseUrl === normalizeBaseUrl(Config.LLM_BASE_URL, OPENAI_BASE_URL);
     const apiKey =
       cleanSecret(settings.ai.embeddings.openai.api_key) ||
-      (isOpenAiHost(baseUrl) ? savedKey || envKey || cleanSecret(Config.LLM_API_KEY) : envKey);
+      (isOpenAiHost(baseUrl)
+        ? savedKey || envKey || llmEnvKey
+        : envKey || (sharesLlmEndpoint ? llmEnvKey : ""));
     if (!apiKey || !model) return null;
     return {
       provider: "openai",
