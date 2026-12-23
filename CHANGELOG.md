@@ -39,6 +39,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Unsaved S3 credentials are no longer wiped when an unrelated settings
   refetch occurs.
 
+## [1.6.2] - 2026-12-23
+
+### Changed
+- A browser request for `GET /search` in semantic or hybrid mode now needs the
+  `X-LittleImp-Frontend` header, which the app sends. Scripts and other
+  non-browser clients are unaffected.
+
 ### Security
 - The bookmarklet no longer carries an integration token. A page saved with an
   older bookmarklet could read its token and later add bookmarks with it

@@ -7905,6 +7905,7 @@
       "path": "/search",
       "tag": "Search",
       "summary": "Search bookmarks by keyword, semantic, or hybrid mode.",
+      "description": "Semantic and hybrid modes call the embedding provider. A browser request for them (one with a Sec-Fetch-Site or Origin header) must send the X-LittleImp-Frontend header, as the app does, so that web pages cannot trigger provider calls. Scripts that send neither header are unaffected.",
       "request": {
         "query": {
           "type": "object",
@@ -8045,6 +8046,13 @@
         },
         "400": {
           "description": "Invalid FTS query syntax",
+          "contentType": "application/problem+json",
+          "schema": {
+            "ref": "ProblemDetails"
+          }
+        },
+        "403": {
+          "description": "Semantic or hybrid search from a browser without the X-LittleImp-Frontend header",
           "contentType": "application/problem+json",
           "schema": {
             "ref": "ProblemDetails"
