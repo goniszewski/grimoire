@@ -917,6 +917,8 @@ Responses:
 
 Search bookmarks by keyword, semantic, or hybrid mode.
 
+Semantic and hybrid modes call the embedding provider. A browser request for them (one with a Sec-Fetch-Site or Origin header) must send the X-LittleImp-Frontend header, as the app does, so that web pages cannot trigger provider calls. Scripts that send neither header are unaffected.
+
 Query parameters:
 
 | Field | Type | Required | Description |
@@ -948,6 +950,7 @@ Responses:
 |---|---|---|---|
 | `200` | application/json | `SearchResponse` | Search page |
 | `400` | application/problem+json | `ProblemDetails` | Invalid FTS query syntax |
+| `403` | application/problem+json | `ProblemDetails` | Semantic or hybrid search from a browser without the X-LittleImp-Frontend header |
 | `422` | application/problem+json | `ProblemDetails` | Invalid mode or missing embedding configuration |
 
 Examples:

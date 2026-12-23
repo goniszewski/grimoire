@@ -1,7 +1,7 @@
 {
   "name": "grimoire",
   "private": true,
-  "version": "1.6.1",
+  "version": "1.6.2",
   "license": "MIT",
   "author": "Robert Goniszewski",
   "repository": {
@@ -141,7 +141,7 @@
     "vitest": "^4.1.12"
   },
   "overrides": {
-    "postcss-selector-parser": "6.1.5",
+    "postcss-selector-parser": "6.1.6",
     "@typescript-eslint/typescript-estree": {
       "minimatch": "^11.0.10"
     },

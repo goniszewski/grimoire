@@ -2610,6 +2610,8 @@ export const apiContract = {
       path: "/search",
       tag: "Search",
       summary: "Search bookmarks by keyword, semantic, or hybrid mode.",
+      description:
+        "Semantic and hybrid modes call the embedding provider. A browser request for them (one with a Sec-Fetch-Site or Origin header) must send the X-LittleImp-Frontend header, as the app does, so that web pages cannot trigger provider calls. Scripts that send neither header are unaffected.",
       request: {
         query: objectSchema({
           q: stringSchema("Search query"),
@@ -2622,6 +2624,7 @@ export const apiContract = {
       responses: {
         "200": jsonResponse("Search page", ref("SearchResponse")),
         "400": problemResponse("Invalid FTS query syntax"),
+        "403": problemResponse("Semantic or hybrid search from a browser without the X-LittleImp-Frontend header"),
         "422": problemResponse("Invalid mode or missing embedding configuration"),
       },
       examples: [

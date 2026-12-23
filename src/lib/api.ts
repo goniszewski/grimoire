@@ -836,7 +836,10 @@ export async function searchBookmarks(params: SearchParams): Promise<SearchRespo
   appendLibrarySort(q, params);
   if (params.limit != null) q.set("limit", String(params.limit));
   if (params.offset != null) q.set("offset", String(params.offset));
-  return apiFetch<SearchResponseDto>(`/search?${q.toString()}`);
+  // The daemon only runs semantic/hybrid search for browsers that send this header.
+  return apiFetch<SearchResponseDto>(`/search?${q.toString()}`, {
+    headers: { "X-LittleImp-Frontend": "1" },
+  });
 }
 
 // ─── Categories ───────────────────────────────────────────────────────────────
