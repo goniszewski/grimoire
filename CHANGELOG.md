@@ -26,6 +26,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Diagnostics (Settings and `GET /diagnostics`) list fallback LLM providers in
   order as `providers.llm_fallbacks`, with redacted URLs and no secrets.
+- `GET /bookmarks/status` returns the processing status of many bookmarks at
+  once. List pages use it instead of one request per card.
 
 ### Changed
 - "Rebuild embeddings" is disabled until an embedding provider is saved
@@ -33,11 +35,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Switching the embedding provider between OpenAI and Ollama swaps the model
   to that provider's default unless you typed a custom one.
 - `Settings.tsx` was split into section components under `src/pages/settings/`.
+- **Check before upgrading:** `LLM_API_KEY` is now used for embeddings only
+  when the embedding endpoint is `api.openai.com`. If `EMBEDDING_BASE_URL`
+  (which defaults to `LLM_BASE_URL`) points elsewhere, set
+  `EMBEDDING_API_KEY` or save an embedding key in Settings.
+- Settings rejects provider URLs with embedded credentials, and credentials in
+  already saved URLs are removed from API responses.
+- The bookmark list, trash, search and related-bookmark endpoints answer 422
+  to an invalid or zero `limit` or an invalid `offset`, and the list also to an
+  `archived` value other than `true` or `false`. These were replaced with
+  defaults before.
+- `GET /updates/check` accepts the `source` parameter again. Private and
+  loopback addresses are refused.
+- Semantic search is faster on large libraries (adds a database index).
 
 ### Fixed
 - Deleting a tag no longer passes an extra argument to the API client.
 - Unsaved S3 credentials are no longer wiped when an unrelated settings
   refetch occurs.
+- Bookmarks left unprocessed because the daemon stopped before queueing them
+  are now queued at startup.
+
+### Security
+- After 30 failed integration token attempts within a minute, token-protected
+  routes answer 429 until the attempts age out, for valid tokens too.
+- Error messages from AI providers no longer include the provider's reply,
+  which could repeat your API key in the app, the logs or the bookmark's
+  failure record.
 
 ## [1.6.2] - 2026-12-23
 

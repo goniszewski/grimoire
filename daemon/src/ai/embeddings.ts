@@ -101,22 +101,29 @@ export async function getEmbedding(
         signal: controller.signal,
       });
 
+      // An error reply is drained and never relayed: a hostile or broken
+      // endpoint could echo the Authorization header.
       if (res.status === 429 || res.status >= 500) {
-        const errText = await abortable(controller.signal, res.text()).catch(() => "");
-        lastErr = new Error(`HTTP ${res.status}: ${errText.slice(0, 200)}`);
+        await abortable(controller.signal, res.text()).catch(() => "");
+        lastErr = new Error(`HTTP ${res.status}`);
         log.warn("Embedding request retryable error", { attempt, status: res.status });
         if (attempt < MAX_ATTEMPTS) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
         continue;
       }
 
       if (!res.ok) {
-        const errText = await abortable(controller.signal, res.text()).catch(() => "");
-        throw new Error(`Embedding API HTTP ${res.status}: ${errText.slice(0, 200)}`);
+        await abortable(controller.signal, res.text()).catch(() => "");
+        throw new Error(`Embedding API HTTP ${res.status}`);
       }
 
-      const json = await abortable(controller.signal, res.json()) as {
-        data?: Array<{ embedding?: number[] }>;
-      };
+      let json: { data?: Array<{ embedding?: number[] }> };
+      try {
+        json = await abortable(controller.signal, res.json()) as typeof json;
+      } catch (err) {
+        if (controller.signal.aborted) throw err;
+        // The parser's message quotes the reply.
+        throw new Error("Embedding API returned a response that is not JSON");
+      }
 
       const vector = json?.data?.[0]?.embedding;
       if (!Array.isArray(vector) || vector.length === 0) {
