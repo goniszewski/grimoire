@@ -237,6 +237,20 @@ describe("library filter API", () => {
     expect(search.searchParams.getAll("tag")).toEqual(["a", "b"]);
   });
 
+  it("sends the app header the daemon requires for semantic and hybrid search", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ data: [], pagination: { total: 0, limit: 20, offset: 0, has_more: false }, meta: { mode: "hybrid" } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    await searchBookmarks({ q: "x", mode: "hybrid" });
+
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(new Headers(init.headers).get("X-LittleImp-Frontend")).toBe("1");
+  });
+
   it("serializes server sort params for bookmark list requests", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(JSON.stringify({ data: [], pagination: { total: 0, limit: 20, offset: 0, has_more: false } }), {

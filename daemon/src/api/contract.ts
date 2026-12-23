@@ -2527,6 +2527,8 @@ export const apiContract = {
       path: "/search",
       tag: "Search",
       summary: "Search bookmarks by keyword, semantic, or hybrid mode.",
+      description:
+        "Semantic and hybrid modes call the embedding provider. A browser request for them (one with a Sec-Fetch-Site or Origin header) must send the X-LittleImp-Frontend header, as the app does, so that web pages cannot trigger provider calls. Scripts that send neither header are unaffected.",
       request: {
         query: objectSchema({
           q: stringSchema("Search query"),
@@ -2539,6 +2541,7 @@ export const apiContract = {
       responses: {
         "200": jsonResponse("Search page", ref("SearchResponse")),
         "400": problemResponse("Invalid FTS query syntax"),
+        "403": problemResponse("Semantic or hybrid search from a browser without the X-LittleImp-Frontend header"),
         "422": problemResponse("Invalid mode or missing embedding configuration"),
       },
       examples: [
@@ -3598,12 +3601,31 @@ export const apiContract = {
       },
     },
     {
+      method: "POST",
+      path: "/capture/bookmarklet",
+      tag: "Integrations",
+      summary: "Save a page from the bookmarklet bridge window.",
+      description:
+        "Called by the bridge window's Save button. It takes no integration token and is protected by the daemon's origin check, so web pages cannot call it. It behaves like `POST /capture` otherwise.",
+      request: { body: { contentType: "application/json", schema: ref("CaptureRequest") } },
+      responses: {
+        "200": jsonResponse("Existing active bookmark returned idempotently", ref("CaptureResponse")),
+        "201": jsonResponse("Bookmark captured and ingest queued", ref("CaptureResponse")),
+        "400": problemResponse("Malformed JSON"),
+        "403": legacyErrorResponse("Origin is not allowed"),
+        "409": problemResponse("URL already exists in trash or archive"),
+        "413": legacyErrorResponse("Request body exceeds local JSON limit"),
+        "422": problemResponse("Invalid capture request"),
+        "500": problemResponse("Capture could not be persisted"),
+      },
+    },
+    {
       method: "GET",
       path: "/capture/bookmarklet",
       tag: "Integrations",
       summary: "Bookmarklet capture bridge page.",
       description:
-        "The browser bookmarklet opens this top-level HTML bridge to escape restrictive host-page frame CSP. The bridge is non-mutating, receives the capture payload and integration token only through a constrained postMessage handshake, and performs the authenticated same-origin POST /capture from the daemon origin. It is designed for the Settings → Browser Integration bookmarklet flow.",
+        "The browser bookmarklet opens this top-level HTML bridge to escape restrictive host-page frame CSP. The bridge receives the page URL, title and selected text in the URL fragment, shows them, and saves only when the user clicks Save. No integration token is involved. It is designed for the Settings → Browser Integration bookmarklet flow.",
       responses: {
         "200": { description: "Bookmarklet bridge HTML page", contentType: "text/html" },
       },
@@ -3614,7 +3636,7 @@ export const apiContract = {
       tag: "Integrations",
       summary: "Bookmarklet capture bridge script.",
       description:
-        "Same-origin JavaScript for the bookmarklet bridge page. It accepts one postMessage request from its opener, sends the authenticated POST /capture, returns the HTTP result through postMessage, and closes the bridge window.",
+        "Same-origin JavaScript for the bookmarklet bridge page. On Save it sends POST /capture/bookmarklet and reports the result in the bridge window.",
       responses: {
         "200": { description: "Bookmarklet bridge JavaScript", contentType: "application/javascript" },
       },

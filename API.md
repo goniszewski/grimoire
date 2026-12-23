@@ -887,6 +887,8 @@ Responses:
 
 Search bookmarks by keyword, semantic, or hybrid mode.
 
+Semantic and hybrid modes call the embedding provider. A browser request for them (one with a Sec-Fetch-Site or Origin header) must send the X-LittleImp-Frontend header, as the app does, so that web pages cannot trigger provider calls. Scripts that send neither header are unaffected.
+
 Query parameters:
 
 | Field | Type | Required | Description |
@@ -918,6 +920,7 @@ Responses:
 |---|---|---|---|
 | `200` | application/json | `SearchResponse` | Search page |
 | `400` | application/problem+json | `ProblemDetails` | Invalid FTS query syntax |
+| `403` | application/problem+json | `ProblemDetails` | Semantic or hybrid search from a browser without the X-LittleImp-Frontend header |
 | `422` | application/problem+json | `ProblemDetails` | Invalid mode or missing embedding configuration |
 
 Examples:
@@ -2674,11 +2677,51 @@ Responses:
 | `200` | application/json | `BrowserIntegrationTaxonomyResponse` | Browser capture categories and tags |
 | `401` | application/problem+json | `ProblemDetails` | Missing, invalid, rotated, or revoked integration token |
 
+#### POST /capture/bookmarklet
+
+Save a page from the bookmarklet bridge window.
+
+Called by the bridge window's Save button. It takes no integration token and is protected by the daemon's origin check, so web pages cannot call it. It behaves like `POST /capture` otherwise.
+
+Request body:
+
+- Content type: `application/json`
+- Schema: `CaptureRequest`
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `url` | string | yes | HTTP or HTTPS URL to save |
+| `title` | string | no | Optional title override |
+| `tags` | array<string> | no | Optional replacement tag names |
+| `category_id` | string \| null | no | Existing category ID to assign |
+| `category` | string | no | Root category name to resolve or create when category_id is omitted |
+| `notes` | string \| null | no | Personal notes, or null to leave empty |
+| `is_pinned` | boolean | no | Whether the new bookmark should be pinned |
+| `read_later` | boolean | no | Whether the new bookmark should be added to Read Later |
+| `source` | CaptureSource | no |  |
+| `source.client` | string \| null | no | Optional local integration client label |
+| `source.source_url` | string \| null | no | Optional public HTTP or HTTPS page/context URL |
+| `source.referrer_url` | string \| null | no | Optional public HTTP or HTTPS referrer URL |
+| `source.selected_text` | string \| null | no | Optional selected text or short capture context |
+
+Responses:
+
+| Status | Content type | Schema | Description |
+|---|---|---|---|
+| `200` | application/json | `CaptureResponse` | Existing active bookmark returned idempotently |
+| `201` | application/json | `CaptureResponse` | Bookmark captured and ingest queued |
+| `400` | application/problem+json | `ProblemDetails` | Malformed JSON |
+| `403` | application/json | `LegacyError` | Origin is not allowed |
+| `409` | application/problem+json | `ProblemDetails` | URL already exists in trash or archive |
+| `413` | application/json | `LegacyError` | Request body exceeds local JSON limit |
+| `422` | application/problem+json | `ProblemDetails` | Invalid capture request |
+| `500` | application/problem+json | `ProblemDetails` | Capture could not be persisted |
+
 #### GET /capture/bookmarklet
 
 Bookmarklet capture bridge page.
 
-The browser bookmarklet opens this top-level HTML bridge to escape restrictive host-page frame CSP. The bridge is non-mutating, receives the capture payload and integration token only through a constrained postMessage handshake, and performs the authenticated same-origin POST /capture from the daemon origin. It is designed for the Settings → Browser Integration bookmarklet flow.
+The browser bookmarklet opens this top-level HTML bridge to escape restrictive host-page frame CSP. The bridge receives the page URL, title and selected text in the URL fragment, shows them, and saves only when the user clicks Save. No integration token is involved. It is designed for the Settings → Browser Integration bookmarklet flow.
 
 Responses:
 
@@ -2690,7 +2733,7 @@ Responses:
 
 Bookmarklet capture bridge script.
 
-Same-origin JavaScript for the bookmarklet bridge page. It accepts one postMessage request from its opener, sends the authenticated POST /capture, returns the HTTP result through postMessage, and closes the bridge window.
+Same-origin JavaScript for the bookmarklet bridge page. On Save it sends POST /capture/bookmarklet and reports the result in the bridge window.
 
 Responses:
 

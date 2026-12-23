@@ -339,109 +339,84 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
+// The bookmarklet runs inside the page being saved, so it carries no secret and
+// everything it sends is untrusted. It passes the page details in the URL
+// fragment, and nothing is saved until the user clicks Save in this window.
 const BOOKMARKLET_BRIDGE_SCRIPT = `(() => {
-  const nonce = new URLSearchParams(window.location.hash.slice(1)).get("nonce");
-  const openerWindow = window.opener;
   const status = document.getElementById("grimoire-capture-status");
+  const form = document.getElementById("grimoire-capture-form");
+  const button = document.getElementById("grimoire-capture-save");
+  const say = (message) => { status.textContent = message; };
 
-  if (!nonce || !openerWindow) {
-    if (status) status.textContent = "This capture window is no longer connected.";
+  const fragment = window.location.hash.slice(1);
+  // Keep the selected text out of the browser history.
+  window.history.replaceState(null, "", window.location.pathname);
+
+  if (fragment.startsWith("nonce=")) {
+    say("This bookmarklet is out of date and exposes its token to the pages you save. Revoke that token and copy a new bookmarklet from Settings, under Browser Integration.");
     return;
   }
 
-  let handled = false;
-  let replyOrigin = "*";
-
-  function postToOpener(message, targetOrigin = "*") {
-    try {
-      openerWindow.postMessage({ ...message, nonce }, targetOrigin);
-    } catch {
-      // The opener may have navigated away or closed while the capture ran.
-    }
+  let page = null;
+  try {
+    page = JSON.parse(decodeURIComponent(fragment));
+  } catch {
+    // Handled below.
+  }
+  if (!page || typeof page.url !== "string") {
+    say("Nothing to save. Click the Grimoire bookmarklet on the page again.");
+    return;
   }
 
-  window.addEventListener("message", (event) => {
-    if (handled || event.source !== openerWindow) return;
+  const title = typeof page.title === "string" ? page.title : "";
+  const selectedText = typeof page.selected_text === "string" ? page.selected_text : "";
+  document.getElementById("grimoire-capture-title").textContent = title;
+  document.getElementById("grimoire-capture-url").textContent = page.url;
+  document.getElementById("grimoire-capture-selection").textContent = selectedText;
+  form.hidden = false;
+  say("");
 
-    const request = event.data;
-    if (
-      !request ||
-      request.type !== "grimoire-bookmarklet-request" ||
-      request.nonce !== nonce ||
-      typeof request.token !== "string" ||
-      !request.payload ||
-      typeof request.payload.url !== "string"
-    ) {
-      return;
-    }
+  // A short delay stops a double-click that began on the page from saving.
+  window.setTimeout(() => { button.disabled = false; }, 500);
 
-    handled = true;
-    replyOrigin = event.origin && event.origin !== "null" ? event.origin : "*";
-    if (status) status.textContent = "Saving to Grimoire...";
-
-    void (async () => {
-      try {
-        const response = await fetch("/capture", {
-          method: "POST",
-          headers: {
-            Authorization: "Bearer " + request.token,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(request.payload),
-          credentials: "same-origin",
-        });
-
-        let body = null;
-        try {
-          body = await response.json();
-        } catch {
-          // The result message still includes the HTTP status when the body is unavailable.
-        }
-
-        const bodyRecord = body && typeof body === "object" ? body : null;
-        const data =
-          bodyRecord && "data" in bodyRecord && bodyRecord.data && typeof bodyRecord.data === "object"
-            ? bodyRecord.data
-            : null;
-        const detail = bodyRecord && typeof bodyRecord.detail === "string" ? bodyRecord.detail : null;
-        const created = data && typeof data.created === "boolean" ? data.created : null;
-
-        postToOpener(
-          {
-            type: "grimoire-bookmarklet-result",
-            ok: response.ok,
-            status: response.status,
-            created,
-            detail,
-          },
-          replyOrigin
-        );
-        if (status) status.textContent = response.ok ? "Capture complete." : "Capture failed.";
-      } catch {
-        postToOpener(
-          {
-            type: "grimoire-bookmarklet-result",
-            ok: false,
-            status: 0,
-            created: null,
-            detail: "The Grimoire daemon could not be reached.",
-          },
-          replyOrigin
-        );
-        if (status) status.textContent = "The Grimoire daemon could not be reached.";
-      } finally {
-        window.setTimeout(() => window.close(), 60);
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    say("Saving to Grimoire...");
+    try {
+      const response = await fetch("/capture/bookmarklet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: page.url,
+          title,
+          source: { client: "bookmarklet", selected_text: selectedText || null },
+        }),
+      });
+      const body = await response.json().catch(() => null);
+      if (response.ok) {
+        say(body && body.data && body.data.created === false ? "Already saved." : "Saved!");
+        form.hidden = true;
+        window.setTimeout(() => window.close(), 1200);
+        return;
       }
-    })();
+      say(body && typeof body.detail === "string" ? body.detail : "Grimoire could not save this page.");
+    } catch {
+      say("The Grimoire daemon could not be reached.");
+    }
+    button.disabled = false;
   });
-
-  postToOpener({ type: "grimoire-bookmarklet-ready" });
 })();\n`;
 
 function bookmarkletBridgePage(): string {
   return htmlPage(
     "Grimoire Capture",
-    '<p id="grimoire-capture-status">Waiting for the bookmarklet...</p><script src="/capture/bookmarklet.js" defer></script>'
+    '<div id="grimoire-capture-form" hidden style="overflow-wrap:anywhere">' +
+      '<p id="grimoire-capture-title" style="font-weight:600"></p>' +
+      '<p id="grimoire-capture-url"></p>' +
+      '<p id="grimoire-capture-selection" style="max-height:6em;overflow:auto;color:#666"></p>' +
+      '<button id="grimoire-capture-save" type="button" disabled style="font:inherit;padding:.5em 2em">Save</button>' +
+      '</div>' +
+      '<p id="grimoire-capture-status" role="status"></p><script src="/capture/bookmarklet.js" defer></script>'
   );
 }
 
@@ -453,8 +428,7 @@ export function createCaptureRoute(deps: CaptureDeps): Hono {
   const categoryRepo = new CategoryRepository(deps.db);
   const captureRepo = new CaptureRepository(deps.db);
 
-  // POST /capture — protected local integration one-click bookmark capture
-  router.post("/capture", requireIntegrationToken(deps.db), async (c) => {
+  const capture = async (c: Context) => {
     let body: unknown;
     try {
       body = await c.req.json();
@@ -552,7 +526,14 @@ export function createCaptureRoute(deps: CaptureDeps): Hono {
         return _exhaustive;
       }
     }
-  });
+  };
+
+  // POST /capture — protected local integration one-click bookmark capture
+  router.post("/capture", requireIntegrationToken(deps.db), capture);
+
+  // POST /capture/bookmarklet — the bridge window's Save button. First-party
+  // only: the daemon's origin check rejects other pages, so no token is needed.
+  router.post("/capture/bookmarklet", capture);
 
   // GET /capture/bookmarklet.js — same-origin script used by the top-level bridge
   router.get("/capture/bookmarklet.js", (c) => {
@@ -563,7 +544,7 @@ export function createCaptureRoute(deps: CaptureDeps): Hono {
   });
 
   // GET /capture/bookmarklet — top-level bridge opened by the bookmarklet.
-  // It never mutates state and receives the token only through postMessage.
+  // It never mutates state; saving needs a click in this window.
   router.get("/capture/bookmarklet", (c) => {
     return c.html(bookmarkletBridgePage(), 200, { "Cache-Control": "no-store" });
   });
