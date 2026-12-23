@@ -96,7 +96,7 @@ over the environment until you change them in Settings or delete the keys from
 | `LLM_API_KEY` | Seeds OpenAI LLM execution and makes the default AI provider `openai`. |
 | `LLM_BASE_URL` | Optional OpenAI-compatible LLM endpoint override. |
 | `LLM_MODEL` | Default OpenAI LLM model. |
-| `EMBEDDING_API_KEY` | Embedding API key, used when no embedding key is saved in Settings. Required for an embedding endpoint other than `api.openai.com`; there `LLM_API_KEY` is never used. |
+| `EMBEDDING_API_KEY` | Embedding API key, used when no embedding key is saved in Settings. Required when the embedding endpoint is neither `api.openai.com` nor the `LLM_BASE_URL` address; `LLM_API_KEY` is never sent there. |
 | `EMBEDDING_BASE_URL` | Optional OpenAI-compatible embedding endpoint override. |
 | `EMBEDDING_MODEL` | Default embedding model. |
 
@@ -111,7 +111,8 @@ remote LLM with local embeddings:
 - **OpenAI** embeddings use the key saved under *Embedding Provider*. If it is
   empty and the endpoint is `api.openai.com`, they use the saved OpenAI LLM
   key, then `EMBEDDING_API_KEY`, then `LLM_API_KEY`. For any other endpoint
-  they use only `EMBEDDING_API_KEY`.
+  they use `EMBEDDING_API_KEY`, then `LLM_API_KEY` only if the endpoint is the
+  same address as `LLM_BASE_URL`.
 - **Ollama** embeddings use their own base URL; if empty, the Ollama LLM URL.
 - **OpenAI compatible** embeddings have their own base URL, key and model.
 

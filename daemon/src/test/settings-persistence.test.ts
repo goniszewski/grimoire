@@ -89,9 +89,9 @@ describe("SettingsManager persistence", () => {
 });
 
 describe("embedding API key resolution", () => {
-  type MutableConfig = { EMBEDDING_API_KEY: string; EMBEDDING_BASE_URL: string; LLM_API_KEY: string };
+  type MutableConfig = { EMBEDDING_API_KEY: string; EMBEDDING_BASE_URL: string; LLM_API_KEY: string; LLM_BASE_URL: string };
   const mutable = Config as unknown as MutableConfig;
-  const original = { ...{ EMBEDDING_API_KEY: mutable.EMBEDDING_API_KEY, EMBEDDING_BASE_URL: mutable.EMBEDDING_BASE_URL, LLM_API_KEY: mutable.LLM_API_KEY } };
+  const original = { ...{ EMBEDDING_API_KEY: mutable.EMBEDDING_API_KEY, EMBEDDING_BASE_URL: mutable.EMBEDDING_BASE_URL, LLM_API_KEY: mutable.LLM_API_KEY, LLM_BASE_URL: mutable.LLM_BASE_URL } };
 
   afterEach(() => {
     Object.assign(mutable, original);
@@ -112,6 +112,28 @@ describe("embedding API key resolution", () => {
     const resolved = resolveRuntimeSettings(settingsWithSavedOpenAiKey());
     expect(resolved.embeddingConfig?.baseUrl).toBe("https://proxy.invalid/v1");
     expect(resolved.embeddingConfig?.apiKey).toBe("proxy-key");
+  });
+
+  it("uses LLM_API_KEY when the embedding endpoint is the LLM endpoint", () => {
+    mutable.LLM_BASE_URL = "https://proxy.invalid/v1/";
+    mutable.EMBEDDING_BASE_URL = "https://proxy.invalid/v1";
+    mutable.EMBEDDING_API_KEY = "";
+    mutable.LLM_API_KEY = "llm-env-key";
+    const resolved = resolveRuntimeSettings(settingsWithSavedOpenAiKey());
+    expect(resolved.embeddingConfig?.apiKey).toBe("llm-env-key");
+  });
+
+  it.each([
+    "https://other.invalid/v1",
+    "https://proxy.invalid/other/v1",
+    "https://proxy.invalid:8443/v1",
+    "http://proxy.invalid/v1",
+  ])("does not send LLM_API_KEY to %s", (embeddingBaseUrl) => {
+    mutable.LLM_BASE_URL = "https://proxy.invalid/v1";
+    mutable.EMBEDDING_BASE_URL = embeddingBaseUrl;
+    mutable.EMBEDDING_API_KEY = "";
+    mutable.LLM_API_KEY = "llm-env-key";
+    expect(resolveRuntimeSettings(settingsWithSavedOpenAiKey()).embeddingConfig).toBeNull();
   });
 
   it("prefers the saved OpenAI key for the default OpenAI endpoint", () => {
