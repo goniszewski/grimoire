@@ -117,17 +117,19 @@ export async function completeWithRetries(
         signal,
       });
 
+      // An error reply is drained and never relayed: a hostile or compromised
+      // endpoint could echo the Authorization header.
+
       // Rate-limit / server error → retryable
       if (res.status === 429 || res.status >= 500) {
-        const text = await abortable(signal, res.text()).catch(() => "");
-        lastErr = new LlmError(`HTTP ${res.status}: ${text.slice(0, 200)}`, true);
+        await abortable(signal, res.text()).catch(() => "");
+        lastErr = new LlmError(`HTTP ${res.status}`, true);
         log.warn(`${label} request failed (retryable)`, { attempt, status: res.status, model });
         if (attempt < maxAttempts) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
         continue;
       }
 
-      // Auth / bad request → not retryable. The response body is never relayed:
-      // a hostile or compromised endpoint could echo the Authorization header.
+      // Auth / bad request → not retryable
       if (!res.ok) {
         await abortable(signal, res.text()).catch(() => "");
         throw new LlmError(`HTTP ${res.status}`, false);
