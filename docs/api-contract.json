@@ -3655,6 +3655,7 @@
             "deepseek",
             "cheaperinference",
             "requesty",
+            "opper",
             "litellm",
             "none"
           ]
@@ -3811,6 +3812,7 @@
                 "deepseek",
                 "cheaperinference",
                 "requesty",
+                "opper",
                 "litellm",
                 "none"
               ]
@@ -3830,6 +3832,7 @@
                   "deepseek",
                   "cheaperinference",
                   "requesty",
+                  "opper",
                   "litellm"
                 ]
               }
@@ -4015,6 +4018,30 @@
               ],
               "additionalProperties": false
             },
+            "opper": {
+              "type": "object",
+              "properties": {
+                "api_key": {
+                  "type": "string",
+                  "description": "Redacted Opper API key. Empty string means unset"
+                },
+                "base_url": {
+                  "type": "string",
+                  "description": "Opper OpenAI-compatible base URL",
+                  "format": "uri"
+                },
+                "model": {
+                  "type": "string",
+                  "description": "Opper chat model"
+                }
+              },
+              "required": [
+                "api_key",
+                "base_url",
+                "model"
+              ],
+              "additionalProperties": false
+            },
             "litellm": {
               "type": "object",
               "properties": {
@@ -4128,6 +4155,7 @@
             "deepseek",
             "cheaperinference",
             "requesty",
+            "opper",
             "litellm",
             "embeddings"
           ],
@@ -4271,6 +4299,7 @@
                 "deepseek",
                 "cheaperinference",
                 "requesty",
+                "opper",
                 "litellm",
                 "none"
               ]
@@ -4290,6 +4319,7 @@
                   "deepseek",
                   "cheaperinference",
                   "requesty",
+                  "opper",
                   "litellm"
                 ]
               }
@@ -4440,6 +4470,26 @@
                 "model": {
                   "type": "string",
                   "description": "Requesty chat model"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "opper": {
+              "type": "object",
+              "properties": {
+                "api_key": {
+                  "type": "string",
+                  "description": "Opper API key, empty string clears it"
+                },
+                "base_url": {
+                  "type": "string",
+                  "description": "Opper OpenAI-compatible base URL",
+                  "format": "uri"
+                },
+                "model": {
+                  "type": "string",
+                  "description": "Opper chat model"
                 }
               },
               "required": [],
@@ -9336,6 +9386,7 @@
                 "deepseek",
                 "cheaperinference",
                 "requesty",
+                "opper",
                 "litellm"
               ]
             }
