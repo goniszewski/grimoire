@@ -11,6 +11,7 @@ import { normalizeHttpsBaseUrl } from "../lib/base-url.js";
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
+const TRUSTEDROUTER_BASE_URL = "https://api.trustedrouter.com/v1";
 
 /** The saved LiteLLM proxy URL (validated as http/https on save), or the default local proxy. */
 function normalizeLiteLLMBaseUrl(raw: string): string {
@@ -168,10 +169,12 @@ export function createSettingsRoute(): Hono {
 
   /**
    * GET /settings/ai-models?provider=openrouter&free=true
+   * GET /settings/ai-models?provider=trustedrouter
    * GET /settings/ai-models?provider=litellm
    * Lists models available from the configured provider. The OpenRouter
-   * catalog is public, so no API key is required. A LiteLLM proxy is asked
-   * for its chat models with the saved virtual key, when one is set.
+   * and TrustedRouter catalogs are public, so no API key is required. A LiteLLM
+   * proxy is asked for its chat models with the saved virtual key, when one is
+   * set.
    *
    * The endpoint triggers outbound requests on behalf of the browser, so it
    * requires the X-LittleImp-Frontend header that the app always sends. Foreign
@@ -183,7 +186,7 @@ export function createSettingsRoute(): Hono {
       return problem(c, 403, "Forbidden", "This endpoint requires the X-LittleImp-Frontend header");
     }
     const provider = c.req.query("provider");
-    if (provider !== "openrouter" && provider !== "litellm") {
+    if (provider !== "openrouter" && provider !== "trustedrouter" && provider !== "litellm") {
       return problem(c, 400, "Unsupported Provider",
         `Model catalog is not available for provider '${provider}'`);
     }
@@ -206,13 +209,15 @@ export function createSettingsRoute(): Hono {
       }
       let baseUrl: string;
       try {
-        baseUrl = normalizeHttpsBaseUrl(settings.ai.openrouter.base_url, OPENROUTER_BASE_URL);
+        baseUrl = provider === "trustedrouter"
+          ? normalizeHttpsBaseUrl(settings.ai.trustedrouter.base_url, TRUSTEDROUTER_BASE_URL)
+          : normalizeHttpsBaseUrl(settings.ai.openrouter.base_url, OPENROUTER_BASE_URL);
       } catch (err) {
         return problem(c, 422, "Invalid Base URL",
-          err instanceof Error ? err.message : "Configured OpenRouter base URL is invalid");
+          err instanceof Error ? err.message : `Configured ${provider === "trustedrouter" ? "TrustedRouter" : "OpenRouter"} base URL is invalid`);
       }
       const result = await listProviderModels({
-        provider: "openrouter",
+        provider,
         free,
         baseUrl,
       });

@@ -993,6 +993,20 @@ describe("settings-driven AI runtime configuration", () => {
         expectedOpenRouterTitle: null,
       },
       {
+        provider: "trustedrouter",
+        patch: {
+          trustedrouter: {
+            api_key: "trustedrouter-key",
+            base_url: "https://api.trustedrouter.com/v1",
+            model: "openai/gpt-4o-mini",
+          },
+        },
+        expectedUrl: "https://api.trustedrouter.com/v1/chat/completions",
+        expectedAuth: "Bearer trustedrouter-key",
+        expectedModel: "openai/gpt-4o-mini",
+        expectedOpenRouterTitle: null,
+      },
+      {
         provider: "litellm",
         patch: {
           litellm: {

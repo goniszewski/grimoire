@@ -64,6 +64,18 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
     [openRouterModelsQuery.data]
   );
 
+  // ─── TrustedRouter model catalog ───────────────────────────────────────────
+  const trustedRouterModelsQuery = useQuery({
+    queryKey: settingsKeys.trustedRouterModels,
+    queryFn: () => fetchAiModels("trustedrouter", false),
+    enabled: ai.provider === "trustedrouter" || ai.fallbacks.includes("trustedrouter"),
+    staleTime: 5 * 60_000,
+  });
+  const trustedRouterModelItems = useMemo(
+    () => catalogModelItems(trustedRouterModelsQuery.data),
+    [trustedRouterModelsQuery.data]
+  );
+
   // ─── LiteLLM proxy model catalog ───────────────────────────────────────────
   // Lists the chat models the saved proxy serves (fetched with its saved key).
   const liteLLMModelsQuery = useQuery({
@@ -98,6 +110,7 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
         deepseek: secretProviderPatch(ai.deepseek),
         cheaperinference: secretProviderPatch(ai.cheaperinference),
         requesty: secretProviderPatch(ai.requesty),
+        trustedrouter: secretProviderPatch(ai.trustedrouter),
         litellm: secretProviderPatch(ai.litellm),
         embeddings: {
           provider: embeddings.provider,
@@ -527,6 +540,22 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
                 {p === "deepseek" && renderApiKeyProviderFields("deepseek")}
                 {p === "cheaperinference" && renderApiKeyProviderFields("cheaperinference")}
                 {p === "requesty" && renderApiKeyProviderFields("requesty")}
+                {p === "trustedrouter" && (
+                  <>
+                    {renderApiKeyFields("trustedrouter")}
+                    <div className="space-y-1.5">
+                      <Label className="text-xs">Model</Label>
+                      {renderCatalogModelField({
+                        value: ai.trustedrouter.model,
+                        onValueChange: (model) => updateAiApiKeyProvider("trustedrouter", { model }),
+                        items: trustedRouterModelItems,
+                        query: trustedRouterModelsQuery,
+                        searchPlaceholder: "Search TrustedRouter models…",
+                        ariaLabel: "TrustedRouter model",
+                      })}
+                    </div>
+                  </>
+                )}
                 {p === "litellm" && (
                   <>
                     {renderApiKeyFields("litellm")}
@@ -577,6 +606,7 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
                       <SelectItem value="deepseek">DeepSeek</SelectItem>
                       <SelectItem value="cheaperinference">Cheaper Inference</SelectItem>
                       <SelectItem value="requesty">Requesty</SelectItem>
+                      <SelectItem value="trustedrouter">TrustedRouter</SelectItem>
                       <SelectItem value="litellm">LiteLLM</SelectItem>
                       <SelectItem value="none">None</SelectItem>
                     </SelectContent>

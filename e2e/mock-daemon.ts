@@ -623,7 +623,7 @@ export async function installMockDaemon(
     }
     if (pathname === "/settings/test-ai") {
       const provider = url.searchParams.get("provider");
-      const testable = ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm"];
+      const testable = ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "trustedrouter", "litellm"];
       if (provider !== null && !testable.includes(provider)) {
         return fulfillJson(route, { ok: false, error: `Unknown provider '${provider}'` });
       }

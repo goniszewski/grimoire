@@ -4,5 +4,6 @@ export const settingsKeys = {
   all: ["settings"] as const,
   diagnostics: ["settings", "diagnostics"] as const,
   aiModels: (free: boolean) => ["settings", "ai-models", "openrouter", free] as const,
+  trustedRouterModels: ["settings", "ai-models", "trustedrouter"] as const,
   liteLLMModels: ["settings", "ai-models", "litellm"] as const,
 } as const;

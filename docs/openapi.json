@@ -3005,6 +3005,7 @@
                 "deepseek",
                 "cheaperinference",
                 "requesty",
+                "trustedrouter",
                 "litellm"
               ]
             }
@@ -3052,8 +3053,8 @@
         "tags": [
           "Settings"
         ],
-        "summary": "List models available from an AI provider catalog (OpenRouter or a LiteLLM proxy).",
-        "description": "The OpenRouter catalog endpoint is public and needs no API key. Pass free=true to list only models with zero prompt and completion pricing. For provider=litellm the configured LiteLLM proxy is asked for its chat models (/model/info, falling back to /v1/models) with the saved virtual key, and free is ignored. The endpoint triggers outbound requests on behalf of the browser, so it requires the X-LittleImp-Frontend header that the app always sends; foreign web pages cannot set custom headers and are therefore blocked.",
+        "summary": "List models available from an AI provider catalog (OpenRouter, TrustedRouter, or a LiteLLM proxy).",
+        "description": "The OpenRouter and TrustedRouter catalog endpoints are public and need no API key; TrustedRouter lists its chat models only. Pass free=true to list only models with zero prompt and completion pricing. For provider=litellm the configured LiteLLM proxy is asked for its chat models (/model/info, falling back to /v1/models) with the saved virtual key, and free is ignored. The endpoint triggers outbound requests on behalf of the browser, so it requires the X-LittleImp-Frontend header that the app always sends; foreign web pages cannot set custom headers and are therefore blocked.",
         "operationId": "getSettingsAiModels",
         "parameters": [
           {
@@ -3066,6 +3067,7 @@
               "description": "Provider to list models for",
               "enum": [
                 "openrouter",
+                "trustedrouter",
                 "litellm"
               ]
             }
@@ -3117,7 +3119,7 @@
             }
           },
           "422": {
-            "description": "Configured OpenRouter base URL is invalid",
+            "description": "Configured OpenRouter or TrustedRouter base URL is invalid",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8621,6 +8623,7 @@
               "deepseek",
               "cheaperinference",
               "requesty",
+              "trustedrouter",
               "litellm",
               "none"
             ]
@@ -8777,6 +8780,7 @@
                   "deepseek",
                   "cheaperinference",
                   "requesty",
+                  "trustedrouter",
                   "litellm",
                   "none"
                 ]
@@ -8796,6 +8800,7 @@
                     "deepseek",
                     "cheaperinference",
                     "requesty",
+                    "trustedrouter",
                     "litellm"
                   ]
                 }
@@ -8981,6 +8986,30 @@
                 ],
                 "additionalProperties": false
               },
+              "trustedrouter": {
+                "type": "object",
+                "properties": {
+                  "api_key": {
+                    "type": "string",
+                    "description": "Redacted TrustedRouter API key. Empty string means unset"
+                  },
+                  "base_url": {
+                    "type": "string",
+                    "description": "TrustedRouter OpenAI-compatible base URL",
+                    "format": "uri"
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "TrustedRouter chat model"
+                  }
+                },
+                "required": [
+                  "api_key",
+                  "base_url",
+                  "model"
+                ],
+                "additionalProperties": false
+              },
               "litellm": {
                 "type": "object",
                 "properties": {
@@ -9094,6 +9123,7 @@
               "deepseek",
               "cheaperinference",
               "requesty",
+              "trustedrouter",
               "litellm",
               "embeddings"
             ],
@@ -9237,6 +9267,7 @@
                   "deepseek",
                   "cheaperinference",
                   "requesty",
+                  "trustedrouter",
                   "litellm",
                   "none"
                 ]
@@ -9256,6 +9287,7 @@
                     "deepseek",
                     "cheaperinference",
                     "requesty",
+                    "trustedrouter",
                     "litellm"
                   ]
                 }
@@ -9399,6 +9431,25 @@
                   "model": {
                     "type": "string",
                     "description": "Requesty chat model"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "trustedrouter": {
+                "type": "object",
+                "properties": {
+                  "api_key": {
+                    "type": "string",
+                    "description": "TrustedRouter API key, empty string clears it"
+                  },
+                  "base_url": {
+                    "type": "string",
+                    "description": "TrustedRouter OpenAI-compatible base URL",
+                    "format": "uri"
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "TrustedRouter chat model"
                   }
                 },
                 "additionalProperties": false
@@ -9664,6 +9715,7 @@
             "description": "Provider the catalog was fetched from",
             "enum": [
               "openrouter",
+              "trustedrouter",
               "litellm"
             ]
           },

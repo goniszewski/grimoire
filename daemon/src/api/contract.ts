@@ -1088,7 +1088,7 @@ const schemas = {
     {
       enabled: booleanSchema("Whether this runtime feature is usable"),
       provider: stringSchema("Resolved provider", {
-        enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm", "none"],
+        enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "trustedrouter", "litellm", "none"],
       }),
       model: nullable(stringSchema("Resolved model")),
       base_url: nullable(stringSchema("Resolved base URL", { format: "uri" })),
@@ -1139,10 +1139,10 @@ const schemas = {
       ai: objectSchema(
         {
           provider: stringSchema("LLM provider", {
-            enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm", "none"],
+            enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "trustedrouter", "litellm", "none"],
           }),
       fallbacks: arrayOf(
-        stringSchema("Fallback LLM provider", { enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm"] }),
+        stringSchema("Fallback LLM provider", { enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "trustedrouter", "litellm"] }),
         "Ordered fallback LLM providers tried when the primary fails. Each uses its own saved settings"
       ),
           openai: objectSchema(
@@ -1207,6 +1207,14 @@ const schemas = {
             },
             ["api_key", "base_url", "model"]
           ),
+          trustedrouter: objectSchema(
+            {
+              api_key: stringSchema("Redacted TrustedRouter API key. Empty string means unset"),
+              base_url: stringSchema("TrustedRouter OpenAI-compatible base URL", { format: "uri" }),
+              model: stringSchema("TrustedRouter chat model"),
+            },
+            ["api_key", "base_url", "model"]
+          ),
           litellm: objectSchema(
             {
               api_key: stringSchema("Redacted LiteLLM proxy virtual key. Empty string means unset"),
@@ -1259,6 +1267,7 @@ const schemas = {
           "deepseek",
           "cheaperinference",
           "requesty",
+          "trustedrouter",
           "litellm",
           "embeddings",
         ]
@@ -1307,10 +1316,10 @@ const schemas = {
   SettingsPatch: objectSchema({
     ai: objectSchema({
       provider: stringSchema("LLM provider", {
-        enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm", "none"],
+        enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "trustedrouter", "litellm", "none"],
       }),
       fallbacks: arrayOf(
-        stringSchema("Fallback LLM provider", { enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm"] }),
+        stringSchema("Fallback LLM provider", { enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "trustedrouter", "litellm"] }),
         "Ordered fallback LLM providers; empty array disables fallback"
       ),
       openai: objectSchema({
@@ -1350,6 +1359,11 @@ const schemas = {
         api_key: stringSchema("Requesty API key, empty string clears it"),
         base_url: stringSchema("Requesty OpenAI-compatible base URL", { format: "uri" }),
         model: stringSchema("Requesty chat model"),
+      }),
+      trustedrouter: objectSchema({
+        api_key: stringSchema("TrustedRouter API key, empty string clears it"),
+        base_url: stringSchema("TrustedRouter OpenAI-compatible base URL", { format: "uri" }),
+        model: stringSchema("TrustedRouter chat model"),
       }),
       litellm: objectSchema({
         api_key: stringSchema("LiteLLM proxy virtual key, empty string clears it"),
@@ -1422,7 +1436,7 @@ const schemas = {
   ),
   AiModelCatalog: objectSchema(
     {
-      provider: stringSchema("Provider the catalog was fetched from", { enum: ["openrouter", "litellm"] }),
+      provider: stringSchema("Provider the catalog was fetched from", { enum: ["openrouter", "trustedrouter", "litellm"] }),
       free: booleanSchema("Whether only free models were requested"),
       fetched_at: stringSchema("Catalog fetch timestamp", { format: "date-time" }),
       models: arrayOf(ref("AiModel"), "Available models"),
@@ -3216,7 +3230,7 @@ export const apiContract = {
       request: {
         query: objectSchema({
           provider: stringSchema("Provider to test using its saved settings", {
-            enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm"],
+            enum: ["openai", "ollama", "anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "trustedrouter", "litellm"],
           }),
         }),
       },
@@ -3233,12 +3247,12 @@ export const apiContract = {
       method: "GET",
       path: "/settings/ai-models",
       tag: "Settings",
-      summary: "List models available from an AI provider catalog (OpenRouter or a LiteLLM proxy).",
+      summary: "List models available from an AI provider catalog (OpenRouter, TrustedRouter, or a LiteLLM proxy).",
       description:
-        "The OpenRouter catalog endpoint is public and needs no API key. Pass free=true to list only models with zero prompt and completion pricing. For provider=litellm the configured LiteLLM proxy is asked for its chat models (/model/info, falling back to /v1/models) with the saved virtual key, and free is ignored. The endpoint triggers outbound requests on behalf of the browser, so it requires the X-LittleImp-Frontend header that the app always sends; foreign web pages cannot set custom headers and are therefore blocked.",
+        "The OpenRouter and TrustedRouter catalog endpoints are public and need no API key; TrustedRouter lists its chat models only. Pass free=true to list only models with zero prompt and completion pricing. For provider=litellm the configured LiteLLM proxy is asked for its chat models (/model/info, falling back to /v1/models) with the saved virtual key, and free is ignored. The endpoint triggers outbound requests on behalf of the browser, so it requires the X-LittleImp-Frontend header that the app always sends; foreign web pages cannot set custom headers and are therefore blocked.",
       request: {
         query: objectSchema({
-          provider: stringSchema("Provider to list models for", { enum: ["openrouter", "litellm"] }),
+          provider: stringSchema("Provider to list models for", { enum: ["openrouter", "trustedrouter", "litellm"] }),
           free: stringSchema("When true, only free models are returned", { enum: ["true", "false"] }),
         }),
       },
@@ -3246,7 +3260,7 @@ export const apiContract = {
         "200": jsonResponse("AI model catalog", ref("AiModelCatalogResponse")),
         "400": problemResponse("Unsupported provider"),
         "403": problemResponse("Missing X-LittleImp-Frontend header"),
-        "422": problemResponse("Configured OpenRouter base URL is invalid"),
+        "422": problemResponse("Configured OpenRouter or TrustedRouter base URL is invalid"),
         "502": problemResponse("Provider model catalog could not be fetched"),
       },
       examples: [

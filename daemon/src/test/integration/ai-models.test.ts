@@ -393,6 +393,78 @@ describe("GET /settings/ai-models", () => {
     expect(urls).toEqual(["https://or.example.test/v1/models"]);
   });
 
+  it("lists the chat models from TrustedRouter's public catalog without a key", async () => {
+    settingsManager.write({
+      ai: {
+        trustedrouter: {
+          api_key: "trustedrouter-key",
+          base_url: "https://api.trustedrouter.com/v1",
+          model: "openai/gpt-4o-mini",
+        },
+      },
+    } as Parameters<typeof settingsManager.write>[0]);
+    const requests: Array<{ url: string; authorization: string | null }> = [];
+    globalThis.fetch = (async (input, init) => {
+      requests.push({
+        url: requestUrl(input),
+        authorization: init?.headers ? new Headers(init.headers).get("authorization") : null,
+      });
+      // Trimmed from the live catalog.
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: "anthropic/claude-sonnet-5.5",
+              name: "Anthropic: Claude Sonnet 5.5",
+              context_length: 1000000,
+              pricing: { prompt: "0.00000211", completion: "0.00001055" },
+              trustedrouter: { supports_chat: true },
+            },
+            {
+              id: "deepseek/deepseek-v4-flash",
+              name: "DeepSeek: DeepSeek V4 Flash 0423",
+              context_length: 1048576,
+              pricing: { prompt: "0.00000009495", completion: "0.0000001899" },
+              trustedrouter: { supports_chat: true },
+            },
+            {
+              id: "qwen/qwen3-embedding-8b",
+              name: "Qwen3 Embedding 8B",
+              context_length: 32768,
+              pricing: { prompt: "0.00000001055", completion: "0" },
+              trustedrouter: { supports_chat: false },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }) as typeof fetch;
+
+    const res = await catalogRequest("/settings/ai-models?provider=trustedrouter&free=false");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: { provider: string; free: boolean; models: unknown[] } };
+    expect(requests).toEqual([{ url: "https://api.trustedrouter.com/v1/models", authorization: null }]);
+    expect(body.data.provider).toBe("trustedrouter");
+    expect(body.data.free).toBe(false);
+    // The embedding model is left out.
+    expect(body.data.models).toEqual([
+      {
+        id: "anthropic/claude-sonnet-5.5",
+        name: "Anthropic: Claude Sonnet 5.5",
+        context_length: 1000000,
+        prompt_price: "0.00000211",
+        completion_price: "0.00001055",
+      },
+      {
+        id: "deepseek/deepseek-v4-flash",
+        name: "DeepSeek: DeepSeek V4 Flash 0423",
+        context_length: 1048576,
+        prompt_price: "0.00000009495",
+        completion_price: "0.0000001899",
+      },
+    ]);
+  });
+
   describe("provider=litellm", () => {
     function liteLLMModelInfoBody(): Record<string, unknown> {
       return {
