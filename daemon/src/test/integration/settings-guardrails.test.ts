@@ -66,7 +66,7 @@ describe("settings guardrails", () => {
         litellm: { api_key: "k", base_url: "http://litellm.example:4000", model: "gpt-4o-mini" },
       },
     });
-    for (const provider of ["litellm", "requesty", "cheaperinference"] as const) {
+    for (const provider of ["litellm", "requesty", "trustedrouter", "cheaperinference"] as const) {
       const res = await app.request(`/settings/test-ai?provider=${provider}`, { method: "POST" });
       const body = (await res.json()) as { ok: boolean; error?: string };
       // Configured providers are tested (mocked fetch succeeds); the point is

@@ -6,11 +6,12 @@ import { fetchFollowingSafeRedirects } from "../lib/safe-fetch.js";
 /**
  * Model catalog fetching for AI providers.
  * Supports OpenRouter, whose catalog endpoint is public (no API key required)
- * and supports a free-model filter, and a LiteLLM proxy, whose /model/info
- * lists the models it serves (with its optional virtual key).
+ * and supports a free-model filter, TrustedRouter, whose public catalog has the
+ * same shape, and a LiteLLM proxy, whose /model/info lists the models it serves
+ * (with its optional virtual key).
  */
 
-export type ModelCatalogProvider = "openrouter" | "litellm";
+export type ModelCatalogProvider = "openrouter" | "trustedrouter" | "litellm";
 
 export interface AiModelInfo {
   id: string;
@@ -30,6 +31,7 @@ export interface ModelCatalogResult {
 export class UnsupportedModelProviderError extends Error {}
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
+const TRUSTEDROUTER_BASE_URL = "https://api.trustedrouter.com/v1";
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_CATALOG_BYTES = 10 * 1024 * 1024;
 const MAX_RELAYED_MODELS = 10_000;
@@ -50,6 +52,15 @@ function asNullableInt(value: unknown): number | null {
 function isFreeModel(raw: Record<string, unknown>): boolean {
   const pricing = (raw.pricing ?? {}) as Record<string, unknown>;
   return pricing.prompt === "0" && pricing.completion === "0";
+}
+
+/**
+ * TrustedRouter's catalog also lists embedding, image, audio and other models,
+ * marked `supports_chat: false`. They are left out of the chat model picker.
+ */
+function isTrustedRouterChatModel(raw: Record<string, unknown>): boolean {
+  const details = (raw.trustedrouter ?? {}) as Record<string, unknown>;
+  return details.supports_chat !== false;
 }
 
 function mapOpenRouterModel(raw: Record<string, unknown>): AiModelInfo | null {
@@ -223,8 +234,13 @@ async function fetchLiteLLMModels(baseUrl: string, apiKey: string): Promise<AiMo
   return models;
 }
 
-async function fetchOpenRouterModels(baseUrl: string, free: boolean): Promise<AiModelInfo[]> {
-  const normalized = normalizeHttpsBaseUrl(baseUrl, OPENROUTER_BASE_URL);
+/** Fetches a public catalog in OpenRouter's shape, keeping the models `include` accepts. */
+async function fetchPublicModels(
+  baseUrl: string,
+  defaultBaseUrl: string,
+  include: (raw: Record<string, unknown>) => boolean
+): Promise<AiModelInfo[]> {
+  const normalized = normalizeHttpsBaseUrl(baseUrl, defaultBaseUrl);
   // Pre-flight SSRF guard: never fetch the catalog from private/loopback hosts.
   const hostname = new URL(normalized).hostname;
   if (isPrivateHost(hostname)) {
@@ -241,7 +257,7 @@ async function fetchOpenRouterModels(baseUrl: string, free: boolean): Promise<Ai
   for (const raw of rawModels) {
     if (typeof raw !== "object" || raw === null) continue;
     const record = raw as Record<string, unknown>;
-    if (free && !isFreeModel(record)) continue;
+    if (!include(record)) continue;
     const model = mapOpenRouterModel(record);
     if (model) models.push(model);
     if (models.length >= MAX_RELAYED_MODELS) {
@@ -265,6 +281,15 @@ export async function listProviderModels(opts: {
     // A proxy's models carry no free tier; free=true lists the same models.
     return { provider: "litellm", free: opts.free, fetched_at: new Date().toISOString(), models };
   }
+  if (opts.provider === "trustedrouter") {
+    const models = await fetchPublicModels(
+      opts.baseUrl ?? TRUSTEDROUTER_BASE_URL,
+      TRUSTEDROUTER_BASE_URL,
+      (raw) => isTrustedRouterChatModel(raw) && (!opts.free || isFreeModel(raw))
+    );
+    log.info("Fetched AI model catalog", { provider: "trustedrouter", free: opts.free, count: models.length });
+    return { provider: "trustedrouter", free: opts.free, fetched_at: new Date().toISOString(), models };
+  }
   if (opts.provider !== "openrouter") {
     throw new UnsupportedModelProviderError(
       `Model catalog is not available for provider '${opts.provider}'`
@@ -275,7 +300,11 @@ export async function listProviderModels(opts: {
     provider: "openrouter",
     free: opts.free,
     fetched_at: new Date().toISOString(),
-    models: await fetchOpenRouterModels(opts.baseUrl ?? OPENROUTER_BASE_URL, opts.free),
+    models: await fetchPublicModels(
+      opts.baseUrl ?? OPENROUTER_BASE_URL,
+      OPENROUTER_BASE_URL,
+      (raw) => !opts.free || isFreeModel(raw)
+    ),
   };
 
   log.info("Fetched AI model catalog", { provider: "openrouter", free: opts.free, count: result.models.length });

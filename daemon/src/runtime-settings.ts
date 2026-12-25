@@ -53,13 +53,14 @@ const KEYED_OPENAI_COMPATIBLE_BASE_URLS = {
   deepseek: "https://api.deepseek.com",
   cheaperinference: "https://api.cheaperinference.com/v1",
   requesty: "https://router.requesty.ai/v1",
+  trustedrouter: "https://api.trustedrouter.com/v1",
 } as const;
 type KeyedOpenAiCompatibleProvider = keyof typeof KEYED_OPENAI_COMPATIBLE_BASE_URLS;
 
 function isKeyedOpenAiCompatible(provider: string): provider is KeyedOpenAiCompatibleProvider {
   return provider in KEYED_OPENAI_COMPATIBLE_BASE_URLS;
 }
-const OPENROUTER_TITLE = "Grimoire";
+const APP_TITLE = "Grimoire";
 const REDACTED_SECRET = "***";
 const AI_PROVIDERS = new Set<AiProvider>([
   "openai",
@@ -70,6 +71,7 @@ const AI_PROVIDERS = new Set<AiProvider>([
   "deepseek",
   "cheaperinference",
   "requesty",
+  "trustedrouter",
   "litellm",
   "none",
 ]);
@@ -207,7 +209,7 @@ function resolveLlmConfig(
       baseUrl: normalizeBaseUrl(settings.ai.openrouter.base_url, OPENROUTER_BASE_URL),
       apiKey,
       model,
-      headers: { "X-OpenRouter-Title": OPENROUTER_TITLE },
+      headers: { "X-OpenRouter-Title": APP_TITLE },
     };
   }
 
@@ -252,6 +254,7 @@ function resolveLlmConfig(
       model,
       // DeepSeek thinks by default, which categorising a bookmark does not need.
       ...(provider === "deepseek" ? { extraBody: { thinking: { type: "disabled" } } } : {}),
+      ...(provider === "trustedrouter" ? { headers: { "X-Title": APP_TITLE } } : {}),
     };
   }
 

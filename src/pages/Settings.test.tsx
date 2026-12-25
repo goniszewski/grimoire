@@ -116,6 +116,11 @@ function settingsResponse(aiPatch: Record<string, unknown> = {}) {
       base_url: "https://router.requesty.ai/v1",
       model: "openai/gpt-4o-mini",
     },
+    trustedrouter: {
+      api_key: "",
+      base_url: "https://api.trustedrouter.com/v1",
+      model: "openai/gpt-4o-mini",
+    },
     litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
     embeddings: {
       provider: "openai" as const,
@@ -1232,6 +1237,38 @@ describe("Settings AI providers", () => {
 
     await waitFor(() => {
       expect(mockedFetchAiModels.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it("lists TrustedRouter's models and saves the picked one", async () => {
+    const updateSettings = api.updateSettings as unknown as ReturnType<typeof vi.fn>;
+    updateSettings.mockResolvedValue(settingsResponse());
+    mockedGetSettings.mockResolvedValue(settingsResponse({ provider: "trustedrouter" as const }));
+    mockedFetchAiModels.mockResolvedValue([
+      { id: "openai/gpt-4o-mini", name: "GPT-4o mini", context_length: 128000, prompt_price: null, completion_price: null },
+      { id: "deepseek/deepseek-v4-flash", name: "DeepSeek V4 Flash", context_length: 1048576, prompt_price: null, completion_price: null },
+    ]);
+
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    await waitFor(() => {
+      expect(mockedFetchAiModels).toHaveBeenCalledWith("trustedrouter", false);
+    });
+
+    fireEvent.click(await screen.findByRole("combobox", { name: "TrustedRouter model" }));
+    fireEvent.change(screen.getByPlaceholderText("Search TrustedRouter models…"), { target: { value: "deepseek" } });
+    fireEvent.click(await screen.findByRole("option", { name: /DeepSeek V4 Flash/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ai: expect.objectContaining({
+            provider: "trustedrouter",
+            trustedrouter: expect.objectContaining({ model: "deepseek/deepseek-v4-flash" }),
+          }),
+        })
+      );
     });
   });
 

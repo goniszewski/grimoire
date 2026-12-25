@@ -993,6 +993,20 @@ describe("settings-driven AI runtime configuration", () => {
         expectedOpenRouterTitle: null,
       },
       {
+        provider: "trustedrouter",
+        patch: {
+          trustedrouter: {
+            api_key: "trustedrouter-key",
+            base_url: "https://api.trustedrouter.com/v1",
+            model: "openai/gpt-4o-mini",
+          },
+        },
+        expectedUrl: "https://api.trustedrouter.com/v1/chat/completions",
+        expectedAuth: "Bearer trustedrouter-key",
+        expectedModel: "openai/gpt-4o-mini",
+        expectedOpenRouterTitle: null,
+      },
+      {
         provider: "litellm",
         patch: {
           litellm: {
@@ -1054,6 +1068,7 @@ describe("settings-driven AI runtime configuration", () => {
       expect(requests[0].url).toBe(testCase.expectedUrl);
       expect(requests[0].headers.get("authorization")).toBe(testCase.expectedAuth);
       expect(requests[0].headers.get("x-openrouter-title")).toBe(testCase.expectedOpenRouterTitle);
+      expect(requests[0].headers.get("x-title")).toBe(testCase.provider === "trustedrouter" ? "Grimoire" : null);
       expect(requests[0].body.model).toBe(testCase.expectedModel);
       expect(requests[0].body.messages).toEqual([{ role: "user", content: "ping" }]);
       expect(requests[0].body.max_tokens).toBe(16);
