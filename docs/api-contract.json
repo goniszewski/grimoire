@@ -3655,6 +3655,7 @@
             "deepseek",
             "cheaperinference",
             "requesty",
+            "hopscotch",
             "litellm",
             "none"
           ]
@@ -3811,6 +3812,7 @@
                 "deepseek",
                 "cheaperinference",
                 "requesty",
+                "hopscotch",
                 "litellm",
                 "none"
               ]
@@ -3830,6 +3832,7 @@
                   "deepseek",
                   "cheaperinference",
                   "requesty",
+                  "hopscotch",
                   "litellm"
                 ]
               }
@@ -4015,6 +4018,30 @@
               ],
               "additionalProperties": false
             },
+            "hopscotch": {
+              "type": "object",
+              "properties": {
+                "api_key": {
+                  "type": "string",
+                  "description": "Redacted Hopscotch API key. Empty string means unset"
+                },
+                "base_url": {
+                  "type": "string",
+                  "description": "Hopscotch OpenAI-compatible base URL",
+                  "format": "uri"
+                },
+                "model": {
+                  "type": "string",
+                  "description": "Hopscotch chat model"
+                }
+              },
+              "required": [
+                "api_key",
+                "base_url",
+                "model"
+              ],
+              "additionalProperties": false
+            },
             "litellm": {
               "type": "object",
               "properties": {
@@ -4128,6 +4155,7 @@
             "deepseek",
             "cheaperinference",
             "requesty",
+            "hopscotch",
             "litellm",
             "embeddings"
           ],
@@ -4271,6 +4299,7 @@
                 "deepseek",
                 "cheaperinference",
                 "requesty",
+                "hopscotch",
                 "litellm",
                 "none"
               ]
@@ -4290,6 +4319,7 @@
                   "deepseek",
                   "cheaperinference",
                   "requesty",
+                  "hopscotch",
                   "litellm"
                 ]
               }
@@ -4440,6 +4470,26 @@
                 "model": {
                   "type": "string",
                   "description": "Requesty chat model"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "hopscotch": {
+              "type": "object",
+              "properties": {
+                "api_key": {
+                  "type": "string",
+                  "description": "Hopscotch API key, empty string clears it"
+                },
+                "base_url": {
+                  "type": "string",
+                  "description": "Hopscotch OpenAI-compatible base URL",
+                  "format": "uri"
+                },
+                "model": {
+                  "type": "string",
+                  "description": "Hopscotch chat model"
                 }
               },
               "required": [],
@@ -9336,6 +9386,7 @@
                 "deepseek",
                 "cheaperinference",
                 "requesty",
+                "hopscotch",
                 "litellm"
               ]
             }

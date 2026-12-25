@@ -80,6 +80,11 @@ export function makeSettings(aiProvider: SettingsDto["ai"]["provider"] = "none")
         base_url: "https://router.requesty.ai/v1",
         model: "openai/gpt-4o-mini",
       },
+      hopscotch: {
+        api_key: "",
+        base_url: "https://api.hopscotchlabs.ai/v1",
+        model: "z-ai/glm-5.3",
+      },
       litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
       embeddings: {
         provider: "openai",
