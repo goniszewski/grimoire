@@ -60,7 +60,7 @@ type KeyedOpenAiCompatibleProvider = keyof typeof KEYED_OPENAI_COMPATIBLE_BASE_U
 function isKeyedOpenAiCompatible(provider: string): provider is KeyedOpenAiCompatibleProvider {
   return provider in KEYED_OPENAI_COMPATIBLE_BASE_URLS;
 }
-const OPENROUTER_TITLE = "Grimoire";
+const APP_TITLE = "Grimoire";
 const REDACTED_SECRET = "***";
 const AI_PROVIDERS = new Set<AiProvider>([
   "openai",
@@ -209,7 +209,7 @@ function resolveLlmConfig(
       baseUrl: normalizeBaseUrl(settings.ai.openrouter.base_url, OPENROUTER_BASE_URL),
       apiKey,
       model,
-      headers: { "X-OpenRouter-Title": OPENROUTER_TITLE },
+      headers: { "X-OpenRouter-Title": APP_TITLE },
     };
   }
 
@@ -254,6 +254,7 @@ function resolveLlmConfig(
       model,
       // DeepSeek thinks by default, which categorising a bookmark does not need.
       ...(provider === "deepseek" ? { extraBody: { thinking: { type: "disabled" } } } : {}),
+      ...(provider === "trustedrouter" ? { headers: { "X-Title": APP_TITLE } } : {}),
     };
   }
 

@@ -1068,6 +1068,7 @@ describe("settings-driven AI runtime configuration", () => {
       expect(requests[0].url).toBe(testCase.expectedUrl);
       expect(requests[0].headers.get("authorization")).toBe(testCase.expectedAuth);
       expect(requests[0].headers.get("x-openrouter-title")).toBe(testCase.expectedOpenRouterTitle);
+      expect(requests[0].headers.get("x-title")).toBe(testCase.provider === "trustedrouter" ? "Grimoire" : null);
       expect(requests[0].body.model).toBe(testCase.expectedModel);
       expect(requests[0].body.messages).toEqual([{ role: "user", content: "ping" }]);
       expect(requests[0].body.max_tokens).toBe(16);
