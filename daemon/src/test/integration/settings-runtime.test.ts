@@ -684,6 +684,11 @@ describe("settings-driven AI runtime configuration", () => {
             base_url: "https://api.deepseek.com",
             model: "deepseek-v4-flash",
           },
+          bf16: {
+            api_key: "bf16-secret",
+            base_url: "https://api.bf16.ai/v1",
+            model: "deepseek/deepseek-v4.1-flash-uncensored",
+          },
           litellm: {
             api_key: "sk-litellm-secret",
             base_url: "http://localhost:4000",
@@ -712,6 +717,7 @@ describe("settings-driven AI runtime configuration", () => {
           openrouter: { api_key: string };
           openai_compatible: { api_key: string };
           deepseek: { api_key: string };
+          bf16: { api_key: string };
           litellm: { api_key: string };
           embeddings: { openai_compatible: { api_key: string } };
         };
@@ -726,6 +732,7 @@ describe("settings-driven AI runtime configuration", () => {
     expect(getJson.data.ai.openrouter.api_key).toBe("***");
     expect(getJson.data.ai.openai_compatible.api_key).toBe("***");
     expect(getJson.data.ai.deepseek.api_key).toBe("***");
+    expect(getJson.data.ai.bf16.api_key).toBe("***");
     expect(getJson.data.ai.litellm.api_key).toBe("***");
     expect(getJson.data.ai.embeddings.openai_compatible.api_key).toBe("***");
     expect(getJson.data.runtime.llm).toEqual({
@@ -755,6 +762,7 @@ describe("settings-driven AI runtime configuration", () => {
     expect(stored.ai.openrouter.api_key).toBe("openrouter-secret");
     expect(stored.ai.openai_compatible.api_key).toBe("custom-secret");
     expect(stored.ai.deepseek.api_key).toBe("deepseek-secret");
+    expect(stored.ai.bf16.api_key).toBe("bf16-secret");
     expect(stored.ai.embeddings.openai_compatible.api_key).toBe("embedding-secret");
   });
 
@@ -990,6 +998,20 @@ describe("settings-driven AI runtime configuration", () => {
         expectedUrl: "https://router.requesty.ai/v1/chat/completions",
         expectedAuth: "Bearer requesty-key",
         expectedModel: "openai/gpt-4o-mini",
+        expectedOpenRouterTitle: null,
+      },
+      {
+        provider: "bf16",
+        patch: {
+          bf16: {
+            api_key: "sk-bf16-v1-test",
+            base_url: "https://api.bf16.ai/v1",
+            model: "deepseek/deepseek-v4.1-flash-uncensored",
+          },
+        },
+        expectedUrl: "https://api.bf16.ai/v1/chat/completions",
+        expectedAuth: "Bearer sk-bf16-v1-test",
+        expectedModel: "deepseek/deepseek-v4.1-flash-uncensored",
         expectedOpenRouterTitle: null,
       },
       {

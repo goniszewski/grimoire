@@ -100,6 +100,7 @@ describe("API documentation generator", () => {
       "deepseek",
       "cheaperinference",
       "requesty",
+      "bf16",
       "litellm",
       "none",
     ]);
@@ -107,6 +108,7 @@ describe("API documentation generator", () => {
     expect(settingsPatch.properties.ai.properties.openrouter.properties.base_url.format).toBe("uri");
     expect(settingsPatch.properties.ai.properties.openai_compatible.properties.model.type).toBe("string");
     expect(settingsPatch.properties.ai.properties.deepseek.properties.model.type).toBe("string");
+    expect(settingsPatch.properties.ai.properties.bf16.properties.base_url.format).toBe("uri");
     expect(settingsPatch.properties.ai.properties.litellm.properties.base_url.format).toBe("uri");
     expect(document.schemas.RuntimeEmbeddingCapability.properties.provider.enum).toEqual([
       "openai",

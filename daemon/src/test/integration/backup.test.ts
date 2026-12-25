@@ -48,6 +48,11 @@ function requestySettings(prefix: "backup" | "current") {
   };
 }
 
+// Shared fixture for the bf16.ai provider block in settings payloads.
+function bf16Settings(prefix: "backup" | "current") {
+  return { api_key: `${prefix}-bf16-secret`, base_url: "https://api.bf16.ai/v1", model: `${prefix}-bf16-model` };
+}
+
 // Shared fixture for the LiteLLM proxy block: the key is a proxy virtual key.
 function litellmSettings(prefix: "backup" | "current") {
   return { api_key: `${prefix}-litellm-virtual-key`, base_url: "https://litellm.backup.example", model: `${prefix}-proxy-alias` };
@@ -212,6 +217,7 @@ describe("Backup API", () => {
         },
         cheaperinference: cheaperInferenceSettings("backup"),
         requesty: requestySettings("backup"),
+        bf16: bf16Settings("backup"),
         litellm: litellmSettings("backup"),
         embeddings: {
           provider: "openai_compatible",
@@ -260,6 +266,7 @@ describe("Backup API", () => {
         openrouter: { api_key?: string; base_url: string; model: string };
         openai_compatible: { api_key?: string; base_url: string; model: string };
         deepseek: { api_key?: string; base_url: string; model: string };
+        bf16: { api_key?: string; base_url: string; model: string };
         litellm: { api_key?: string; base_url: string; model: string };
         embeddings: {
           provider: string;
@@ -301,6 +308,10 @@ describe("Backup API", () => {
     expect(backupSettings.ai.deepseek).toEqual({
       base_url: "https://api.deepseek.com",
       model: "deepseek-v4-flash",
+    });
+    expect(backupSettings.ai.bf16).toEqual({
+      base_url: "https://api.bf16.ai/v1",
+      model: "backup-bf16-model",
     });
     expect(backupSettings.ai.litellm).toEqual({
       base_url: "https://litellm.backup.example",
@@ -954,6 +965,7 @@ describe("Backup API", () => {
         },
         cheaperinference: cheaperInferenceSettings("backup"),
         requesty: requestySettings("backup"),
+        bf16: bf16Settings("backup"),
         litellm: litellmSettings("backup"),
         embeddings: {
           provider: "openai_compatible",
@@ -1014,6 +1026,7 @@ describe("Backup API", () => {
         },
         cheaperinference: cheaperInferenceSettings("current"),
         requesty: requestySettings("current"),
+        bf16: bf16Settings("current"),
         litellm: litellmSettings("current"),
         embeddings: {
           provider: "openai",
@@ -1061,6 +1074,8 @@ describe("Backup API", () => {
     expect(restored.ai.openai_compatible.api_key).toBe("current-custom-secret");
     expect(restored.ai.deepseek.model).toBe("deepseek-v4-flash");
     expect(restored.ai.deepseek.api_key).toBe("current-deepseek-secret");
+    expect(restored.ai.bf16.model).toBe("backup-bf16-model");
+    expect(restored.ai.bf16.api_key).toBe("current-bf16-secret");
     expect(restored.ai.litellm.model).toBe("backup-proxy-alias");
     expect(restored.ai.litellm.api_key).toBe("current-litellm-virtual-key");
     expect(restored.ai.embeddings.provider).toBe("openai_compatible");
