@@ -6,7 +6,7 @@ import { tmpdir } from "os";
 import { createBackupRoute } from "../../routes/backup.js";
 import { createEncryptedBackupPackage } from "../../backup/package.js";
 import { runMigrations } from "../../db/migrations.js";
-import { settingsManager } from "../../settings.js";
+import { settingsManager, type Settings } from "../../settings.js";
 import { version as DAEMON_VERSION } from "../../../package.json";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -30,32 +30,33 @@ function makeFileDb(dir: string): { db: Database; dbPath: string } {
   return { db, dbPath };
 }
 
-// Shared fixture for the Cheaper Inference provider block in settings payloads.
-function cheaperInferenceSettings(prefix: "backup" | "current") {
+function providerFixture(api_key: string, base_url: string, model: string) {
+  return { api_key, base_url, model };
+}
+
+function makeAiSettingsFixture(variant: "backup" | "current"): Settings["ai"] {
+  const isBackup = variant === "backup";
   return {
-    api_key: `${prefix}-cheaperinference-secret`,
-    base_url: "https://api.cheaperinference.com/v1",
-    model: "gpt-5.4-mini",
+    provider: isBackup ? "ollama" : "openai",
+    fallbacks: [],
+    openai: { api_key: `${variant}-secret`, model: `gpt-${variant}` },
+    ollama: { base_url: "http://localhost:11434", model: isBackup ? "llama3.2" : "llama-current" },
+    anthropic: providerFixture(`${variant}-anthropic-secret`, "https://api.anthropic.com", isBackup ? "claude-sonnet-4-6" : "claude-current"),
+    openrouter: providerFixture(`${variant}-openrouter-secret`, "https://openrouter.ai/api/v1", isBackup ? "openai/gpt-latest" : "current-router"),
+    openai_compatible: providerFixture(`${variant}-custom-secret`, `https://llm.${variant}.example/v1`, `custom-${variant}-chat`),
+    deepseek: providerFixture(`${variant}-deepseek-secret`, "https://api.deepseek.com", isBackup ? "deepseek-v4-flash" : "deepseek-current"),
+    cheaperinference: providerFixture(`${variant}-cheaperinference-secret`, "https://api.cheaperinference.com/v1", "gpt-5.4-mini"),
+    requesty: providerFixture(`${variant}-requesty-secret`, "https://router.requesty.ai/v1", "openai/gpt-4o-mini"),
+    bf16: providerFixture(`${variant}-bf16-secret`, "https://api.bf16.ai/v1", `${variant}-bf16-model`),
+    litellm: providerFixture(`${variant}-litellm-virtual-key`, "https://litellm.backup.example", `${variant}-proxy-alias`),
+    embeddings: {
+      provider: isBackup ? "openai_compatible" : "openai",
+      model: isBackup ? "nomic-embed-text" : "embed-current",
+      openai: { api_key: "" },
+      ollama: { base_url: "" },
+      openai_compatible: providerFixture(`${variant}-embedding-secret`, `https://embed.${variant}.example/v1`, `custom-${variant}-embed`),
+    },
   };
-}
-
-// Shared fixture for the Requesty provider block in settings payloads.
-function requestySettings(prefix: "backup" | "current") {
-  return {
-    api_key: `${prefix}-requesty-secret`,
-    base_url: "https://router.requesty.ai/v1",
-    model: "openai/gpt-4o-mini",
-  };
-}
-
-// Shared fixture for the bf16.ai provider block in settings payloads.
-function bf16Settings(prefix: "backup" | "current") {
-  return { api_key: `${prefix}-bf16-secret`, base_url: "https://api.bf16.ai/v1", model: `${prefix}-bf16-model` };
-}
-
-// Shared fixture for the LiteLLM proxy block: the key is a proxy virtual key.
-function litellmSettings(prefix: "backup" | "current") {
-  return { api_key: `${prefix}-litellm-virtual-key`, base_url: "https://litellm.backup.example", model: `${prefix}-proxy-alias` };
 }
 
 const EMPTY_S3_CONFIG = {
@@ -190,47 +191,7 @@ describe("Backup API", () => {
 
   it("POST /backup includes non-secret durable settings and checksums them", async () => {
     settingsManager.write({
-      ai: {
-        provider: "ollama",
-        fallbacks: [],
-        openai: { api_key: "backup-openai-secret", model: "gpt-backup" },
-        ollama: { base_url: "http://localhost:11434", model: "llama3.2" },
-        anthropic: {
-          api_key: "backup-anthropic-secret",
-          base_url: "https://api.anthropic.com",
-          model: "claude-sonnet-4-6",
-        },
-        openrouter: {
-          api_key: "backup-openrouter-secret",
-          base_url: "https://openrouter.ai/api/v1",
-          model: "openai/gpt-latest",
-        },
-        openai_compatible: {
-          api_key: "backup-custom-secret",
-          base_url: "https://llm.backup.example/v1",
-          model: "custom-backup-chat",
-        },
-        deepseek: {
-          api_key: "backup-deepseek-secret",
-          base_url: "https://api.deepseek.com",
-          model: "deepseek-v4-flash",
-        },
-        cheaperinference: cheaperInferenceSettings("backup"),
-        requesty: requestySettings("backup"),
-        bf16: bf16Settings("backup"),
-        litellm: litellmSettings("backup"),
-        embeddings: {
-          provider: "openai_compatible",
-          model: "nomic-embed-text",
-          openai: { api_key: "" },
-          ollama: { base_url: "" },
-          openai_compatible: {
-            api_key: "backup-embedding-secret",
-            base_url: "https://embed.backup.example/v1",
-            model: "custom-backup-embed",
-          },
-        },
-      },
+      ai: makeAiSettingsFixture("backup"),
       app: {
         autostart: true,
         theme: "dark",
@@ -938,47 +899,7 @@ describe("Backup API", () => {
 
   it("POST /restore restores backed-up non-secret settings without clearing current secrets", async () => {
     settingsManager.write({
-      ai: {
-        provider: "ollama",
-        fallbacks: [],
-        openai: { api_key: "backup-secret", model: "gpt-backup" },
-        ollama: { base_url: "http://localhost:11434", model: "llama3.2" },
-        anthropic: {
-          api_key: "backup-anthropic-secret",
-          base_url: "https://api.anthropic.com",
-          model: "claude-sonnet-4-6",
-        },
-        openrouter: {
-          api_key: "backup-openrouter-secret",
-          base_url: "https://openrouter.ai/api/v1",
-          model: "openai/gpt-latest",
-        },
-        openai_compatible: {
-          api_key: "backup-custom-secret",
-          base_url: "https://llm.backup.example/v1",
-          model: "custom-backup-chat",
-        },
-        deepseek: {
-          api_key: "backup-deepseek-secret",
-          base_url: "https://api.deepseek.com",
-          model: "deepseek-v4-flash",
-        },
-        cheaperinference: cheaperInferenceSettings("backup"),
-        requesty: requestySettings("backup"),
-        bf16: bf16Settings("backup"),
-        litellm: litellmSettings("backup"),
-        embeddings: {
-          provider: "openai_compatible",
-          model: "nomic-embed-text",
-          openai: { api_key: "" },
-          ollama: { base_url: "" },
-          openai_compatible: {
-            api_key: "backup-embedding-secret",
-            base_url: "https://embed.backup.example/v1",
-            model: "custom-backup-embed",
-          },
-        },
-      },
+      ai: makeAiSettingsFixture("backup"),
       backup: {
         local: { destination_path: "" },
         schedule: { enabled: true, cron: "30 4 * * *", retention_count: 12 },
@@ -999,47 +920,7 @@ describe("Backup API", () => {
     const backupName = backupPath.split("/").at(-1)!;
 
     settingsManager.write({
-      ai: {
-        provider: "openai",
-        fallbacks: [],
-        openai: { api_key: "current-secret", model: "gpt-current" },
-        ollama: { base_url: "http://localhost:11434", model: "llama-current" },
-        anthropic: {
-          api_key: "current-anthropic-secret",
-          base_url: "https://api.anthropic.com",
-          model: "claude-current",
-        },
-        openrouter: {
-          api_key: "current-openrouter-secret",
-          base_url: "https://openrouter.ai/api/v1",
-          model: "current-router",
-        },
-        openai_compatible: {
-          api_key: "current-custom-secret",
-          base_url: "https://llm.current.example/v1",
-          model: "custom-current-chat",
-        },
-        deepseek: {
-          api_key: "current-deepseek-secret",
-          base_url: "https://api.deepseek.com",
-          model: "deepseek-current",
-        },
-        cheaperinference: cheaperInferenceSettings("current"),
-        requesty: requestySettings("current"),
-        bf16: bf16Settings("current"),
-        litellm: litellmSettings("current"),
-        embeddings: {
-          provider: "openai",
-          model: "embed-current",
-          openai: { api_key: "" },
-          ollama: { base_url: "" },
-          openai_compatible: {
-            api_key: "current-embedding-secret",
-            base_url: "https://embed.current.example/v1",
-            model: "custom-current-embed",
-          },
-        },
-      },
+      ai: makeAiSettingsFixture("current"),
       backup: {
         local: { destination_path: "" },
         schedule: { enabled: false, cron: "0 1 * * *", retention_count: 3 },
