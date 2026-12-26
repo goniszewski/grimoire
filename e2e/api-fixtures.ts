@@ -4,6 +4,7 @@ import type {
   SettingsDto,
   SettingsResponseDto,
 } from "../daemon/src/api/types";
+import { defaultApiKeyProviderSettings } from "../daemon/src/ai/provider-defaults";
 
 export const BASE = "http://127.0.0.1:3210";
 
@@ -50,37 +51,7 @@ export function makeSettings(aiProvider: SettingsDto["ai"]["provider"] = "none")
       fallbacks: [],
       openai: { api_key: openaiConfigured ? "***" : "", model: "gpt-4o-mini" },
       ollama: { base_url: "http://localhost:11434", model: "llama3" },
-      anthropic: {
-        api_key: "",
-        base_url: "https://api.anthropic.com",
-        model: "claude-sonnet-4-6",
-      },
-      openrouter: {
-        api_key: "",
-        base_url: "https://openrouter.ai/api/v1",
-        model: "openai/gpt-latest",
-      },
-      openai_compatible: {
-        api_key: "",
-        base_url: "http://localhost:8000/v1",
-        model: "custom-chat-model",
-      },
-      deepseek: {
-        api_key: "",
-        base_url: "https://api.deepseek.com",
-        model: "deepseek-v4-flash",
-      },
-      cheaperinference: {
-        api_key: "",
-        base_url: "https://api.cheaperinference.com/v1",
-        model: "gpt-5.4-mini",
-      },
-      requesty: {
-        api_key: "",
-        base_url: "https://router.requesty.ai/v1",
-        model: "openai/gpt-4o-mini",
-      },
-      litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
+      ...defaultApiKeyProviderSettings(),
       embeddings: {
         provider: "openai",
         model: "text-embedding-3-small",

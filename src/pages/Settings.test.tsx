@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import React from "react";
 import Settings from "./Settings";
+import { defaultAiFormState, defaultEmbeddingsFormState } from "./settings/form-state";
 
 vi.mock("sonner", () => ({
   toast: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() },
@@ -82,52 +83,8 @@ const mockedUseRestoreEncryptedBackupPackage = backupHooks.useRestoreEncryptedBa
 
 function settingsResponse(aiPatch: Record<string, unknown> = {}) {
   const ai = {
-    provider: "none" as const,
-    fallbacks: [] as string[],
-    openai: { api_key: "", model: "gpt-4o-mini" },
-    ollama: { base_url: "http://localhost:11434", model: "llama3" },
-    anthropic: {
-      api_key: "",
-      base_url: "https://api.anthropic.com",
-      model: "claude-sonnet-4-6",
-    },
-    openrouter: {
-      api_key: "",
-      base_url: "https://openrouter.ai/api/v1",
-      model: "openai/gpt-latest",
-    },
-    openai_compatible: {
-      api_key: "",
-      base_url: "http://localhost:8000/v1",
-      model: "custom-chat-model",
-    },
-    deepseek: {
-      api_key: "",
-      base_url: "https://api.deepseek.com",
-      model: "deepseek-v4-flash",
-    },
-    cheaperinference: {
-      api_key: "",
-      base_url: "https://api.cheaperinference.com/v1",
-      model: "gpt-5.4-mini",
-    },
-    requesty: {
-      api_key: "",
-      base_url: "https://router.requesty.ai/v1",
-      model: "openai/gpt-4o-mini",
-    },
-    litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
-    embeddings: {
-      provider: "openai" as const,
-      model: "text-embedding-3-small",
-      openai: { api_key: "" },
-      ollama: { base_url: "" },
-      openai_compatible: {
-        api_key: "",
-        base_url: "http://localhost:8000/v1",
-        model: "custom-embedding-model",
-      },
-    },
+    ...defaultAiFormState(),
+    embeddings: defaultEmbeddingsFormState(),
     ...aiPatch,
   };
 

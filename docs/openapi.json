@@ -3005,6 +3005,7 @@
                 "deepseek",
                 "cheaperinference",
                 "requesty",
+                "bf16",
                 "litellm"
               ]
             }
@@ -8621,6 +8622,7 @@
               "deepseek",
               "cheaperinference",
               "requesty",
+              "bf16",
               "litellm",
               "none"
             ]
@@ -8777,6 +8779,7 @@
                   "deepseek",
                   "cheaperinference",
                   "requesty",
+                  "bf16",
                   "litellm",
                   "none"
                 ]
@@ -8796,6 +8799,7 @@
                     "deepseek",
                     "cheaperinference",
                     "requesty",
+                    "bf16",
                     "litellm"
                   ]
                 }
@@ -8981,6 +8985,30 @@
                 ],
                 "additionalProperties": false
               },
+              "bf16": {
+                "type": "object",
+                "properties": {
+                  "api_key": {
+                    "type": "string",
+                    "description": "Redacted bf16.ai API key. Empty string means unset"
+                  },
+                  "base_url": {
+                    "type": "string",
+                    "description": "bf16.ai OpenAI-compatible base URL",
+                    "format": "uri"
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "bf16.ai chat model"
+                  }
+                },
+                "required": [
+                  "api_key",
+                  "base_url",
+                  "model"
+                ],
+                "additionalProperties": false
+              },
               "litellm": {
                 "type": "object",
                 "properties": {
@@ -9094,6 +9122,7 @@
               "deepseek",
               "cheaperinference",
               "requesty",
+              "bf16",
               "litellm",
               "embeddings"
             ],
@@ -9237,6 +9266,7 @@
                   "deepseek",
                   "cheaperinference",
                   "requesty",
+                  "bf16",
                   "litellm",
                   "none"
                 ]
@@ -9256,6 +9286,7 @@
                     "deepseek",
                     "cheaperinference",
                     "requesty",
+                    "bf16",
                     "litellm"
                   ]
                 }
@@ -9399,6 +9430,25 @@
                   "model": {
                     "type": "string",
                     "description": "Requesty chat model"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "bf16": {
+                "type": "object",
+                "properties": {
+                  "api_key": {
+                    "type": "string",
+                    "description": "bf16.ai API key, empty string clears it"
+                  },
+                  "base_url": {
+                    "type": "string",
+                    "description": "bf16.ai OpenAI-compatible base URL",
+                    "format": "uri"
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "bf16.ai chat model"
                   }
                 },
                 "additionalProperties": false

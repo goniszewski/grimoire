@@ -11,6 +11,13 @@ import { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, copyFil
 import { log } from "./logger.js";
 import { Config } from "./config.js";
 import { backupCronError } from "./lib/cron.js";
+import {
+  API_KEY_PROVIDER_IDS,
+  defaultApiKeyProviderSettings,
+  type ApiKeyProviderSettings,
+} from "./ai/provider-defaults.js";
+
+export type { ApiKeyProviderSettings };
 
 // ─── Config file path ─────────────────────────────────────────────────────────
 
@@ -36,16 +43,11 @@ export type AiProvider =
   | "deepseek"
   | "cheaperinference"
   | "requesty"
+  | "bf16"
   | "litellm"
   | "none";
 
 export type EmbeddingProvider = "openai" | "ollama" | "openai_compatible";
-
-export interface ApiKeyProviderSettings {
-  api_key: string;
-  base_url: string;
-  model: string;
-}
 
 export type FallbackAiProvider = Exclude<AiProvider, "none">;
 
@@ -70,6 +72,7 @@ export interface AiSettings {
   deepseek: ApiKeyProviderSettings;
   cheaperinference: ApiKeyProviderSettings;
   requesty: ApiKeyProviderSettings;
+  bf16: ApiKeyProviderSettings;
   /** A LiteLLM proxy: base_url is the proxy, api_key an optional virtual key. */
   litellm: ApiKeyProviderSettings;
   embeddings: {
@@ -145,37 +148,7 @@ const DEFAULT_SETTINGS: Settings = {
       base_url: "http://localhost:11434",
       model: "llama3",
     },
-    anthropic: {
-      api_key: "",
-      base_url: "https://api.anthropic.com",
-      model: "claude-sonnet-4-6",
-    },
-    openrouter: {
-      api_key: "",
-      base_url: "https://openrouter.ai/api/v1",
-      model: "openai/gpt-latest",
-    },
-    openai_compatible: {
-      api_key: "",
-      base_url: "http://localhost:8000/v1",
-      model: "custom-chat-model",
-    },
-    deepseek: {
-      api_key: "",
-      base_url: "https://api.deepseek.com",
-      model: "deepseek-v4-flash",
-    },
-    cheaperinference: {
-      api_key: "",
-      base_url: "https://api.cheaperinference.com/v1",
-      model: "gpt-5.4-mini",
-    },
-    requesty: {
-      api_key: "",
-      base_url: "https://router.requesty.ai/v1",
-      model: "openai/gpt-4o-mini",
-    },
-    litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
+    ...defaultApiKeyProviderSettings(),
     embeddings: {
       provider: "openai",
       model: Config.EMBEDDING_MODEL,
@@ -255,10 +228,7 @@ function removeRedactedSecretPlaceholders(patch: Partial<Settings>): Partial<Set
   const sanitized = structuredClone(patch) as Partial<Settings>;
 
   removeIfRedacted(sanitized.ai?.openai, "api_key");
-  removeIfRedacted(sanitized.ai?.anthropic, "api_key");
-  removeIfRedacted(sanitized.ai?.openrouter, "api_key");
-  removeIfRedacted(sanitized.ai?.openai_compatible, "api_key");
-  for (const provider of ["deepseek", "cheaperinference", "requesty", "litellm"] as const) {
+  for (const provider of API_KEY_PROVIDER_IDS) {
     removeIfRedacted(sanitized.ai?.[provider], "api_key");
   }
   removeIfRedacted(sanitized.ai?.embeddings?.openai, "api_key");
@@ -288,6 +258,7 @@ const VALID_AI_PROVIDERS = new Set<AiProvider>([
   "deepseek",
   "cheaperinference",
   "requesty",
+  "bf16",
   "litellm",
   "none",
 ]);
@@ -386,7 +357,7 @@ export function validateSettingsPatch(patch: unknown): string | null {
       if ("model" in oo && (typeof oo.model !== "string" || !(oo.model as string).trim())) return "`ai.ollama.model` must be a non-empty string";
     }
 
-    for (const provider of ["anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm"] as const) {
+    for (const provider of API_KEY_PROVIDER_IDS) {
       if (provider in a) {
         const error = validateProviderConfig(`ai.${provider}`, a[provider]);
         if (error) return error;
@@ -639,6 +610,7 @@ export function redactSettings(settings: Settings): object {
       deepseek: redactApiKeyProvider(settings.ai.deepseek),
       cheaperinference: redactApiKeyProvider(settings.ai.cheaperinference),
       requesty: redactApiKeyProvider(settings.ai.requesty),
+      bf16: redactApiKeyProvider(settings.ai.bf16),
       litellm: redactApiKeyProvider(settings.ai.litellm),
       embeddings: {
         ...settings.ai.embeddings,

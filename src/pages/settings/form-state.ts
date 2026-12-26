@@ -1,4 +1,10 @@
 import type { ApiAiProvider, ApiEmbeddingProvider, ApiSettings } from "@/lib/api";
+import {
+  API_KEY_PROVIDER_DEFAULTS,
+  API_KEY_PROVIDER_IDS,
+  defaultApiKeyProviderSettings,
+  type ApiKeyProviderId,
+} from "../../../daemon/src/ai/provider-defaults";
 
 export type Provider = ApiAiProvider;
 export type FallbackProvider = Exclude<Provider, "none">;
@@ -12,6 +18,7 @@ export const PROVIDER_LABELS: Record<Provider, string> = {
   deepseek: "DeepSeek",
   cheaperinference: "Cheaper Inference",
   requesty: "Requesty",
+  bf16: "bf16.ai",
   litellm: "LiteLLM",
   none: "None",
 };
@@ -25,9 +32,10 @@ export const FALLBACK_PROVIDER_OPTIONS: FallbackProvider[] = [
   "deepseek",
   "cheaperinference",
   "requesty",
+  "bf16",
   "litellm",
 ];
-export type ApiKeyProvider = "anthropic" | "openrouter" | "openai_compatible" | "deepseek" | "cheaperinference" | "requesty" | "litellm";
+export type ApiKeyProvider = ApiKeyProviderId;
 
 export interface ApiKeyProviderFormState {
   api_key: string;
@@ -46,6 +54,7 @@ export interface AiFormState {
   deepseek: ApiKeyProviderFormState;
   cheaperinference: ApiKeyProviderFormState;
   requesty: ApiKeyProviderFormState;
+  bf16: ApiKeyProviderFormState;
   litellm: ApiKeyProviderFormState;
 }
 
@@ -87,47 +96,33 @@ export function secretProviderPatch(provider: ApiKeyProviderFormState) {
   return patch;
 }
 
-export const apiKeyProviderMeta: Record<ApiKeyProvider, {
+const API_KEY_PLACEHOLDERS: Record<ApiKeyProvider, string> = {
+  anthropic: "sk-ant-...",
+  openrouter: "sk-or-...",
+  openai_compatible: "optional",
+  deepseek: "sk-...",
+  cheaperinference: "ci_live_...",
+  requesty: "sk-...",
+  bf16: "sk-bf16-v1-...",
+  litellm: "optional virtual key (sk-...)",
+};
+
+export interface ApiKeyProviderMeta {
   apiKeyPlaceholder: string;
   baseUrlPlaceholder: string;
   modelPlaceholder: string;
-}> = {
-  anthropic: {
-    apiKeyPlaceholder: "sk-ant-...",
-    baseUrlPlaceholder: "https://api.anthropic.com",
-    modelPlaceholder: "claude-sonnet-4-6",
-  },
-  openrouter: {
-    apiKeyPlaceholder: "sk-or-...",
-    baseUrlPlaceholder: "https://openrouter.ai/api/v1",
-    modelPlaceholder: "openai/gpt-latest",
-  },
-  openai_compatible: {
-    apiKeyPlaceholder: "optional",
-    baseUrlPlaceholder: "http://localhost:8000/v1",
-    modelPlaceholder: "custom-chat-model",
-  },
-  deepseek: {
-    apiKeyPlaceholder: "sk-...",
-    baseUrlPlaceholder: "https://api.deepseek.com",
-    modelPlaceholder: "deepseek-v4-flash",
-  },
-  cheaperinference: {
-    apiKeyPlaceholder: "ci_live_...",
-    baseUrlPlaceholder: "https://api.cheaperinference.com/v1",
-    modelPlaceholder: "gpt-5.4-mini",
-  },
-  requesty: {
-    apiKeyPlaceholder: "sk-...",
-    baseUrlPlaceholder: "https://router.requesty.ai/v1",
-    modelPlaceholder: "openai/gpt-4o-mini",
-  },
-  litellm: {
-    apiKeyPlaceholder: "optional virtual key (sk-...)",
-    baseUrlPlaceholder: "http://localhost:4000",
-    modelPlaceholder: "gpt-4o-mini",
-  },
-};
+}
+
+export const apiKeyProviderMeta: Record<ApiKeyProvider, ApiKeyProviderMeta> = Object.fromEntries(
+  API_KEY_PROVIDER_IDS.map((provider) => [
+    provider,
+    {
+      apiKeyPlaceholder: API_KEY_PLACEHOLDERS[provider],
+      baseUrlPlaceholder: API_KEY_PROVIDER_DEFAULTS[provider].base_url,
+      modelPlaceholder: API_KEY_PROVIDER_DEFAULTS[provider].model,
+    },
+  ])
+) as Record<ApiKeyProvider, ApiKeyProviderMeta>;
 
 export function defaultAiFormState(): AiFormState {
   return {
@@ -135,37 +130,7 @@ export function defaultAiFormState(): AiFormState {
     fallbacks: [],
     openai: { api_key: "", model: "gpt-4o-mini" },
     ollama: { base_url: "http://localhost:11434", model: "llama3" },
-    anthropic: {
-      api_key: "",
-      base_url: "https://api.anthropic.com",
-      model: "claude-sonnet-4-6",
-    },
-    openrouter: {
-      api_key: "",
-      base_url: "https://openrouter.ai/api/v1",
-      model: "openai/gpt-latest",
-    },
-    openai_compatible: {
-      api_key: "",
-      base_url: "http://localhost:8000/v1",
-      model: "custom-chat-model",
-    },
-    deepseek: {
-      api_key: "",
-      base_url: "https://api.deepseek.com",
-      model: "deepseek-v4-flash",
-    },
-    cheaperinference: {
-      api_key: "",
-      base_url: "https://api.cheaperinference.com/v1",
-      model: "gpt-5.4-mini",
-    },
-    requesty: {
-      api_key: "",
-      base_url: "https://router.requesty.ai/v1",
-      model: "openai/gpt-4o-mini",
-    },
-    litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
+    ...defaultApiKeyProviderSettings(),
   };
 }
 
@@ -209,6 +174,7 @@ export function aiFormStateFromSettings(settings: Partial<ApiSettings["ai"]> | u
     deepseek: mergeApiKeyProvider(defaults.deepseek, settings?.deepseek),
     cheaperinference: mergeApiKeyProvider(defaults.cheaperinference, settings?.cheaperinference),
     requesty: mergeApiKeyProvider(defaults.requesty, settings?.requesty),
+    bf16: mergeApiKeyProvider(defaults.bf16, settings?.bf16),
     litellm: mergeApiKeyProvider(defaults.litellm, settings?.litellm),
   };
 }
