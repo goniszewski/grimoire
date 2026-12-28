@@ -24,7 +24,7 @@ export type ApiKeyProviderId = keyof typeof API_KEY_PROVIDER_DEFAULTS;
 
 export const API_KEY_PROVIDER_IDS = Object.keys(
   API_KEY_PROVIDER_DEFAULTS
-) as ApiKeyProviderId[];
+) as (keyof typeof API_KEY_PROVIDER_DEFAULTS)[];
 
 /** Returns fresh mutable defaults for every API-key-configured LLM provider. */
 export function defaultApiKeyProviderSettings(): Record<

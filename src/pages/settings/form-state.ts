@@ -4,7 +4,7 @@ import {
   API_KEY_PROVIDER_IDS,
   defaultApiKeyProviderSettings,
   type ApiKeyProviderId,
-} from "../../../daemon/src/ai/provider-defaults";
+} from "../../../shared/ai-provider-defaults";
 
 export type Provider = ApiAiProvider;
 export type FallbackProvider = Exclude<Provider, "none">;
