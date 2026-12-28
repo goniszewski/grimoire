@@ -1,3 +1,4 @@
+import { defaultKeyedGateways } from "./api/gateway-defaults.js";
 import { Config } from "./config.js";
 import { settingsManager } from "./settings.js";
 import { redactUrlForLog } from "./lib/public-url.js";
@@ -48,16 +49,11 @@ const OLLAMA_BASE_URL = "http://localhost:11434";
 const ANTHROPIC_BASE_URL = "https://api.anthropic.com";
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const LITELLM_BASE_URL = "http://localhost:4000";
-// Hosted OpenAI-compatible providers that need an API key and share one config shape.
-const KEYED_OPENAI_COMPATIBLE_BASE_URLS = {
-  deepseek: "https://api.deepseek.com",
-  cheaperinference: "https://api.cheaperinference.com/v1",
-  requesty: "https://router.requesty.ai/v1",
-} as const;
-type KeyedOpenAiCompatibleProvider = keyof typeof KEYED_OPENAI_COMPATIBLE_BASE_URLS;
+const KEYED_GATEWAYS = defaultKeyedGateways();
+type KeyedOpenAiCompatibleProvider = keyof typeof KEYED_GATEWAYS;
 
 function isKeyedOpenAiCompatible(provider: string): provider is KeyedOpenAiCompatibleProvider {
-  return provider in KEYED_OPENAI_COMPATIBLE_BASE_URLS;
+  return provider in KEYED_GATEWAYS;
 }
 const OPENROUTER_TITLE = "Grimoire";
 const REDACTED_SECRET = "***";
@@ -70,6 +66,7 @@ const AI_PROVIDERS = new Set<AiProvider>([
   "deepseek",
   "cheaperinference",
   "requesty",
+  "xindu",
   "litellm",
   "none",
 ]);
@@ -247,7 +244,7 @@ function resolveLlmConfig(
     return {
       kind: "openai-compatible",
       provider,
-      baseUrl: normalizeBaseUrl(config.base_url, KEYED_OPENAI_COMPATIBLE_BASE_URLS[provider]),
+      baseUrl: normalizeBaseUrl(config.base_url, KEYED_GATEWAYS[provider].base_url),
       apiKey,
       model,
       // DeepSeek thinks by default, which categorising a bookmark does not need.
@@ -355,7 +352,7 @@ function configuredLlmBaseUrl(
   if (provider === "openai_compatible") return normalizeBaseUrl(settings.ai.openai_compatible.base_url, "");
   if (provider === "litellm") return normalizeBaseUrl(settings.ai.litellm.base_url, LITELLM_BASE_URL);
   if (isKeyedOpenAiCompatible(provider)) {
-    return normalizeBaseUrl(settings.ai[provider].base_url, KEYED_OPENAI_COMPATIBLE_BASE_URLS[provider]);
+    return normalizeBaseUrl(settings.ai[provider].base_url, KEYED_GATEWAYS[provider].base_url);
   }
   return null;
 }

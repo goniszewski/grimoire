@@ -9,6 +9,7 @@ import { homedir } from "os";
 import { join } from "path";
 import { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, copyFileSync, rmSync } from "fs";
 import { log } from "./logger.js";
+import { defaultKeyedGateways } from "./api/gateway-defaults.js";
 import { Config } from "./config.js";
 import { backupCronError } from "./lib/cron.js";
 
@@ -36,6 +37,7 @@ export type AiProvider =
   | "deepseek"
   | "cheaperinference"
   | "requesty"
+  | "xindu"
   | "litellm"
   | "none";
 
@@ -70,6 +72,7 @@ export interface AiSettings {
   deepseek: ApiKeyProviderSettings;
   cheaperinference: ApiKeyProviderSettings;
   requesty: ApiKeyProviderSettings;
+  xindu: ApiKeyProviderSettings;
   /** A LiteLLM proxy: base_url is the proxy, api_key an optional virtual key. */
   litellm: ApiKeyProviderSettings;
   embeddings: {
@@ -160,21 +163,7 @@ const DEFAULT_SETTINGS: Settings = {
       base_url: "http://localhost:8000/v1",
       model: "custom-chat-model",
     },
-    deepseek: {
-      api_key: "",
-      base_url: "https://api.deepseek.com",
-      model: "deepseek-v4-flash",
-    },
-    cheaperinference: {
-      api_key: "",
-      base_url: "https://api.cheaperinference.com/v1",
-      model: "gpt-5.4-mini",
-    },
-    requesty: {
-      api_key: "",
-      base_url: "https://router.requesty.ai/v1",
-      model: "openai/gpt-4o-mini",
-    },
+    ...defaultKeyedGateways(),
     litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
     embeddings: {
       provider: "openai",
@@ -258,7 +247,7 @@ function removeRedactedSecretPlaceholders(patch: Partial<Settings>): Partial<Set
   removeIfRedacted(sanitized.ai?.anthropic, "api_key");
   removeIfRedacted(sanitized.ai?.openrouter, "api_key");
   removeIfRedacted(sanitized.ai?.openai_compatible, "api_key");
-  for (const provider of ["deepseek", "cheaperinference", "requesty", "litellm"] as const) {
+  for (const provider of ["deepseek", "cheaperinference", "requesty", "xindu", "litellm"] as const) {
     removeIfRedacted(sanitized.ai?.[provider], "api_key");
   }
   removeIfRedacted(sanitized.ai?.embeddings?.openai, "api_key");
@@ -288,6 +277,7 @@ const VALID_AI_PROVIDERS = new Set<AiProvider>([
   "deepseek",
   "cheaperinference",
   "requesty",
+  "xindu",
   "litellm",
   "none",
 ]);
@@ -386,7 +376,7 @@ export function validateSettingsPatch(patch: unknown): string | null {
       if ("model" in oo && (typeof oo.model !== "string" || !(oo.model as string).trim())) return "`ai.ollama.model` must be a non-empty string";
     }
 
-    for (const provider of ["anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "litellm"] as const) {
+    for (const provider of ["anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "xindu", "litellm"] as const) {
       if (provider in a) {
         const error = validateProviderConfig(`ai.${provider}`, a[provider]);
         if (error) return error;
@@ -559,7 +549,7 @@ export function validateSettingsPatch(patch: unknown): string | null {
 
 /** Returns settings with API keys replaced by a sentinel so callers know one is set. */
 function redactApiKeyProvider(provider: ApiKeyProviderSettings): ApiKeyProviderSettings {
-  return { ...provider, api_key: provider.api_key ? "***" : "" };
+  return { ...provider, api_key: provider.api_key.trim() ? "***" : "" };
 }
 
 /** Keys whose string values are URLs that must never carry credentials in API responses. */
@@ -639,6 +629,7 @@ export function redactSettings(settings: Settings): object {
       deepseek: redactApiKeyProvider(settings.ai.deepseek),
       cheaperinference: redactApiKeyProvider(settings.ai.cheaperinference),
       requesty: redactApiKeyProvider(settings.ai.requesty),
+      xindu: redactApiKeyProvider(settings.ai.xindu),
       litellm: redactApiKeyProvider(settings.ai.litellm),
       embeddings: {
         ...settings.ai.embeddings,

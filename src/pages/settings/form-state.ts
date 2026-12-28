@@ -1,3 +1,4 @@
+import { defaultKeyedGateways } from "../../../daemon/src/api/gateway-defaults";
 import type { ApiAiProvider, ApiEmbeddingProvider, ApiSettings } from "@/lib/api";
 
 export type Provider = ApiAiProvider;
@@ -12,6 +13,7 @@ export const PROVIDER_LABELS: Record<Provider, string> = {
   deepseek: "DeepSeek",
   cheaperinference: "Cheaper Inference",
   requesty: "Requesty",
+  xindu: "Xindu",
   litellm: "LiteLLM",
   none: "None",
 };
@@ -25,9 +27,10 @@ export const FALLBACK_PROVIDER_OPTIONS: FallbackProvider[] = [
   "deepseek",
   "cheaperinference",
   "requesty",
+  "xindu",
   "litellm",
 ];
-export type ApiKeyProvider = "anthropic" | "openrouter" | "openai_compatible" | "deepseek" | "cheaperinference" | "requesty" | "litellm";
+export type ApiKeyProvider = "anthropic" | "openrouter" | "openai_compatible" | "deepseek" | "cheaperinference" | "requesty" | "xindu" | "litellm";
 
 export interface ApiKeyProviderFormState {
   api_key: string;
@@ -46,6 +49,7 @@ export interface AiFormState {
   deepseek: ApiKeyProviderFormState;
   cheaperinference: ApiKeyProviderFormState;
   requesty: ApiKeyProviderFormState;
+  xindu: ApiKeyProviderFormState;
   litellm: ApiKeyProviderFormState;
 }
 
@@ -87,6 +91,13 @@ export function secretProviderPatch(provider: ApiKeyProviderFormState) {
   return patch;
 }
 
+const gatewayDefaults = defaultKeyedGateways();
+
+function gatewayMeta(provider: keyof typeof gatewayDefaults, apiKeyPlaceholder: string) {
+  const { base_url, model } = gatewayDefaults[provider];
+  return { apiKeyPlaceholder, baseUrlPlaceholder: base_url, modelPlaceholder: model };
+}
+
 export const apiKeyProviderMeta: Record<ApiKeyProvider, {
   apiKeyPlaceholder: string;
   baseUrlPlaceholder: string;
@@ -107,21 +118,10 @@ export const apiKeyProviderMeta: Record<ApiKeyProvider, {
     baseUrlPlaceholder: "http://localhost:8000/v1",
     modelPlaceholder: "custom-chat-model",
   },
-  deepseek: {
-    apiKeyPlaceholder: "sk-...",
-    baseUrlPlaceholder: "https://api.deepseek.com",
-    modelPlaceholder: "deepseek-v4-flash",
-  },
-  cheaperinference: {
-    apiKeyPlaceholder: "ci_live_...",
-    baseUrlPlaceholder: "https://api.cheaperinference.com/v1",
-    modelPlaceholder: "gpt-5.4-mini",
-  },
-  requesty: {
-    apiKeyPlaceholder: "sk-...",
-    baseUrlPlaceholder: "https://router.requesty.ai/v1",
-    modelPlaceholder: "openai/gpt-4o-mini",
-  },
+  deepseek: gatewayMeta("deepseek", "sk-..."),
+  cheaperinference: gatewayMeta("cheaperinference", "ci_live_..."),
+  requesty: gatewayMeta("requesty", "sk-..."),
+  xindu: gatewayMeta("xindu", "Xindu API key"),
   litellm: {
     apiKeyPlaceholder: "optional virtual key (sk-...)",
     baseUrlPlaceholder: "http://localhost:4000",
@@ -150,21 +150,7 @@ export function defaultAiFormState(): AiFormState {
       base_url: "http://localhost:8000/v1",
       model: "custom-chat-model",
     },
-    deepseek: {
-      api_key: "",
-      base_url: "https://api.deepseek.com",
-      model: "deepseek-v4-flash",
-    },
-    cheaperinference: {
-      api_key: "",
-      base_url: "https://api.cheaperinference.com/v1",
-      model: "gpt-5.4-mini",
-    },
-    requesty: {
-      api_key: "",
-      base_url: "https://router.requesty.ai/v1",
-      model: "openai/gpt-4o-mini",
-    },
+    ...defaultKeyedGateways(),
     litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
   };
 }
@@ -209,6 +195,7 @@ export function aiFormStateFromSettings(settings: Partial<ApiSettings["ai"]> | u
     deepseek: mergeApiKeyProvider(defaults.deepseek, settings?.deepseek),
     cheaperinference: mergeApiKeyProvider(defaults.cheaperinference, settings?.cheaperinference),
     requesty: mergeApiKeyProvider(defaults.requesty, settings?.requesty),
+    xindu: mergeApiKeyProvider(defaults.xindu, settings?.xindu),
     litellm: mergeApiKeyProvider(defaults.litellm, settings?.litellm),
   };
 }

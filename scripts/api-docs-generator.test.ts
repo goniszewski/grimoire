@@ -100,6 +100,7 @@ describe("API documentation generator", () => {
       "deepseek",
       "cheaperinference",
       "requesty",
+      "xindu",
       "litellm",
       "none",
     ]);

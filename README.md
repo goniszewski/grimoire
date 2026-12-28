@@ -123,7 +123,7 @@ Open `http://127.0.0.1:3210`.
   category/tag management, import/export, backup/restore, diagnostics, and
   local update checks.
 - Runs without AI providers. Optional providers include OpenAI, Ollama,
-  Anthropic, OpenRouter, DeepSeek international, Cheaper Inference, Requesty,
+  Anthropic, OpenRouter, DeepSeek international, Cheaper Inference, Requesty, Xindu,
   a LiteLLM proxy, and custom OpenAI-compatible chat or embeddings endpoints.
   LLM and embedding providers are configured independently, and optional
   fallback LLM providers cover provider outages.

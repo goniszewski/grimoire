@@ -393,6 +393,30 @@ describe("GET /settings/ai-models", () => {
     expect(urls).toEqual(["https://or.example.test/v1/models"]);
   });
 
+  it.each([
+    ["requesty", "https://router.requesty.ai/v1", "openai/gpt-4o-mini"],
+    ["xindu", "https://xindu.xyz/v1", "gemini-4-argon"],
+  ])("lists %s models with that provider's saved key", async (provider, baseUrl, id) => {
+    await makeApp().request("/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ai: { [provider]: { api_key: `${provider}-key`, base_url: `${baseUrl}/` } } }),
+    });
+    const requests: Array<{ url: string; authorization: string | null; redirect?: RequestRedirect }> = [];
+    globalThis.fetch = (async (input, init) => {
+      requests.push({
+        url: requestUrl(input),
+        authorization: new Headers(init?.headers).get("authorization"),
+        redirect: init?.redirect,
+      });
+      return Response.json({ data: [{ id }, { id }, { id: "" }] });
+    }) as typeof fetch;
+
+    const res = await catalogRequest(`/settings/ai-models?provider=${provider}`);
+    expect(requests).toEqual([{ url: `${baseUrl}/models`, authorization: `Bearer ${provider}-key`, redirect: "manual" }]);
+    expect(await res.json()).toMatchObject({ data: { provider, models: [{ id, name: id }] } });
+  });
+
   describe("provider=litellm", () => {
     function liteLLMModelInfoBody(): Record<string, unknown> {
       return {
@@ -470,13 +494,13 @@ describe("GET /settings/ai-models", () => {
       expect(requests).toEqual([{ url: "https://litellm.example.test/model/info", authorization: null }]);
     });
 
-    it("falls back to /v1/models when /model/info is not available", async () => {
+    it.each([403, 404, 405])("falls back to /v1/models when /model/info returns %i", async (status) => {
       writeLiteLLM({ api_key: "sk-key", base_url: "http://localhost:4000" });
       const urls: string[] = [];
       globalThis.fetch = (async (input) => {
         const url = requestUrl(input);
         urls.push(url);
-        if (url.endsWith("/model/info")) return new Response("not found", { status: 404 });
+        if (url.endsWith("/model/info")) return new Response(null, { status });
         return new Response(JSON.stringify({ data: [{ id: "gpt-4o-mini" }, { id: "" }, { id: "claude-sonnet" }] }), {
           status: 200,
         });

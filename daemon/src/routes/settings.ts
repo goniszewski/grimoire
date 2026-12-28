@@ -169,6 +169,7 @@ export function createSettingsRoute(): Hono {
   /**
    * GET /settings/ai-models?provider=openrouter&free=true
    * GET /settings/ai-models?provider=litellm
+   * Requesty and Xindu use the same saved credentials as chat.
    * Lists models available from the configured provider. The OpenRouter
    * catalog is public, so no API key is required. A LiteLLM proxy is asked
    * for its chat models with the saved virtual key, when one is set.
@@ -183,7 +184,7 @@ export function createSettingsRoute(): Hono {
       return problem(c, 403, "Forbidden", "This endpoint requires the X-LittleImp-Frontend header");
     }
     const provider = c.req.query("provider");
-    if (provider !== "openrouter" && provider !== "litellm") {
+    if (provider !== "openrouter" && provider !== "litellm" && provider !== "requesty" && provider !== "xindu") {
       return problem(c, 400, "Unsupported Provider",
         `Model catalog is not available for provider '${provider}'`);
     }
@@ -195,6 +196,11 @@ export function createSettingsRoute(): Hono {
 
     try {
       const settings = settingsManager.read();
+      if (provider === "requesty" || provider === "xindu") {
+        const config = resolveLlmConfigForProvider(settings, provider);
+        if (!config) return problem(c, 422, "Provider Not Configured", "Save an API key and model first");
+        return ok(c, await listProviderModels({ provider, free, baseUrl: config.baseUrl, apiKey: config.apiKey }));
+      }
       if (provider === "litellm") {
         const result = await listProviderModels({
           provider: "litellm",

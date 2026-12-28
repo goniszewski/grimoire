@@ -1,3 +1,4 @@
+import { defaultKeyedGateways } from "../../daemon/src/api/gateway-defaults";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -101,21 +102,7 @@ function settingsResponse(aiPatch: Record<string, unknown> = {}) {
       base_url: "http://localhost:8000/v1",
       model: "custom-chat-model",
     },
-    deepseek: {
-      api_key: "",
-      base_url: "https://api.deepseek.com",
-      model: "deepseek-v4-flash",
-    },
-    cheaperinference: {
-      api_key: "",
-      base_url: "https://api.cheaperinference.com/v1",
-      model: "gpt-5.4-mini",
-    },
-    requesty: {
-      api_key: "",
-      base_url: "https://router.requesty.ai/v1",
-      model: "openai/gpt-4o-mini",
-    },
+    ...defaultKeyedGateways(),
     litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
     embeddings: {
       provider: "openai" as const,
@@ -1016,6 +1003,18 @@ describe("Settings diagnostics fallbacks", () => {
 });
 
 describe("Settings AI providers", () => {
+  it("keeps a gateway's credentials and endpoint private to each settings instance", () => {
+    const first = defaultKeyedGateways();
+    first.requesty.api_key = "first-account";
+    first.requesty.base_url = "https://proxy.example/v1";
+
+    const next = defaultKeyedGateways();
+    expect(next.requesty.api_key).toBe("");
+    expect(next.requesty.base_url).toBe("https://router.requesty.ai/v1");
+    expect(first.xindu.api_key).toBe("");
+    expect(first.xindu.base_url).toBe("https://xindu.xyz/v1");
+  });
+
   it("enables retry with a newly selected model after a failed connection test", async () => {
     const updateSettings = api.updateSettings as unknown as ReturnType<typeof vi.fn>;
     updateSettings.mockResolvedValue(settingsResponse());
@@ -1233,6 +1232,78 @@ describe("Settings AI providers", () => {
     await waitFor(() => {
       expect(mockedFetchAiModels.mock.calls.length).toBeGreaterThanOrEqual(2);
     });
+  });
+
+  it("replaces a rotated key with the saved placeholder even when GET settings is unchanged", async () => {
+    const saved = settingsResponse({
+      provider: "requesty",
+      requesty: { api_key: "***", base_url: "https://router.requesty.ai/v1", model: "openai/gpt-4o-mini" },
+    });
+    mockedGetSettings.mockResolvedValue(saved);
+    const updateSettings = api.updateSettings as unknown as ReturnType<typeof vi.fn>;
+    let finishSave!: (settings: typeof saved) => void;
+    updateSettings.mockReturnValueOnce(new Promise<typeof saved>((resolve) => { finishSave = resolve; }));
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    const key = await screen.findByDisplayValue("***");
+    fireEvent.change(key, { target: { value: "replacement-key" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(key).toBeDisabled());
+    await act(async () => finishSave(saved));
+    await waitFor(() => expect(key).toHaveValue("***"));
+    expect(key).toBeEnabled();
+  });
+
+  it("discards a pending catalog when a different API key is saved", async () => {
+    const saved = settingsResponse({
+      provider: "requesty",
+      requesty: { api_key: "***", base_url: "https://router.requesty.ai/v1", model: "custom" },
+    });
+    mockedGetSettings.mockResolvedValue(saved);
+    const updateSettings = api.updateSettings as unknown as ReturnType<typeof vi.fn>;
+    updateSettings.mockResolvedValueOnce(saved);
+    let finishFirst!: (models: { id: string; name: string }[]) => void;
+    mockedFetchAiModels
+      .mockReturnValueOnce(new Promise((resolve) => { finishFirst = resolve; }))
+      .mockResolvedValue([{ id: "new-model", name: "New account" }]);
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    const key = await screen.findByDisplayValue("***");
+    await waitFor(() => expect(mockedFetchAiModels).toHaveBeenCalledTimes(1));
+    fireEvent.change(key, { target: { value: "replacement-key" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const picker = await screen.findByRole("combobox", { name: "Requesty model" });
+    await act(async () => finishFirst([{ id: "old-model", name: "Previous account" }]));
+    fireEvent.click(picker);
+    expect(await screen.findByRole("option", { name: /New account/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Previous account/ })).not.toBeInTheDocument();
+  });
+
+  it("offers Xindu key setup without fetching models until the key is saved", async () => {
+    const updateSettings = api.updateSettings as unknown as ReturnType<typeof vi.fn>;
+    const saved = settingsResponse({
+      provider: "xindu",
+      xindu: { api_key: "***", base_url: "https://xindu.xyz/v1", model: "gpt-6.3-astra" },
+    });
+    mockedGetSettings.mockResolvedValueOnce(settingsResponse({ provider: "xindu" })).mockResolvedValue(saved);
+    updateSettings.mockResolvedValue(saved);
+    mockedFetchAiModels.mockResolvedValue([{ id: "gemini-4-argon", name: "gemini-4-argon" }]);
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    expect(await screen.findByRole("link", { name: "Get API key" })).toHaveAttribute("href", "https://xindu.xyz");
+    const key = screen.getByPlaceholderText("Xindu API key");
+    fireEvent.change(key, { target: { value: "***" } });
+    expect(mockedFetchAiModels).not.toHaveBeenCalled();
+    fireEvent.change(key, { target: { value: "new-key" } });
+    expect(mockedFetchAiModels).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(await screen.findByRole("combobox", { name: "Xindu model" }));
+    expect(mockedFetchAiModels).toHaveBeenCalledWith("xindu", false, expect.any(AbortSignal));
+    fireEvent.click(await screen.findByRole("option", { name: "gemini-4-argon" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateSettings).toHaveBeenLastCalledWith({
+      ai: expect.objectContaining({ xindu: { base_url: "https://xindu.xyz/v1", model: "gemini-4-argon" } }),
+    }));
   });
 
   it("lists the LiteLLM proxy's models and saves the picked one without the redacted key", async () => {

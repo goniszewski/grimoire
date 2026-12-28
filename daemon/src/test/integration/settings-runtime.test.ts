@@ -684,6 +684,7 @@ describe("settings-driven AI runtime configuration", () => {
             base_url: "https://api.deepseek.com",
             model: "deepseek-v4-flash",
           },
+          xindu: { api_key: "xindu-secret" },
           litellm: {
             api_key: "sk-litellm-secret",
             base_url: "http://localhost:4000",
@@ -712,6 +713,7 @@ describe("settings-driven AI runtime configuration", () => {
           openrouter: { api_key: string };
           openai_compatible: { api_key: string };
           deepseek: { api_key: string };
+          xindu: { api_key: string };
           litellm: { api_key: string };
           embeddings: { openai_compatible: { api_key: string } };
         };
@@ -726,6 +728,7 @@ describe("settings-driven AI runtime configuration", () => {
     expect(getJson.data.ai.openrouter.api_key).toBe("***");
     expect(getJson.data.ai.openai_compatible.api_key).toBe("***");
     expect(getJson.data.ai.deepseek.api_key).toBe("***");
+    expect(getJson.data.ai.xindu.api_key).toBe("***");
     expect(getJson.data.ai.litellm.api_key).toBe("***");
     expect(getJson.data.ai.embeddings.openai_compatible.api_key).toBe("***");
     expect(getJson.data.runtime.llm).toEqual({
@@ -755,6 +758,7 @@ describe("settings-driven AI runtime configuration", () => {
     expect(stored.ai.openrouter.api_key).toBe("openrouter-secret");
     expect(stored.ai.openai_compatible.api_key).toBe("custom-secret");
     expect(stored.ai.deepseek.api_key).toBe("deepseek-secret");
+    expect(stored.ai.xindu.api_key).toBe("xindu-secret");
     expect(stored.ai.embeddings.openai_compatible.api_key).toBe("embedding-secret");
   });
 
@@ -913,6 +917,31 @@ describe("settings-driven AI runtime configuration", () => {
     expect(request.body).not.toHaveProperty("response_format");
   });
 
+  it("does not use the OpenAI key for Xindu chat or discovery", async () => {
+    const app = createApp({ db, queue: new JobQueue(), startTime: new Date(), version: "0.0.0-test" });
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    for (const api_key of ["", "   "]) {
+      const saved = await app.request("/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ai: { provider: "xindu", openai: { api_key: "other-key" }, xindu: { api_key } } }),
+      });
+      expect(await saved.json()).toMatchObject({ data: { ai: { xindu: { api_key: "" } } } });
+      const chat = await app.request("/settings/test-ai", { method: "POST" });
+      expect(await chat.json()).toMatchObject({ ok: false });
+      const catalog = await app.request("/settings/ai-models?provider=xindu", {
+        headers: { "X-LittleImp-Frontend": "1" },
+      });
+      expect(catalog.status).toBe(422);
+    }
+    expect(calls).toBe(0);
+  });
+
   it("tests new OpenAI-compatible providers through their resolved endpoints", async () => {
     const app = createApp({
       db,
@@ -990,6 +1019,14 @@ describe("settings-driven AI runtime configuration", () => {
         expectedUrl: "https://router.requesty.ai/v1/chat/completions",
         expectedAuth: "Bearer requesty-key",
         expectedModel: "openai/gpt-4o-mini",
+        expectedOpenRouterTitle: null,
+      },
+      {
+        provider: "xindu",
+        patch: { xindu: { api_key: "xindu-key" } },
+        expectedUrl: "https://xindu.xyz/v1/chat/completions",
+        expectedAuth: "Bearer xindu-key",
+        expectedModel: "gpt-6.3-astra",
         expectedOpenRouterTitle: null,
       },
       {
