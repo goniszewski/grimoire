@@ -50,10 +50,10 @@ describe("Combobox", () => {
     expect(screen.getByText("custom/unknown-slug")).toBeInTheDocument();
   });
 
-  it("filters items by label or value when typing", () => {
-    renderCombobox();
+  it("filters items through the named model search field", () => {
+    renderCombobox({ searchPlaceholder: "Search proxy models…" });
     openCombobox();
-    fireEvent.change(screen.getByPlaceholderText("Search…"), {
+    fireEvent.change(screen.getByRole("combobox", { name: "Search proxy models…" }), {
       target: { value: "gemini" },
     });
     expect(screen.getByText("Google: Gemini 3.5 Flash Lite")).toBeInTheDocument();

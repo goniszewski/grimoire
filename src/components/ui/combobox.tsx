@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, ChevronsUpDown, Loader2, RotateCcw, Search } from "lucide-react";
+import { Check, ChevronsUpDown, Loader2, RotateCcw } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -96,16 +96,13 @@ export function Combobox({
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[min(24rem,calc(100vw-2rem))] p-0">
-        <Command shouldFilter={false}>
-          <div className="flex items-center border-b px-3">
-            <Search className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
-            <CommandInput
-              value={query}
-              onValueChange={setQuery}
-              placeholder={searchPlaceholder}
-              className="h-9"
-            />
-          </div>
+        <Command shouldFilter={false} label={searchPlaceholder}>
+          <CommandInput
+            value={query}
+            onValueChange={setQuery}
+            placeholder={searchPlaceholder}
+            className="h-9"
+          />
           <CommandList>
             {error && (
               <div className="p-3 text-xs text-destructive">
