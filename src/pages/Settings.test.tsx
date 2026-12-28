@@ -1,3 +1,4 @@
+import { defaultKeyedGateways } from "../../daemon/src/api/gateway-defaults";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -101,26 +102,7 @@ function settingsResponse(aiPatch: Record<string, unknown> = {}) {
       base_url: "http://localhost:8000/v1",
       model: "custom-chat-model",
     },
-    deepseek: {
-      api_key: "",
-      base_url: "https://api.deepseek.com",
-      model: "deepseek-v4-flash",
-    },
-    cheaperinference: {
-      api_key: "",
-      base_url: "https://api.cheaperinference.com/v1",
-      model: "gpt-5.4-mini",
-    },
-    requesty: {
-      api_key: "",
-      base_url: "https://router.requesty.ai/v1",
-      model: "openai/gpt-4o-mini",
-    },
-    xindu: {
-      api_key: "",
-      base_url: "https://xindu.xyz/v1",
-      model: "gpt-6.3-astra",
-    },
+    ...defaultKeyedGateways(),
     litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
     embeddings: {
       provider: "openai" as const,
@@ -1021,6 +1003,18 @@ describe("Settings diagnostics fallbacks", () => {
 });
 
 describe("Settings AI providers", () => {
+  it("keeps a gateway's credentials and endpoint private to each settings instance", () => {
+    const first = defaultKeyedGateways();
+    first.requesty.api_key = "first-account";
+    first.requesty.base_url = "https://proxy.example/v1";
+
+    const next = defaultKeyedGateways();
+    expect(next.requesty.api_key).toBe("");
+    expect(next.requesty.base_url).toBe("https://router.requesty.ai/v1");
+    expect(first.xindu.api_key).toBe("");
+    expect(first.xindu.base_url).toBe("https://xindu.xyz/v1");
+  });
+
   it("enables retry with a newly selected model after a failed connection test", async () => {
     const updateSettings = api.updateSettings as unknown as ReturnType<typeof vi.fn>;
     updateSettings.mockResolvedValue(settingsResponse());

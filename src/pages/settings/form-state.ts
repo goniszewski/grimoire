@@ -1,3 +1,4 @@
+import { defaultKeyedGateways } from "../../../daemon/src/api/gateway-defaults";
 import type { ApiAiProvider, ApiEmbeddingProvider, ApiSettings } from "@/lib/api";
 
 export type Provider = ApiAiProvider;
@@ -90,6 +91,13 @@ export function secretProviderPatch(provider: ApiKeyProviderFormState) {
   return patch;
 }
 
+const gatewayDefaults = defaultKeyedGateways();
+
+function gatewayMeta(provider: keyof typeof gatewayDefaults, apiKeyPlaceholder: string) {
+  const { base_url, model } = gatewayDefaults[provider];
+  return { apiKeyPlaceholder, baseUrlPlaceholder: base_url, modelPlaceholder: model };
+}
+
 export const apiKeyProviderMeta: Record<ApiKeyProvider, {
   apiKeyPlaceholder: string;
   baseUrlPlaceholder: string;
@@ -110,26 +118,10 @@ export const apiKeyProviderMeta: Record<ApiKeyProvider, {
     baseUrlPlaceholder: "http://localhost:8000/v1",
     modelPlaceholder: "custom-chat-model",
   },
-  deepseek: {
-    apiKeyPlaceholder: "sk-...",
-    baseUrlPlaceholder: "https://api.deepseek.com",
-    modelPlaceholder: "deepseek-v4-flash",
-  },
-  cheaperinference: {
-    apiKeyPlaceholder: "ci_live_...",
-    baseUrlPlaceholder: "https://api.cheaperinference.com/v1",
-    modelPlaceholder: "gpt-5.4-mini",
-  },
-  requesty: {
-    apiKeyPlaceholder: "sk-...",
-    baseUrlPlaceholder: "https://router.requesty.ai/v1",
-    modelPlaceholder: "openai/gpt-4o-mini",
-  },
-  xindu: {
-    apiKeyPlaceholder: "Xindu API key",
-    baseUrlPlaceholder: "https://xindu.xyz/v1",
-    modelPlaceholder: "gpt-6.3-astra",
-  },
+  deepseek: gatewayMeta("deepseek", "sk-..."),
+  cheaperinference: gatewayMeta("cheaperinference", "ci_live_..."),
+  requesty: gatewayMeta("requesty", "sk-..."),
+  xindu: gatewayMeta("xindu", "Xindu API key"),
   litellm: {
     apiKeyPlaceholder: "optional virtual key (sk-...)",
     baseUrlPlaceholder: "http://localhost:4000",
@@ -158,26 +150,7 @@ export function defaultAiFormState(): AiFormState {
       base_url: "http://localhost:8000/v1",
       model: "custom-chat-model",
     },
-    deepseek: {
-      api_key: "",
-      base_url: "https://api.deepseek.com",
-      model: "deepseek-v4-flash",
-    },
-    cheaperinference: {
-      api_key: "",
-      base_url: "https://api.cheaperinference.com/v1",
-      model: "gpt-5.4-mini",
-    },
-    requesty: {
-      api_key: "",
-      base_url: "https://router.requesty.ai/v1",
-      model: "openai/gpt-4o-mini",
-    },
-    xindu: {
-      api_key: "",
-      base_url: "https://xindu.xyz/v1",
-      model: "gpt-6.3-astra",
-    },
+    ...defaultKeyedGateways(),
     litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
   };
 }

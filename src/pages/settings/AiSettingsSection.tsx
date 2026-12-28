@@ -47,11 +47,11 @@ function renderCatalogModelField(opts: {
   );
 }
 
-function SavedModelPicker({ provider, value, onValueChange }: {
+function SavedModelPicker({ provider, value, onValueChange }: Readonly<{
   provider: "requesty" | "xindu";
   value: string;
   onValueChange: (model: string) => void;
-}) {
+}>) {
   const query = useQuery({
     queryKey: settingsKeys.savedModels(provider),
     // Cancel the pending request too: a new key must not reuse its first result.

@@ -9,6 +9,7 @@ import { homedir } from "os";
 import { join } from "path";
 import { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, copyFileSync, rmSync } from "fs";
 import { log } from "./logger.js";
+import { defaultKeyedGateways } from "./api/gateway-defaults.js";
 import { Config } from "./config.js";
 import { backupCronError } from "./lib/cron.js";
 
@@ -162,26 +163,7 @@ const DEFAULT_SETTINGS: Settings = {
       base_url: "http://localhost:8000/v1",
       model: "custom-chat-model",
     },
-    deepseek: {
-      api_key: "",
-      base_url: "https://api.deepseek.com",
-      model: "deepseek-v4-flash",
-    },
-    cheaperinference: {
-      api_key: "",
-      base_url: "https://api.cheaperinference.com/v1",
-      model: "gpt-5.4-mini",
-    },
-    requesty: {
-      api_key: "",
-      base_url: "https://router.requesty.ai/v1",
-      model: "openai/gpt-4o-mini",
-    },
-    xindu: {
-      api_key: "",
-      base_url: "https://xindu.xyz/v1",
-      model: "gpt-6.3-astra",
-    },
+    ...defaultKeyedGateways(),
     litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
     embeddings: {
       provider: "openai",
