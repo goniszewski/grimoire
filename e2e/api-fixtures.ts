@@ -80,6 +80,11 @@ export function makeSettings(aiProvider: SettingsDto["ai"]["provider"] = "none")
         base_url: "https://router.requesty.ai/v1",
         model: "openai/gpt-4o-mini",
       },
+      xindu: {
+        api_key: "",
+        base_url: "https://xindu.xyz/v1",
+        model: "gpt-6.3-astra",
+      },
       litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
       embeddings: {
         provider: "openai",

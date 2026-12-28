@@ -116,6 +116,11 @@ function settingsResponse(aiPatch: Record<string, unknown> = {}) {
       base_url: "https://router.requesty.ai/v1",
       model: "openai/gpt-4o-mini",
     },
+    xindu: {
+      api_key: "",
+      base_url: "https://xindu.xyz/v1",
+      model: "gpt-6.3-astra",
+    },
     litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
     embeddings: {
       provider: "openai" as const,
@@ -1233,6 +1238,46 @@ describe("Settings AI providers", () => {
     await waitFor(() => {
       expect(mockedFetchAiModels.mock.calls.length).toBeGreaterThanOrEqual(2);
     });
+  });
+
+  it("replaces a rotated key with the saved placeholder even when GET settings is unchanged", async () => {
+    const saved = settingsResponse({
+      provider: "requesty",
+      requesty: { api_key: "***", base_url: "https://router.requesty.ai/v1", model: "openai/gpt-4o-mini" },
+    });
+    mockedGetSettings.mockResolvedValue(saved);
+    const updateSettings = api.updateSettings as unknown as ReturnType<typeof vi.fn>;
+    updateSettings.mockResolvedValue(saved);
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    const key = await screen.findByDisplayValue("***");
+    fireEvent.change(key, { target: { value: "replacement-key" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(key).toHaveValue("***"));
+  });
+
+  it("offers Xindu key setup without fetching models until the key is saved", async () => {
+    const updateSettings = api.updateSettings as unknown as ReturnType<typeof vi.fn>;
+    const saved = settingsResponse({
+      provider: "xindu",
+      xindu: { api_key: "***", base_url: "https://xindu.xyz/v1", model: "gpt-6.3-astra" },
+    });
+    mockedGetSettings.mockResolvedValueOnce(settingsResponse({ provider: "xindu" })).mockResolvedValue(saved);
+    updateSettings.mockResolvedValue(saved);
+    mockedFetchAiModels.mockResolvedValue([{ id: "gemini-4-argon", name: "gemini-4-argon" }]);
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    expect(await screen.findByRole("link", { name: "Get API key" })).toHaveAttribute("href", "https://xindu.xyz");
+    fireEvent.change(screen.getByPlaceholderText("Xindu API key"), { target: { value: "new-key" } });
+    expect(mockedFetchAiModels).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(await screen.findByRole("combobox", { name: "Xindu model" }));
+    expect(mockedFetchAiModels).toHaveBeenCalledWith("xindu", false);
+    fireEvent.click(await screen.findByRole("option", { name: "gemini-4-argon" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateSettings).toHaveBeenLastCalledWith({
+      ai: expect.objectContaining({ xindu: { base_url: "https://xindu.xyz/v1", model: "gemini-4-argon" } }),
+    }));
   });
 
   it("lists the LiteLLM proxy's models and saves the picked one without the redacted key", async () => {

@@ -3655,6 +3655,7 @@
             "deepseek",
             "cheaperinference",
             "requesty",
+            "xindu",
             "litellm",
             "none"
           ]
@@ -3811,6 +3812,7 @@
                 "deepseek",
                 "cheaperinference",
                 "requesty",
+                "xindu",
                 "litellm",
                 "none"
               ]
@@ -3830,6 +3832,7 @@
                   "deepseek",
                   "cheaperinference",
                   "requesty",
+                  "xindu",
                   "litellm"
                 ]
               }
@@ -4015,6 +4018,30 @@
               ],
               "additionalProperties": false
             },
+            "xindu": {
+              "type": "object",
+              "properties": {
+                "api_key": {
+                  "type": "string",
+                  "description": "Redacted Xindu API key. Empty string means unset"
+                },
+                "base_url": {
+                  "type": "string",
+                  "description": "Xindu OpenAI-compatible base URL",
+                  "format": "uri"
+                },
+                "model": {
+                  "type": "string",
+                  "description": "Xindu chat model"
+                }
+              },
+              "required": [
+                "api_key",
+                "base_url",
+                "model"
+              ],
+              "additionalProperties": false
+            },
             "litellm": {
               "type": "object",
               "properties": {
@@ -4128,6 +4155,7 @@
             "deepseek",
             "cheaperinference",
             "requesty",
+            "xindu",
             "litellm",
             "embeddings"
           ],
@@ -4271,6 +4299,7 @@
                 "deepseek",
                 "cheaperinference",
                 "requesty",
+                "xindu",
                 "litellm",
                 "none"
               ]
@@ -4290,6 +4319,7 @@
                   "deepseek",
                   "cheaperinference",
                   "requesty",
+                  "xindu",
                   "litellm"
                 ]
               }
@@ -4440,6 +4470,26 @@
                 "model": {
                   "type": "string",
                   "description": "Requesty chat model"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "xindu": {
+              "type": "object",
+              "properties": {
+                "api_key": {
+                  "type": "string",
+                  "description": "Xindu API key, empty string clears it"
+                },
+                "base_url": {
+                  "type": "string",
+                  "description": "Xindu OpenAI-compatible base URL",
+                  "format": "uri"
+                },
+                "model": {
+                  "type": "string",
+                  "description": "Xindu chat model"
                 }
               },
               "required": [],
@@ -4719,7 +4769,9 @@
           "description": "Provider the catalog was fetched from",
           "enum": [
             "openrouter",
-            "litellm"
+            "litellm",
+            "requesty",
+            "xindu"
           ]
         },
         "free": {
@@ -9336,6 +9388,7 @@
                 "deepseek",
                 "cheaperinference",
                 "requesty",
+                "xindu",
                 "litellm"
               ]
             }
@@ -9373,8 +9426,8 @@
       "method": "GET",
       "path": "/settings/ai-models",
       "tag": "Settings",
-      "summary": "List models available from an AI provider catalog (OpenRouter or a LiteLLM proxy).",
-      "description": "The OpenRouter catalog endpoint is public and needs no API key. Pass free=true to list only models with zero prompt and completion pricing. For provider=litellm the configured LiteLLM proxy is asked for its chat models (/model/info, falling back to /v1/models) with the saved virtual key, and free is ignored. The endpoint triggers outbound requests on behalf of the browser, so it requires the X-LittleImp-Frontend header that the app always sends; foreign web pages cannot set custom headers and are therefore blocked.",
+      "summary": "List models available from an AI provider catalog.",
+      "description": "The OpenRouter catalog endpoint is public and needs no API key. Pass free=true to list only models with zero prompt and completion pricing. LiteLLM uses /model/info with the optional virtual key and falls back to /v1/models on 403, 404 or 405. Requesty and Xindu list /models using their own saved API key. Only OpenRouter supports the free filter. The endpoint triggers outbound requests on behalf of the browser, so it requires the X-LittleImp-Frontend header that the app always sends; foreign web pages cannot set custom headers and are therefore blocked.",
       "request": {
         "query": {
           "type": "object",
@@ -9384,7 +9437,9 @@
               "description": "Provider to list models for",
               "enum": [
                 "openrouter",
-                "litellm"
+                "litellm",
+                "requesty",
+                "xindu"
               ]
             },
             "free": {
@@ -9423,7 +9478,7 @@
           }
         },
         "422": {
-          "description": "Configured OpenRouter base URL is invalid",
+          "description": "Invalid OpenRouter base URL or missing provider credentials",
           "contentType": "application/problem+json",
           "schema": {
             "ref": "ProblemDetails"

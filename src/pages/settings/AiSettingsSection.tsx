@@ -20,6 +20,62 @@ interface AiSettingsSectionProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
+/** Model picker filled from a provider catalog; typing a model not in the list still works. */
+function renderCatalogModelField(opts: {
+  value: string;
+  onValueChange: (model: string) => void;
+  items: ReturnType<typeof catalogModelItems>;
+  query: { isLoading: boolean; isError: boolean; error: unknown; refetch: () => unknown };
+  searchPlaceholder: string;
+  /** Accessible name; must be unique per picker on the page. */
+  ariaLabel: string;
+}) {
+  return (
+    <Combobox
+      value={opts.value}
+      onValueChange={opts.onValueChange}
+      items={opts.items}
+      ariaLabel={opts.ariaLabel}
+      placeholder="Select a model…"
+      searchPlaceholder={opts.searchPlaceholder}
+      emptyText="No matching models"
+      allowCustom
+      loading={opts.query.isLoading}
+      error={catalogError(opts.query)}
+      onRetry={() => void opts.query.refetch()}
+    />
+  );
+}
+
+function SavedModelPicker({ provider, value, onValueChange }: {
+  provider: "requesty" | "xindu";
+  value: string;
+  onValueChange: (model: string) => void;
+}) {
+  const query = useQuery({
+    queryKey: settingsKeys.savedModels(provider),
+    queryFn: () => fetchAiModels(provider, false),
+    // Unmounting while editing the key or URL discards the previous account's list.
+    gcTime: 0,
+    staleTime: 5 * 60_000,
+  });
+  const items = useMemo(() => catalogModelItems(query.data), [query.data]);
+  const label = PROVIDER_LABELS[provider];
+  return (
+    <div className="space-y-1.5">
+      <Label className="text-xs">Model</Label>
+      {renderCatalogModelField({
+        value,
+        onValueChange,
+        items,
+        query,
+        searchPlaceholder: `Search ${label} models…`,
+        ariaLabel: `${label} model`,
+      })}
+    </div>
+  );
+}
+
 export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: AiSettingsSectionProps) {
   const qc = useQueryClient();
   const [ai, setAi] = useState<AiFormState>(() => defaultAiFormState());
@@ -98,6 +154,7 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
         deepseek: secretProviderPatch(ai.deepseek),
         cheaperinference: secretProviderPatch(ai.cheaperinference),
         requesty: secretProviderPatch(ai.requesty),
+        xindu: secretProviderPatch(ai.xindu),
         litellm: secretProviderPatch(ai.litellm),
         embeddings: {
           provider: embeddings.provider,
@@ -112,13 +169,13 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
 
   const saveMutation = useMutation({
     mutationFn: () => updateSettings(buildAiSettingsPatch()),
-    onSuccess: () => {
+    onSuccess: ({ data: saved }) => {
+      // A key-only change can leave the refetched (redacted) settings identical.
+      setAi(aiFormStateFromSettings(saved.ai));
+      setEmbeddings(embeddingsFormStateFromSettings(saved.ai.embeddings));
       setDirty(false);
       setTestResult(null);
       qc.invalidateQueries({ queryKey: settingsKeys.all });
-      // The catalog is fetched from the persisted base_url; refetch it after
-      // a save so a changed OpenRouter base URL is reflected immediately.
-      qc.invalidateQueries({ queryKey: ["settings", "ai-models"] });
       toast.success("Settings saved");
     },
     onError: (err: Error) => {
@@ -367,8 +424,21 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
     return (
       <>
         <div className="space-y-1.5">
-          <Label className="text-xs">API Key</Label>
+          <div className="flex items-center justify-between gap-2">
+            <Label className="text-xs" htmlFor={`${provider}-api-key`}>API Key</Label>
+            {provider === "xindu" && (
+              <a
+                href="https://xindu.xyz"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs text-accent-foreground underline underline-offset-2"
+              >
+                Get API key
+              </a>
+            )}
+          </div>
           <Input
+            id={`${provider}-api-key`}
             type="password"
             value={config.api_key}
             onChange={(e) => updateAiApiKeyProvider(provider, { api_key: e.target.value })}
@@ -402,33 +472,6 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
           className="h-8 text-sm font-mono"
         />
       </div>
-    );
-  }
-
-  /** Model picker filled from a provider catalog; typing a model not in the list still works. */
-  function renderCatalogModelField(opts: {
-    value: string;
-    onValueChange: (model: string) => void;
-    items: ReturnType<typeof catalogModelItems>;
-    query: { isLoading: boolean; isError: boolean; error: unknown; refetch: () => unknown };
-    searchPlaceholder: string;
-    /** Accessible name; must be unique per picker on the page. */
-    ariaLabel: string;
-  }) {
-    return (
-      <Combobox
-        value={opts.value}
-        onValueChange={opts.onValueChange}
-        items={opts.items}
-        ariaLabel={opts.ariaLabel}
-        placeholder="Select a model…"
-        searchPlaceholder={opts.searchPlaceholder}
-        emptyText="No matching models"
-        allowCustom
-        loading={opts.query.isLoading}
-        error={catalogError(opts.query)}
-        onRetry={() => void opts.query.refetch()}
-      />
     );
   }
 
@@ -526,7 +569,25 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
                 {p === "openai_compatible" && renderApiKeyProviderFields("openai_compatible")}
                 {p === "deepseek" && renderApiKeyProviderFields("deepseek")}
                 {p === "cheaperinference" && renderApiKeyProviderFields("cheaperinference")}
-                {p === "requesty" && renderApiKeyProviderFields("requesty")}
+                {(p === "requesty" || p === "xindu") && (
+                  <>
+                    {renderApiKeyFields(p)}
+                    {isKeyRedacted(ai[p].api_key) && ai[p].base_url === data?.data.ai?.[p]?.base_url ? (
+                      <SavedModelPicker
+                        provider={p}
+                        value={ai[p].model}
+                        onValueChange={(model) => updateAiApiKeyProvider(p, { model })}
+                      />
+                    ) : (
+                      <>
+                        {renderModelField(p)}
+                        <p className="text-xs text-muted-foreground">
+                          Save your API key and base URL to browse models, or enter a model ID manually.
+                        </p>
+                      </>
+                    )}
+                  </>
+                )}
                 {p === "litellm" && (
                   <>
                     {renderApiKeyFields("litellm")}
@@ -577,6 +638,7 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
                       <SelectItem value="deepseek">DeepSeek</SelectItem>
                       <SelectItem value="cheaperinference">Cheaper Inference</SelectItem>
                       <SelectItem value="requesty">Requesty</SelectItem>
+                      <SelectItem value="xindu">Xindu</SelectItem>
                       <SelectItem value="litellm">LiteLLM</SelectItem>
                       <SelectItem value="none">None</SelectItem>
                     </SelectContent>

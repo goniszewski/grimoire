@@ -403,6 +403,11 @@ export interface ApiSettings {
       base_url: SettingsDto["ai"]["requesty"]["base_url"];
       model: SettingsDto["ai"]["requesty"]["model"];
     };
+    xindu: {
+      api_key: SettingsDto["ai"]["xindu"]["api_key"];
+      base_url: SettingsDto["ai"]["xindu"]["base_url"];
+      model: SettingsDto["ai"]["xindu"]["model"];
+    };
     litellm: {
       api_key: SettingsDto["ai"]["litellm"]["api_key"];
       base_url: SettingsDto["ai"]["litellm"]["base_url"];
@@ -1089,13 +1094,11 @@ export async function getDiagnostics(): Promise<{ data: ApiDiagnostics }> {
 }
 
 /**
- * Lists models from an AI provider catalog: OpenRouter's public catalog, where
- * `free` filters to zero-cost models, or the chat models of the configured
- * LiteLLM proxy.
+ * Lists models from a saved provider. Only OpenRouter supports the free filter.
  * The custom header is required by the daemon so foreign web pages cannot
  * blind-trigger outbound catalog fetches.
  */
-export async function fetchAiModels(provider: "openrouter" | "litellm", free: boolean): Promise<ApiAiModel[]> {
+export async function fetchAiModels(provider: ApiAiModelCatalog["provider"], free: boolean): Promise<ApiAiModel[]> {
   const query = new URLSearchParams({ provider, free: String(free) });
   const res = await apiFetch<ApiAiModelCatalogResponse>(`/settings/ai-models?${query.toString()}`, {
     headers: { "X-LittleImp-Frontend": "1" },

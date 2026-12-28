@@ -3,14 +3,7 @@ import { normalizeHttpsBaseUrl } from "../lib/base-url.js";
 import { isPrivateHost } from "../lib/network.js";
 import { fetchFollowingSafeRedirects } from "../lib/safe-fetch.js";
 
-/**
- * Model catalog fetching for AI providers.
- * Supports OpenRouter, whose catalog endpoint is public (no API key required)
- * and supports a free-model filter, and a LiteLLM proxy, whose /model/info
- * lists the models it serves (with its optional virtual key).
- */
-
-export type ModelCatalogProvider = "openrouter" | "litellm";
+export type ModelCatalogProvider = "openrouter" | "litellm" | "requesty" | "xindu";
 
 export interface AiModelInfo {
   id: string;
@@ -139,13 +132,12 @@ function asPriceString(value: unknown): string | null {
   return typeof value === "number" && Number.isFinite(value) ? String(value) : null;
 }
 
-/**
- * Fetches JSON from the configured LiteLLM proxy. The proxy is the same host the
- * chat requests already go to (often loopback or a private network), so unlike
- * the public OpenRouter catalog it is not refused for being private. Redirects
- * are never followed, so the virtual key is not sent to another host.
- */
-async function fetchLiteLLMJson(url: string, apiKey: string): Promise<Record<string, unknown> | null> {
+/** Use the saved chat endpoint and never forward a key across redirects. */
+async function fetchSavedCatalog(
+  url: string,
+  apiKey: string,
+  allowInfoFallback = false
+): Promise<Record<string, unknown> | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
@@ -154,7 +146,8 @@ async function fetchLiteLLMJson(url: string, apiKey: string): Promise<Record<str
       redirect: "manual",
       signal: controller.signal,
     });
-    if (res.status === 404) {
+    // Some proxies restrict /model/info to administrators but expose /v1/models to users.
+    if (allowInfoFallback && [403, 404, 405].includes(res.status)) {
       await res.body?.cancel();
       return null;
     }
@@ -188,39 +181,33 @@ function mapLiteLLMModel(raw: Record<string, unknown>): AiModelInfo | null {
   };
 }
 
-/**
- * Lists the chat models a LiteLLM proxy serves from /model/info. Each model
- * name appears once even when the proxy load-balances several deployments
- * behind it. Proxies that do not expose /model/info fall back to /v1/models.
- */
+function catalogModels(
+  catalog: Record<string, unknown> | null,
+  mapModel: (raw: Record<string, unknown>) => AiModelInfo | null
+): AiModelInfo[] {
+  if (!Array.isArray(catalog?.data)) throw new Error("Model catalog response is missing the data array");
+  const models = new Map<string, AiModelInfo>();
+  for (const raw of catalog.data) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const model = mapModel(raw);
+    if (model && !models.has(model.id)) models.set(model.id, model);
+    if (models.size >= MAX_RELAYED_MODELS) break;
+  }
+  return [...models.values()];
+}
+
+async function fetchOpenAiModels(baseUrl: string, apiKey: string): Promise<AiModelInfo[]> {
+  const list = await fetchSavedCatalog(`${baseUrl}/models`, apiKey);
+  return catalogModels(list, ({ id }) => {
+    if (typeof id !== "string" || !id) return null;
+    return { id, name: id, context_length: null, prompt_price: null, completion_price: null };
+  });
+}
+
 async function fetchLiteLLMModels(baseUrl: string, apiKey: string): Promise<AiModelInfo[]> {
   const root = trimTrailingSlashes(baseUrl).replace(/\/v1$/i, "");
-  const models: AiModelInfo[] = [];
-  const seen = new Set<string>();
-  const push = (model: AiModelInfo | null) => {
-    if (!model || seen.has(model.id) || models.length >= MAX_RELAYED_MODELS) return;
-    seen.add(model.id);
-    models.push(model);
-  };
-
-  const info = await fetchLiteLLMJson(`${root}/model/info`, apiKey);
-  if (info) {
-    if (!Array.isArray(info.data)) throw new Error("Model catalog response is missing the data array");
-    for (const raw of info.data) {
-      if (typeof raw === "object" && raw !== null) push(mapLiteLLMModel(raw as Record<string, unknown>));
-    }
-    return models;
-  }
-
-  const list = await fetchLiteLLMJson(`${root}/v1/models`, apiKey);
-  if (!list || !Array.isArray(list.data)) throw new Error("Model catalog response is missing the data array");
-  for (const raw of list.data) {
-    const id = (raw as Record<string, unknown> | null)?.id;
-    if (typeof id === "string" && id.length > 0) {
-      push({ id, name: id, context_length: null, prompt_price: null, completion_price: null });
-    }
-  }
-  return models;
+  const info = await fetchSavedCatalog(`${root}/model/info`, apiKey, true);
+  return info ? catalogModels(info, mapLiteLLMModel) : fetchOpenAiModels(`${root}/v1`, apiKey);
 }
 
 async function fetchOpenRouterModels(baseUrl: string, free: boolean): Promise<AiModelInfo[]> {
@@ -258,6 +245,11 @@ export async function listProviderModels(opts: {
   baseUrl?: string;
   apiKey?: string;
 }): Promise<ModelCatalogResult> {
+  if (opts.provider === "requesty" || opts.provider === "xindu") {
+    if (!opts.baseUrl || !opts.apiKey?.trim()) throw new Error("A base URL and API key are required");
+    const models = await fetchOpenAiModels(trimTrailingSlashes(opts.baseUrl), opts.apiKey.trim());
+    return { provider: opts.provider, free: opts.free, fetched_at: new Date().toISOString(), models };
+  }
   if (opts.provider === "litellm") {
     if (!opts.baseUrl) throw new Error("A LiteLLM proxy base URL is required");
     const models = await fetchLiteLLMModels(opts.baseUrl, opts.apiKey ?? "");
