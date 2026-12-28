@@ -4,7 +4,7 @@ import type {
   SettingsDto,
   SettingsResponseDto,
 } from "../daemon/src/api/types";
-import { defaultApiKeyProviderSettings } from "../daemon/src/ai/provider-defaults";
+import { defaultApiKeyProviderSettings } from "../shared/ai-provider-defaults";
 
 export const BASE = "http://127.0.0.1:3210";
 

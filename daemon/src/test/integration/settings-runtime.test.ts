@@ -5,6 +5,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { BookmarkRepository } from "../../db/bookmark-repository.js";
 import { EmbeddingRepository } from "../../db/embedding-repository.js";
+import { API_KEY_PROVIDER_IDS, defaultApiKeyProviderSettings } from "../../../../shared/ai-provider-defaults.js";
 import { makeTestDb } from "../helpers/db.js";
 
 let createApp: typeof import("../../server.js").createApp;
@@ -764,6 +765,47 @@ describe("settings-driven AI runtime configuration", () => {
     expect(stored.ai.deepseek.api_key).toBe("deepseek-secret");
     expect(stored.ai.bf16.api_key).toBe("bf16-secret");
     expect(stored.ai.embeddings.openai_compatible.api_key).toBe("embedding-secret");
+  });
+
+  it("redacts API keys for every provider in API_KEY_PROVIDER_IDS", async () => {
+    const app = createApp({
+      db,
+      queue: new JobQueue(),
+      startTime: new Date(),
+      version: "0.0.0-test",
+    });
+
+    // Build a settings payload with a unique secret for every API-key provider.
+    const aiPayload: Record<string, unknown> = {
+      provider: "none",
+      ...defaultApiKeyProviderSettings(),
+    };
+    for (const id of API_KEY_PROVIDER_IDS) {
+      (aiPayload[id] as Record<string, unknown>).api_key = `secret-${id}`;
+    }
+
+    const putRes = await app.request("/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ai: aiPayload }),
+    });
+    expect(putRes.status).toBe(200);
+
+    const getRes = await app.request("/settings");
+    expect(getRes.status).toBe(200);
+    const getJson = (await getRes.json()) as { data: { ai: Record<string, { api_key: string }> } };
+
+    // Every provider in the loop must have its key redacted — no silent gaps.
+    for (const id of API_KEY_PROVIDER_IDS) {
+      expect(getJson.data.ai[id]?.api_key, `api_key for provider "${id}" should be redacted`).toBe("***");
+    }
+
+    // And the stored (unredacted) values must round-trip correctly.
+    const stored = settingsManager.read();
+    const storedAi = stored.ai as unknown as Record<string, { api_key: string }>;
+    for (const id of API_KEY_PROVIDER_IDS) {
+      expect(storedAi[id]?.api_key, `stored api_key for provider "${id}"`).toBe(`secret-${id}`);
+    }
   });
 
   it("rejects non-HTTP AI provider base URLs before they reach runtime fetches", async () => {

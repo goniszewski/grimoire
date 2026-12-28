@@ -14,8 +14,9 @@ import { backupCronError } from "./lib/cron.js";
 import {
   API_KEY_PROVIDER_IDS,
   defaultApiKeyProviderSettings,
+  type ApiKeyProviderId,
   type ApiKeyProviderSettings,
-} from "./ai/provider-defaults.js";
+} from "../../shared/ai-provider-defaults.js";
 
 export type { ApiKeyProviderSettings };
 
@@ -85,6 +86,22 @@ export interface AiSettings {
     openai_compatible: ApiKeyProviderSettings;
   };
 }
+
+// Compile-time guarantee: every `ApiKeyProviderSettings` field in `AiSettings`
+// has a corresponding entry in `API_KEY_PROVIDER_DEFAULTS` (and vice versa).
+// If a provider is added to one but not the other, this assertion fails to
+// compile — preventing the redaction/validation loops from silently missing it.
+type AiSettingsApiKeyProviderKeys = {
+  [K in keyof AiSettings]: AiSettings[K] extends ApiKeyProviderSettings ? K : never;
+}[keyof AiSettings];
+
+type _AssertApiKeyProviderCoverage = [AiSettingsApiKeyProviderKeys] extends [ApiKeyProviderId]
+  ? [ApiKeyProviderId] extends [AiSettingsApiKeyProviderKeys]
+    ? true
+    : never
+  : never;
+
+const _apiKeyProviderCoverageCheck: _AssertApiKeyProviderCoverage = true;
 
 export interface AppSettings {
   autostart: boolean;
