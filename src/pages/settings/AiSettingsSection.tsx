@@ -54,8 +54,8 @@ function SavedModelPicker({ provider, value, onValueChange }: {
 }) {
   const query = useQuery({
     queryKey: settingsKeys.savedModels(provider),
-    queryFn: () => fetchAiModels(provider, false),
-    // Unmounting while editing the key or URL discards the previous account's list.
+    // Cancel the pending request too: a new key must not reuse its first result.
+    queryFn: ({ signal }) => fetchAiModels(provider, false, signal),
     gcTime: 0,
     staleTime: 5 * 60_000,
   });
@@ -484,6 +484,12 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
     );
   }
 
+  function hasSavedCatalog(provider: "requesty" | "xindu") {
+    const saved = data?.data.ai?.[provider];
+    const form = ai[provider];
+    return isKeyRedacted(form.api_key) && saved?.api_key === form.api_key && saved.base_url === form.base_url;
+  }
+
   function renderProviderFields(p: Provider) {
     return (
       <>
@@ -572,7 +578,7 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
                 {(p === "requesty" || p === "xindu") && (
                   <>
                     {renderApiKeyFields(p)}
-                    {isKeyRedacted(ai[p].api_key) && ai[p].base_url === data?.data.ai?.[p]?.base_url ? (
+                    {hasSavedCatalog(p) ? (
                       <SavedModelPicker
                         provider={p}
                         value={ai[p].model}
@@ -612,7 +618,7 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
   }
 
   return (
-    <>
+    <fieldset disabled={saveMutation.isPending} className="min-w-0 space-y-10">
             {/* LLM Provider */}
             <section id="settings-ai" className="scroll-mt-24 space-y-4">
               <div>
@@ -999,6 +1005,6 @@ export function AiSettingsSection({ data, isLoading, isError, onDirtyChange }: A
                 </Button>
               </div>
             )}
-    </>
+    </fieldset>
   );
 }

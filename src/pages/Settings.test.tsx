@@ -1247,13 +1247,42 @@ describe("Settings AI providers", () => {
     });
     mockedGetSettings.mockResolvedValue(saved);
     const updateSettings = api.updateSettings as unknown as ReturnType<typeof vi.fn>;
-    updateSettings.mockResolvedValue(saved);
+    let finishSave!: (settings: typeof saved) => void;
+    updateSettings.mockReturnValueOnce(new Promise<typeof saved>((resolve) => { finishSave = resolve; }));
     render(<Settings />, { wrapper: makeWrapper() });
 
     const key = await screen.findByDisplayValue("***");
     fireEvent.change(key, { target: { value: "replacement-key" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(key).toBeDisabled());
+    await act(async () => finishSave(saved));
     await waitFor(() => expect(key).toHaveValue("***"));
+    expect(key).toBeEnabled();
+  });
+
+  it("discards a pending catalog when a different API key is saved", async () => {
+    const saved = settingsResponse({
+      provider: "requesty",
+      requesty: { api_key: "***", base_url: "https://router.requesty.ai/v1", model: "custom" },
+    });
+    mockedGetSettings.mockResolvedValue(saved);
+    const updateSettings = api.updateSettings as unknown as ReturnType<typeof vi.fn>;
+    updateSettings.mockResolvedValueOnce(saved);
+    let finishFirst!: (models: { id: string; name: string }[]) => void;
+    mockedFetchAiModels
+      .mockReturnValueOnce(new Promise((resolve) => { finishFirst = resolve; }))
+      .mockResolvedValue([{ id: "new-model", name: "New account" }]);
+    render(<Settings />, { wrapper: makeWrapper() });
+
+    const key = await screen.findByDisplayValue("***");
+    await waitFor(() => expect(mockedFetchAiModels).toHaveBeenCalledTimes(1));
+    fireEvent.change(key, { target: { value: "replacement-key" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const picker = await screen.findByRole("combobox", { name: "Requesty model" });
+    await act(async () => finishFirst([{ id: "old-model", name: "Previous account" }]));
+    fireEvent.click(picker);
+    expect(await screen.findByRole("option", { name: /New account/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Previous account/ })).not.toBeInTheDocument();
   });
 
   it("offers Xindu key setup without fetching models until the key is saved", async () => {
@@ -1268,11 +1297,14 @@ describe("Settings AI providers", () => {
     render(<Settings />, { wrapper: makeWrapper() });
 
     expect(await screen.findByRole("link", { name: "Get API key" })).toHaveAttribute("href", "https://xindu.xyz");
-    fireEvent.change(screen.getByPlaceholderText("Xindu API key"), { target: { value: "new-key" } });
+    const key = screen.getByPlaceholderText("Xindu API key");
+    fireEvent.change(key, { target: { value: "***" } });
+    expect(mockedFetchAiModels).not.toHaveBeenCalled();
+    fireEvent.change(key, { target: { value: "new-key" } });
     expect(mockedFetchAiModels).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     fireEvent.click(await screen.findByRole("combobox", { name: "Xindu model" }));
-    expect(mockedFetchAiModels).toHaveBeenCalledWith("xindu", false);
+    expect(mockedFetchAiModels).toHaveBeenCalledWith("xindu", false, expect.any(AbortSignal));
     fireEvent.click(await screen.findByRole("option", { name: "gemini-4-argon" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(updateSettings).toHaveBeenLastCalledWith({

@@ -926,11 +926,12 @@ describe("settings-driven AI runtime configuration", () => {
     }) as unknown as typeof fetch;
 
     for (const api_key of ["", "   "]) {
-      await app.request("/settings", {
+      const saved = await app.request("/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ai: { provider: "xindu", openai: { api_key: "other-key" }, xindu: { api_key } } }),
       });
+      expect(await saved.json()).toMatchObject({ data: { ai: { xindu: { api_key: "" } } } });
       const chat = await app.request("/settings/test-ai", { method: "POST" });
       expect(await chat.json()).toMatchObject({ ok: false });
       const catalog = await app.request("/settings/ai-models?provider=xindu", {

@@ -567,7 +567,7 @@ export function validateSettingsPatch(patch: unknown): string | null {
 
 /** Returns settings with API keys replaced by a sentinel so callers know one is set. */
 function redactApiKeyProvider(provider: ApiKeyProviderSettings): ApiKeyProviderSettings {
-  return { ...provider, api_key: provider.api_key ? "***" : "" };
+  return { ...provider, api_key: provider.api_key.trim() ? "***" : "" };
 }
 
 /** Keys whose string values are URLs that must never carry credentials in API responses. */

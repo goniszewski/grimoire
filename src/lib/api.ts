@@ -1098,9 +1098,14 @@ export async function getDiagnostics(): Promise<{ data: ApiDiagnostics }> {
  * The custom header is required by the daemon so foreign web pages cannot
  * blind-trigger outbound catalog fetches.
  */
-export async function fetchAiModels(provider: ApiAiModelCatalog["provider"], free: boolean): Promise<ApiAiModel[]> {
+export async function fetchAiModels(
+  provider: ApiAiModelCatalog["provider"],
+  free: boolean,
+  signal?: AbortSignal,
+): Promise<ApiAiModel[]> {
   const query = new URLSearchParams({ provider, free: String(free) });
   const res = await apiFetch<ApiAiModelCatalogResponse>(`/settings/ai-models?${query.toString()}`, {
+    signal,
     headers: { "X-LittleImp-Frontend": "1" },
   });
   return res.data.models;
