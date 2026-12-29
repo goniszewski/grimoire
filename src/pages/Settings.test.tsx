@@ -116,6 +116,11 @@ function settingsResponse(aiPatch: Record<string, unknown> = {}) {
       base_url: "https://router.requesty.ai/v1",
       model: "openai/gpt-4o-mini",
     },
+    worldrouter: {
+      api_key: "",
+      base_url: "https://inference-api.worldrouter.ai/v1",
+      model: "gpt-6.1-sol:value-lite",
+    },
     litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
     embeddings: {
       provider: "openai" as const,

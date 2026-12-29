@@ -328,6 +328,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - Save a page from the Share menu with an Apple Shortcut or the installed
   Android web app. On Android, review the shared URL and choose **Save bookmark**.
+- WorldRouter as an AI provider in Settings, with its own API key, base URL
+  (default `https://inference-api.worldrouter.ai/v1`) and model (default
+  `gpt-6.1-sol:value-lite`), sent through the OpenAI-compatible client.
 
 ### Changed
 - The daemon now rejects requests whose `Host` header is an unknown domain name,

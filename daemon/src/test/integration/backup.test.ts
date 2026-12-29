@@ -48,6 +48,15 @@ function requestySettings(prefix: "backup" | "current") {
   };
 }
 
+// Shared fixture for the WorldRouter provider block in settings payloads.
+function worldRouterSettings(prefix: "backup" | "current") {
+  return {
+    api_key: `${prefix}-worldrouter-secret`,
+    base_url: "https://inference-api.worldrouter.ai/v1",
+    model: "gpt-6.1-sol:value-lite",
+  };
+}
+
 // Shared fixture for the LiteLLM proxy block: the key is a proxy virtual key.
 function litellmSettings(prefix: "backup" | "current") {
   return { api_key: `${prefix}-litellm-virtual-key`, base_url: "https://litellm.backup.example", model: `${prefix}-proxy-alias` };
@@ -212,6 +221,7 @@ describe("Backup API", () => {
         },
         cheaperinference: cheaperInferenceSettings("backup"),
         requesty: requestySettings("backup"),
+        worldrouter: worldRouterSettings("backup"),
         litellm: litellmSettings("backup"),
         embeddings: {
           provider: "openai_compatible",
@@ -954,6 +964,7 @@ describe("Backup API", () => {
         },
         cheaperinference: cheaperInferenceSettings("backup"),
         requesty: requestySettings("backup"),
+        worldrouter: worldRouterSettings("backup"),
         litellm: litellmSettings("backup"),
         embeddings: {
           provider: "openai_compatible",
@@ -1014,6 +1025,7 @@ describe("Backup API", () => {
         },
         cheaperinference: cheaperInferenceSettings("current"),
         requesty: requestySettings("current"),
+        worldrouter: worldRouterSettings("current"),
         litellm: litellmSettings("current"),
         embeddings: {
           provider: "openai",
