@@ -160,15 +160,19 @@ export function seedLargeLibrary(db: Database, size: number): LargeLibraryFixtur
     })();
 
     db.exec(`DELETE FROM bookmarks_fts`);
+    db.exec(`DELETE FROM bookmark_fts_rowid`);
+    db.exec(`INSERT INTO bookmark_fts_rowid (bookmark_id) SELECT id FROM bookmarks ORDER BY rowid`);
     db.exec(`
-      INSERT INTO bookmarks_fts (bookmark_id, title, summary, tags, content)
+      INSERT INTO bookmarks_fts (rowid, bookmark_id, title, summary, tags, content)
       SELECT
+        m.fts_rowid,
         b.id,
         COALESCE(b.title, ''),
         COALESCE(bc.summary, b.description, ''),
         COALESCE(GROUP_CONCAT(t.name, ' '), ''),
         COALESCE(bc.markdown, '')
       FROM bookmarks b
+      JOIN bookmark_fts_rowid m ON m.bookmark_id = b.id
       LEFT JOIN bookmark_content bc ON bc.bookmark_id = b.id
       LEFT JOIN bookmark_tags bt ON bt.bookmark_id = b.id
       LEFT JOIN tags t ON t.id = bt.tag_id

@@ -5,6 +5,9 @@
 import type {
   AiModelCatalogResponseDto,
   BackupDestinationDto,
+  BackupDeviceDto,
+  BackupDevicePatchDto,
+  BackupDeviceResponseDto,
   BackupDestinationPatchDto,
   BackupDestinationResponseDto,
   BackupEntryDto,
@@ -251,6 +254,7 @@ export interface ApiEmbeddingRuntimeCapability {
 
 export interface ApiRuntimeCapabilities {
   llm: ApiRuntimeCapability;
+  llm_fallbacks: ApiRuntimeCapability[];
   embeddings: ApiEmbeddingRuntimeCapability;
   capabilities: {
     enrichment: SettingsDto["runtime"]["capabilities"]["enrichment"];
@@ -317,6 +321,7 @@ export interface ApiDiagnostics {
   };
   providers: {
     llm: ApiDiagnosticsProviderStatus;
+    llm_fallbacks: ApiDiagnosticsProviderStatus[];
     embeddings: ApiDiagnosticsProviderStatus;
   };
   backup: {
@@ -359,6 +364,7 @@ export interface ApiS3Config {
 export interface ApiSettings {
   ai: {
     provider: ApiAiProvider;
+    fallbacks: SettingsDto["ai"]["fallbacks"];
     openai: {
       api_key: SettingsDto["ai"]["openai"]["api_key"];
       model: SettingsDto["ai"]["openai"]["model"];
@@ -392,6 +398,11 @@ export interface ApiSettings {
       base_url: SettingsDto["ai"]["cheaperinference"]["base_url"];
       model: SettingsDto["ai"]["cheaperinference"]["model"];
     };
+    requesty: {
+      api_key: SettingsDto["ai"]["requesty"]["api_key"];
+      base_url: SettingsDto["ai"]["requesty"]["base_url"];
+      model: SettingsDto["ai"]["requesty"]["model"];
+    };
     worldrouter: {
       api_key: SettingsDto["ai"]["worldrouter"]["api_key"];
       base_url: SettingsDto["ai"]["worldrouter"]["base_url"];
@@ -405,6 +416,12 @@ export interface ApiSettings {
     embeddings: {
       provider: ApiEmbeddingProvider;
       model: SettingsDto["ai"]["embeddings"]["model"];
+      openai: {
+        api_key: SettingsDto["ai"]["embeddings"]["openai"]["api_key"];
+      };
+      ollama: {
+        base_url: SettingsDto["ai"]["embeddings"]["ollama"]["base_url"];
+      };
       openai_compatible: {
         api_key: SettingsDto["ai"]["embeddings"]["openai_compatible"]["api_key"];
         base_url: SettingsDto["ai"]["embeddings"]["openai_compatible"]["base_url"];
@@ -488,6 +505,11 @@ async function apiFetch<T>(
 
 export async function checkHealth(): Promise<boolean> {
   return (await fetchHealth(`${DAEMON_URL}/health`)) !== null;
+}
+
+/** The running daemon's version from /health, or null when it is unreachable. */
+export async function getDaemonVersion(): Promise<string | null> {
+  return (await fetchHealth(`${DAEMON_URL}/health`))?.version ?? null;
 }
 
 export async function checkHealthAfterRestore(restoredAt: string, healthUrl: string): Promise<boolean> {
@@ -602,13 +624,25 @@ export interface ListBookmarksParams extends LibraryParityFilterParams, LibraryS
 export type LibraryAggregatesParams = Omit<
   ListBookmarksParams,
   "limit" | "offset" | "sort" | "direction" | "archived"
->;
+> & {
+  /**
+   * Cap on the tag and domain lists; omitted, both lists are complete. Named apart
+   * from the listing page `limit`, which is not forwarded here.
+   */
+  list_limit?: number;
+};
 export interface LibraryAggregatesResponse {
   data: {
     total: number;
     categories: Array<{ id: string; name: string; count: number }>;
+    /** Top tags by count; see tags_total/tags_truncated for the uncapped size. */
     tags: Array<{ name: string; count: number }>;
+    tags_total: number;
+    tags_truncated: boolean;
+    /** Top domains by count; see domains_total/domains_truncated for the uncapped size. */
     domains: Array<{ domain: string; count: number }>;
+    domains_total: number;
+    domains_truncated: boolean;
     read: { read: number; unread: number };
     pinned: { pinned: number; unpinned: number };
     read_later: { yes: number; no: number };
@@ -645,6 +679,7 @@ export async function listLibraryAggregates(
   if (params.date_to) q.set("date_to", params.date_to);
   if (params.read_later != null) q.set("read_later", params.read_later ? "true" : "false");
   appendLibraryParityFilters(q, params);
+  if (params.list_limit != null) q.set("list_limit", String(params.list_limit));
   const qs = q.toString();
   return apiFetch<LibraryAggregatesResponse>(`/bookmarks/aggregates${qs ? `?${qs}` : ""}`);
 }
@@ -711,12 +746,39 @@ export async function permanentDeleteBookmark(id: string): Promise<void> {
   await apiFetch<void>(`/bookmarks/${id}/permanent`, { method: "DELETE" });
 }
 
-export async function listTrashedBookmarks(): Promise<BookmarkArrayResponseDto> {
-  return apiFetch<BookmarkArrayResponseDto>("/trash");
+/** GET /trash: newest-first page of trashed bookmarks; pagination.total is the exact trash size. */
+export async function listTrashedBookmarks(
+  params: { limit?: number; offset?: number } = {}
+): Promise<BookmarkListResponseDto> {
+  const q = new URLSearchParams();
+  if (params.limit != null) q.set("limit", String(params.limit));
+  if (params.offset != null) q.set("offset", String(params.offset));
+  const qs = q.toString();
+  return apiFetch<BookmarkListResponseDto>(`/trash${qs ? `?${qs}` : ""}`);
 }
 
 export async function getBookmarkStatus(id: string): Promise<BookmarkPipelineStatusResponseDto> {
   return apiFetch<BookmarkPipelineStatusResponseDto>(`/bookmarks/${id}/status`);
+}
+
+export interface BookmarkStatusEntry {
+  bookmarkId: string;
+  bookmarkStatus: "saved" | "fetched" | "extracted" | "ai_enriched" | "indexed";
+  last_failure: { stage: string; message: string } | null;
+  job: {
+    id: string;
+    type: string;
+    status: string;
+    error: string | null;
+    created_at: string;
+    started_at: string | null;
+    finished_at: string | null;
+  } | null;
+}
+
+export async function getBookmarkStatuses(ids: string[]): Promise<{ data: BookmarkStatusEntry[] }> {
+  const q = new URLSearchParams({ ids: ids.join(",") });
+  return apiFetch(`/bookmarks/status?${q.toString()}`) as Promise<{ data: BookmarkStatusEntry[] }>;
 }
 
 export async function getRelatedBookmarks(id: string, limit = 5): Promise<RelatedBookmarksResponseDto> {
@@ -779,7 +841,10 @@ export async function searchBookmarks(params: SearchParams): Promise<SearchRespo
   appendLibrarySort(q, params);
   if (params.limit != null) q.set("limit", String(params.limit));
   if (params.offset != null) q.set("offset", String(params.offset));
-  return apiFetch<SearchResponseDto>(`/search?${q.toString()}`);
+  // The daemon only runs semantic/hybrid search for browsers that send this header.
+  return apiFetch<SearchResponseDto>(`/search?${q.toString()}`, {
+    headers: { "X-LittleImp-Frontend": "1" },
+  });
 }
 
 // ─── Categories ───────────────────────────────────────────────────────────────
@@ -905,7 +970,8 @@ export async function importBookmarksFile(
 /** Subscribe to import progress via SSE. Returns a cleanup function. */
 export function subscribeToImportProgress(
   importId: string,
-  onProgress: (state: ImportProgressEventDto) => void
+  onProgress: (state: ImportProgressEventDto) => void,
+  onError?: () => void
 ): () => void {
   if (isDemoMode) {
     throw new ApiError(
@@ -922,8 +988,17 @@ export function subscribeToImportProgress(
       // Ignore malformed progress events; the stream can continue.
     }
   });
-  es.onerror = () => es.close();
-  return () => es.close();
+  let closed = false;
+  es.onerror = () => {
+    if (closed) return;
+    closed = true;
+    es.close();
+    onError?.();
+  };
+  return () => {
+    closed = true;
+    es.close();
+  };
 }
 
 // ─── Domains ──────────────────────────────────────────────────────────────────
@@ -1039,9 +1114,12 @@ export async function checkForUpdates(): Promise<{ data: ApiUpdateCheckResult }>
   return apiFetch<{ data: ApiUpdateCheckResult }>("/updates/check");
 }
 
-export async function testAiConnection(): Promise<{ ok: boolean; error?: string }> {
+export async function testAiConnection(
+  provider?: Exclude<ApiAiProvider, "none">
+): Promise<{ ok: boolean; error?: string }> {
   try {
-    return await apiFetch<{ ok: boolean; error?: string }>("/settings/test-ai", {
+    const query = provider ? `?provider=${encodeURIComponent(provider)}` : "";
+    return await apiFetch<{ ok: boolean; error?: string }>(`/settings/test-ai${query}`, {
       method: "POST",
     });
   } catch (err) {
@@ -1050,6 +1128,19 @@ export async function testAiConnection(): Promise<{ ok: boolean; error?: string 
         ok: false,
         error: `Server returned ${err.status}: ${err.detail ?? err.message}`,
       };
+    }
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function testEmbeddingsConnection(): Promise<{ ok: boolean; error?: string; message?: string }> {
+  try {
+    return await apiFetch<{ ok: boolean; error?: string; message?: string }>("/settings/test-embeddings", {
+      method: "POST",
+    });
+  } catch (err) {
+    if (err instanceof ApiError) {
+      return { ok: false, error: `Server returned ${err.status}: ${err.detail ?? err.message}` };
     }
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -1123,6 +1214,10 @@ export interface ApiBackupEntry {
   bookmark_count: BackupEntryDto["bookmark_count"];
   created_at: BackupEntryDto["created_at"];
   source: BackupEntryDto["source"];
+  /** Device that made the snapshot; null for older snapshots and remote entries. */
+  device_id: BackupEntryDto["device_id"];
+  device_name: BackupEntryDto["device_name"];
+  is_this_device: BackupEntryDto["is_this_device"];
 }
 
 export interface ApiBackupResult {
@@ -1131,6 +1226,8 @@ export interface ApiBackupResult {
   bookmark_count: BackupResultDto["bookmark_count"];
   created_at: BackupResultDto["created_at"];
   remote_url?: BackupResultDto["remote_url"];
+  /** Set when S3 is configured but the upload failed; the local backup was kept. */
+  remote_error?: string;
 }
 
 export interface ApiRestoreResult {
@@ -1172,8 +1269,14 @@ export interface ApiEncryptedBackupPackageVerificationResult {
   created_at: EncryptedBackupPackageVerificationResultDto["created_at"];
 }
 
-export async function createBackup(): Promise<BackupResultDto> {
-  return apiFetch<BackupResultDto>("/backup", { method: "POST" });
+/**
+ * Result of POST /backup. `remote_error` is present only when S3 is configured,
+ * the upload failed and the local backup was kept.
+ */
+export type BackupCreateResult = BackupResultDto & { remote_error?: string };
+
+export async function createBackup(): Promise<BackupCreateResult> {
+  return apiFetch<BackupCreateResult>("/backup", { method: "POST" });
 }
 
 export async function listBackups(includeRemote = false): Promise<BackupListResponseDto> {
@@ -1257,6 +1360,25 @@ export async function updateBackupSchedule(
   patch: BackupSchedulePatchDto
 ): Promise<BackupScheduleResponseDto> {
   return apiFetch<BackupScheduleResponseDto>("/backup/schedule", {
+    method: "PUT",
+    body: JSON.stringify(patch),
+  });
+}
+
+// ─── Backup device ────────────────────────────────────────────────────────────
+
+export interface ApiBackupDevice {
+  id: BackupDeviceDto["id"];
+  name: BackupDeviceDto["name"];
+}
+
+export async function getBackupDevice(): Promise<BackupDeviceResponseDto> {
+  return apiFetch<BackupDeviceResponseDto>("/backup/device");
+}
+
+export async function updateBackupDevice(name: string): Promise<BackupDeviceResponseDto> {
+  const patch: BackupDevicePatchDto = { name };
+  return apiFetch<BackupDeviceResponseDto>("/backup/device", {
     method: "PUT",
     body: JSON.stringify(patch),
   });

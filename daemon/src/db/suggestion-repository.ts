@@ -140,6 +140,28 @@ export class SuggestionRepository {
   }
 
   /**
+   * Whether this category pair was ever suggested for merging, in any status and
+   * in either order. Accepted and rejected reviews are final, so a rejected pair
+   * is neither re-suggested nor auto-merged on later agent runs.
+   */
+  hasCategoryMergePair(idA: string, idB: string): boolean {
+    const row = this.db
+      .query<{ found: number }, [string, string, string, string]>(
+        `SELECT 1 AS found
+         FROM (
+           SELECT CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END AS meta
+           FROM agent_suggestions
+           WHERE type = 'merge_categories'
+         )
+         WHERE (json_extract(meta, '$.categoryIdA') = ? AND json_extract(meta, '$.categoryIdB') = ?)
+            OR (json_extract(meta, '$.categoryIdA') = ? AND json_extract(meta, '$.categoryIdB') = ?)
+         LIMIT 1`
+      )
+      .get(idA, idB, idB, idA);
+    return !!row;
+  }
+
+  /**
    * Check whether an equivalent pending suggestion already exists.
    * Prevents the agent from flooding the queue with duplicates across runs.
    *

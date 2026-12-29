@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
+import * as dns from "node:dns/promises";
 import { createApp } from "../../server.js";
 import { JobQueue } from "../../queue.js";
 import { makeTestDb } from "../helpers/db.js";
@@ -24,8 +25,14 @@ describe("Updates API", () => {
   let db: Database;
   let originalFetch: typeof globalThis.fetch;
   let calls: FetchCall[];
+  let dnsLookup: ReturnType<typeof spyOn<typeof dns, "lookup">>;
 
   beforeEach(() => {
+    // The route resolves the source host (SSRF guard) before it calls fetch.
+    // Stub that lookup so results never depend on the machine's DNS answers.
+    dnsLookup = spyOn(dns, "lookup").mockImplementation(
+      (async () => [{ address: "93.184.216.34", family: 4 }]) as unknown as typeof dns.lookup
+    );
     db = makeTestDb();
     app = createApp({ db, queue: new JobQueue(), startTime: new Date(), version: "0.0.0-test" });
     originalFetch = globalThis.fetch;
@@ -34,7 +41,48 @@ describe("Updates API", () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    dnsLookup.mockRestore();
     db.close();
+  });
+
+  it("GET /updates/check uses LITTLEIMP_UPDATE_SOURCE when it is set", async () => {
+    const original = process.env.LITTLEIMP_UPDATE_SOURCE;
+    process.env.LITTLEIMP_UPDATE_SOURCE = "https://mirror.example.com/releases";
+    try {
+      globalThis.fetch = (async (url, init) => {
+        calls.push({ url: String(url), init });
+        return releasesResponse(
+          newerReleaseFixtures({ beta: "2026-05-19T10:00:00Z", stable: "2026-05-18T10:00:00Z" })
+        );
+      }) as typeof fetch;
+
+      const res = await app.request(`/updates/check?channel=stable`);
+
+      expect(res.status).toBe(200);
+      expect(calls[0]?.url).toBe("https://mirror.example.com/releases");
+    } finally {
+      if (original === undefined) delete process.env.LITTLEIMP_UPDATE_SOURCE;
+      else process.env.LITTLEIMP_UPDATE_SOURCE = original;
+    }
+  });
+
+  it("GET /updates/check still rejects a private LITTLEIMP_UPDATE_SOURCE", async () => {
+    const original = process.env.LITTLEIMP_UPDATE_SOURCE;
+    process.env.LITTLEIMP_UPDATE_SOURCE = "http://127.0.0.1:9/releases";
+    try {
+      globalThis.fetch = (async (url, init) => {
+        calls.push({ url: String(url), init });
+        return releasesResponse([]);
+      }) as typeof fetch;
+
+      const res = await app.request(`/updates/check?channel=stable`);
+
+      expect(res.status).toBe(422);
+      expect(calls).toHaveLength(0);
+    } finally {
+      if (original === undefined) delete process.env.LITTLEIMP_UPDATE_SOURCE;
+      else process.env.LITTLEIMP_UPDATE_SOURCE = original;
+    }
   });
 
   it("GET /updates/check reports the newest compatible release from the default source", async () => {
@@ -47,7 +95,9 @@ describe("Updates API", () => {
 
     const res = await app.request(`/updates/check?channel=stable`);
 
-    expect(res.status).toBe(200);
+    // Compare the body too, so a failure shows the problem detail.
+    expect({ status: res.status, body: await res.clone().json() }).toMatchObject({ status: 200 });
+    expect(dnsLookup).toHaveBeenCalledWith("api.github.com", { all: true });
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe(DEFAULT_UPDATE_SOURCE);
     expect(calls[0].init?.headers).toEqual({
@@ -93,20 +143,37 @@ describe("Updates API", () => {
     expect(problem.detail).toContain("channel must be stable or beta");
   });
 
-  it("GET /updates/check rejects arbitrary source query parameters", async () => {
+  it.each([
+    ["private/loopback", "http://127.0.0.1:11434/releases", "private or loopback"],
+    ["embedded credentials in", "https://user:pass@example.com/releases", "embedded credentials"],
+  ])("GET /updates/check rejects %s source query parameters", async (_label, source, detail) => {
     globalThis.fetch = (async (url, init) => {
       calls.push({ url: String(url), init });
       return releasesResponse([]);
     }) as typeof fetch;
 
-    const res = await app.request(
-      `/updates/check?source=${encodeURIComponent("http://127.0.0.1:11434/releases")}`
-    );
+    const res = await app.request(`/updates/check?source=${encodeURIComponent(source)}`);
 
     expect(res.status).toBe(422);
     expect(calls).toHaveLength(0);
     const problem = await res.json() as { detail?: string };
-    expect(problem.detail).toContain("source query parameter is not accepted");
+    expect(problem.detail).toContain(detail);
+  });
+
+  it("GET /updates/check accepts a public source query parameter", async () => {
+    globalThis.fetch = (async (url, init) => {
+      calls.push({ url: String(url), init });
+      return releasesResponse(
+        newerReleaseFixtures({ beta: "2026-05-19T10:00:00Z", stable: "2026-05-18T10:00:00Z" })
+      );
+    }) as typeof fetch;
+
+    const res = await app.request(
+      `/updates/check?channel=stable&source=${encodeURIComponent("https://mirror.example.com/releases")}`
+    );
+
+    expect(res.status).toBe(200);
+    expect(calls[0]?.url).toBe("https://mirror.example.com/releases");
   });
 
   it("GET /updates/check includes the source and HTTP status when the release source fails", async () => {

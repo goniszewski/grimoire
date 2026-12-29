@@ -454,4 +454,46 @@ describe("CategoryDetail", () => {
     expect(await screen.findByText("Category not found")).toBeInTheDocument();
     expect(mockedListBookmarks).not.toHaveBeenCalled();
   });
+  it("closes an open metadata editor when navigating to another category", async () => {
+    mockedListCategories.mockResolvedValue({
+      data: [
+        makeApiCategory({
+          id: "cat-ai",
+          name: "AI",
+          parent_id: null,
+          description: "ALPHA DESC",
+          slug: "alpha",
+          children: [
+            makeApiCategory({
+              id: "cat-agents",
+              name: "Agents",
+              parent_id: "cat-ai",
+              description: "Beta desc",
+              slug: "beta",
+              bookmark_count: 1,
+            }),
+          ],
+        }),
+      ],
+    });
+    mockedListBookmarks.mockResolvedValue(
+      bookmarkResponse([], { total: 0, limit: 20, offset: 0, has_more: false })
+    );
+    (api.updateCategory as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: makeApiCategory({ id: "cat-agents", name: "Agents" }),
+    });
+
+    renderCategoryDetail();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit metadata" }));
+    expect(screen.getByLabelText("Description")).toHaveValue("ALPHA DESC");
+
+    fireEvent.click(screen.getByRole("button", { name: /Agents/ }));
+
+    expect(await screen.findByRole("heading", { name: "Agents" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save metadata" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Edit metadata" }));
+    expect(screen.getByLabelText("Description")).toHaveValue("Beta desc");
+    expect(api.updateCategory).not.toHaveBeenCalled();
+  });
 });

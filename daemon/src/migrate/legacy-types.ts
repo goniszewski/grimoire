@@ -193,7 +193,11 @@ export interface LegacyApplySummary {
   tagsReused: number;
   bookmarksCreated: number;
   bookmarksMerged: number;
+  /** Subset of bookmarksMerged: trashed local rows restored by --merge. */
+  bookmarksRestored: number;
   bookmarksSkipped: number;
+  /** Subset of bookmarksSkipped: URLs whose local row is in Trash (no --merge). */
+  bookmarksSkippedInTrash: number;
   bookmarksFailed: number;
   mediaImported: number;
   mediaSkipped: number;

@@ -11,6 +11,7 @@
 
 import { ExtractionResult } from "./types.js";
 import { version as APP_VERSION } from "../../../package.json";
+import { abortable } from "../../lib/abortable.js";
 
 const GITHUB_API = "https://api.github.com";
 const TIMEOUT_MS = 15_000;
@@ -49,20 +50,27 @@ async function ghFetch(path: string): Promise<unknown> {
       signal: controller.signal,
     });
     if (!res.ok) throw new Error(`GitHub API ${res.status}: ${path}`);
-    return await res.json();
+    return await abortable(controller.signal, res.json());
   } finally {
     clearTimeout(timer);
   }
 }
 
-/** Parse owner/repo from a github.com URL. */
+/**
+ * Parse owner/repo from a github.com repository root URL (`/owner/repo`, or
+ * `/owner/repo/tree/<branch>`). Deeper paths (pull requests, files, wiki,
+ * releases, commits, ...) are not the repository page and return null so they
+ * fall through to the generic HTML extractor instead of becoming the README.
+ */
 export function parseGitHubUrl(url: string): { owner: string; repo: string } | null {
   try {
     const u = new URL(url);
     // GitHub redirects www.github.com to github.com; treat both as canonical.
     if (u.hostname.replace(/^www\./, "") !== "github.com") return null;
     const parts = u.pathname.split("/").filter(Boolean);
-    if (parts.length < 2) return null;
+    const isRepoRoot = parts.length === 2;
+    const isBranchRoot = parts.length === 4 && parts[2] === "tree";
+    if (!isRepoRoot && !isBranchRoot) return null;
     // A trailing .git is common in pasted repo URLs; the API rejects it.
     return { owner: parts[0], repo: parts[1].replace(/\.git$/, "") };
   } catch {

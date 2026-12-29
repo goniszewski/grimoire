@@ -1,4 +1,5 @@
 import { Hono, Context } from "hono";
+import { parseIntParam, parseStrictIntParam } from "../lib/query-params.js";
 import { Database } from "bun:sqlite";
 import { SearchRepository, SearchMode } from "../db/search-repository.js";
 import { resolveRuntimeSettings } from "../runtime-settings.js";
@@ -8,13 +9,7 @@ interface SearchDeps {
   db: Database;
 }
 
-function parseIntParam(val: string | null | undefined, fallback: number, min = 0): number {
-  if (!val) return fallback;
-  const n = parseInt(val, 10);
-  return isNaN(n) ? fallback : Math.max(n, min);
-}
-
-function problem(c: Context, status: 400 | 422, title: string, detail?: string) {
+function problem(c: Context, status: 400 | 403 | 422, title: string, detail?: string) {
   return c.json(
     {
       type: `https://littleimp.app/problems/${title.toLowerCase().replace(/\s+/g, "-")}`,
@@ -27,6 +22,16 @@ function problem(c: Context, status: 400 | 422, title: string, detail?: string) 
   );
 }
 
+/**
+ * A request sent by a browser that did not come from the app. Browsers mark
+ * their requests with Sec-Fetch-Site or Origin; scripts send neither. Only the
+ * app (and clients that pass a CORS preflight) can add the custom header.
+ */
+function isForeignBrowserRequest(c: Context): boolean {
+  const fromBrowser = c.req.header("sec-fetch-site") !== undefined || c.req.header("origin") !== undefined;
+  return fromBrowser && c.req.header("x-littleimp-frontend") !== "1";
+}
+
 export function createSearchRoute(deps: SearchDeps): Hono {
   const router = new Hono();
   const repo = new SearchRepository(deps.db);
@@ -35,8 +40,13 @@ export function createSearchRoute(deps: SearchDeps): Hono {
   router.get("/search", async (c: Context) => {
     const q = c.req.query("q") ?? undefined;
     const rawMode = c.req.query("mode") ?? "keyword";
-    const limit = Math.min(parseIntParam(c.req.query("limit"), 20), 100);
-    const offset = parseIntParam(c.req.query("offset"), 0);
+    const rawLimit = parseStrictIntParam(c.req.query("limit"), 20, 1);
+    const rawOffset = parseStrictIntParam(c.req.query("offset"), 0, 0);
+    if (rawLimit === null || rawOffset === null) {
+      return problem(c, 422, "Unprocessable Entity", "limit must be an integer >= 1 and offset an integer >= 0");
+    }
+    const limit = Math.min(rawLimit, 100);
+    const offset = rawOffset;
     const parsedFilters = parseBookmarkRouteFilters((name) => c.req.query(name), (name) => c.req.queries(name));
     const parsedSort = parseBookmarkRouteSort((name) => c.req.query(name));
 
@@ -51,6 +61,13 @@ export function createSearchRoute(deps: SearchDeps): Hono {
       return problem(c, 422, "Unprocessable Entity", parsedSort.detail);
     }
     const mode = rawMode as SearchMode;
+
+    // Semantic/hybrid call the embedding provider, so web pages must not be
+    // able to trigger them with a blind navigation or `<img>` request.
+    if ((mode === "semantic" || mode === "hybrid") && isForeignBrowserRequest(c)) {
+      return problem(c, 403, "Forbidden",
+        `mode=${mode} requires the X-LittleImp-Frontend header for browser requests`);
+    }
 
     const { embeddingConfig } = resolveRuntimeSettings();
 

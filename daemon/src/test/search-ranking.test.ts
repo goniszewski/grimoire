@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import { Database } from "bun:sqlite";
 import { BookmarkRepository } from "../db/bookmark-repository.js";
-import { SearchRepository } from "../db/search-repository.js";
+import { SearchRepository, replaceBookmarkFtsRow } from "../db/search-repository.js";
 import { makeTestDb } from "./helpers/db.js";
 
 describe("keyword search ranking", () => {
@@ -15,11 +15,12 @@ describe("keyword search ranking", () => {
 
   function add(name: string, fields: { title?: string; tags?: string; content?: string }) {
     const bookmark = bookmarks.create(`https://example.com/${name}`, fields.title ?? "Untitled page");
-    db.run("DELETE FROM bookmarks_fts WHERE bookmark_id = ?", [bookmark.id]);
-    db.run(
-      "INSERT INTO bookmarks_fts (bookmark_id, title, summary, tags, content) VALUES (?, ?, '', ?, ?)",
-      [bookmark.id, fields.title ?? "Untitled page", fields.tags ?? "", fields.content ?? ""]
-    );
+    replaceBookmarkFtsRow(db, bookmark.id, {
+      title: fields.title ?? "Untitled page",
+      summary: "",
+      tags: fields.tags ?? "",
+      content: fields.content ?? "",
+    });
     return bookmark.id;
   }
 

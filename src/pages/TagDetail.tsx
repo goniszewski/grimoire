@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { ArrowLeft, Calendar, ExternalLink, Hash, Loader2, Pencil, Search, Tags as TagsIcon } from "lucide-react";
 import { listBookmarks, listTags, updateTag, type ApiBookmark, type ApiTag } from "@/lib/api";
-import { bookmarkKeys } from "@/hooks/use-bookmarks";
+import { bookmarkKeys, replaceStoredLibraryTag } from "@/hooks/use-bookmarks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { openBookmarkExternal } from "@/lib/bookmark-open";
@@ -168,14 +168,19 @@ const TagDetail = () => {
     queryClient.invalidateQueries({ queryKey: bookmarkKeys.archive });
     queryClient.invalidateQueries({ queryKey: bookmarkKeys.trash });
     queryClient.invalidateQueries({ queryKey: ["search"] });
+    // Sidebar tag list and counts, and any open bookmark detail showing the tag.
+    queryClient.invalidateQueries({ queryKey: [...bookmarkKeys.all, "aggregates"] });
+    queryClient.invalidateQueries({ queryKey: ["bookmark-detail"] });
   }
 
   const renameMutation = useMutation({
-    mutationFn: async ({ id, name, description }: { id: string; name: string; description: string | null }) => {
+    mutationFn: async ({ id, name, description }: { id: string; name: string; description: string | null; previousName?: string }) => {
       const response = await updateTag(id, { name, description });
       return response.data;
     },
-    onSuccess: (response) => {
+    onSuccess: (response, { previousName }) => {
+      // Keep a saved library tag filter pointing at the renamed tag.
+      if (previousName) replaceStoredLibraryTag(previousName, response.name);
       applyRenamedTagToCache(queryClient, response);
       invalidateTagAffectedQueries();
       setRenameOpen(false);
@@ -384,7 +389,7 @@ const TagDetail = () => {
         onSubmit={({ name, description }) => {
           if (!tag) return;
           setRenameError(null);
-          renameMutation.mutate({ id: tag.id, name, description });
+          renameMutation.mutate({ id: tag.id, name, description, previousName: tag.name });
         }}
       />
 

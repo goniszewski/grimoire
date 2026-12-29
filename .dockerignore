@@ -5,7 +5,11 @@ daemon/node_modules/
 # Build outputs
 dist/
 build/
-*.log
+**/*.log
+
+# Portable toolchain and release artifacts
+local/
+release/
 
 # Git
 .git/
@@ -26,17 +30,28 @@ docker-compose*
 .DS_Store
 Thumbs.db
 
-# Environment files
-.env
-.env.local
-.env.*.local
+# Environment files (at any depth, e.g. daemon/.env with API keys)
+**/.env
+**/.env.*
+!**/.env.example
 
-# Test files
+# Test files (at any depth)
 coverage/
-*.test.ts
-*.test.tsx
-*.spec.ts
-*.spec.tsx
+**/*.test.ts
+**/*.test.tsx
+**/*.spec.ts
+**/*.spec.tsx
+
+# Local runtime data — never send user databases/uploads in the build context
+data/
+test-results/
+
+# Task board and agent working dirs
+tasks/
+.claude/
+.omc/
+.reasonix/
+.agent/
 
 # Temporary files
 *.tmp

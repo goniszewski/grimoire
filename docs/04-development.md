@@ -4,7 +4,7 @@ Run the React UI and the Bun daemon from a source checkout.
 
 ## Prerequisites
 
-- Node.js + npm (frontend)
+- Node.js 20 or later + npm (frontend)
 - [Bun](https://bun.sh/docs/installation) 1.x (daemon)
 
 ## Setup
@@ -90,7 +90,7 @@ for installer compatibility.
 
 ```sh
 HOMEBREW_TEST_ARCHIVE_DIR=/absolute/path/to/verified-archives \
-HOMEBREW_TEST_EXPECTED_VERSION=1.4.0 \
+HOMEBREW_TEST_EXPECTED_VERSION=1.6.2 \
 HOMEBREW_TEST_PORT=13210 npm run test:homebrew
 ```
 
@@ -105,7 +105,7 @@ mode. Without the older formula, the test exercises a same-version reinstall.
 
 For the v1.3 release, after merging an approved PR into `main`:
 
-1. Require a clean `main` at the exact remote commit and a `v1.4.0` tag at
+1. Require a clean `main` at the exact remote commit and a `v1.6.2` tag at
    that commit. Build both archives from that checkout with
    `npm run package:release`, then sign them with
    `scripts/sign-release-artifacts.sh`. Run
@@ -118,7 +118,7 @@ For the v1.3 release, after merging an approved PR into `main`:
    Commit the reviewed public formula and metadata changes to `main`.
    If any archive changes, rebuild, sign, and verify it again before updating
    pins. No separate tap repository is needed.
-3. Run `HOMEBREW_TEST_EXPECTED_VERSION=1.4.0 npm run test:homebrew:published`
+3. Run `HOMEBREW_TEST_EXPECTED_VERSION=1.6.2 npm run test:homebrew:published`
    on clean macOS and Linux Homebrew hosts. Record the public URL/download,
    service health, and data-preservation results before declaring support.
 
@@ -153,8 +153,13 @@ once against the release candidate as well.
   journey (`e2e-real-daemon`), and the static demo smoke (`demo`).
 - Request-body caps are verified by focused daemon tests: declared,
   chunked, and under-declared oversized bodies are rejected with `413`.
-  Limits: 64 KiB default JSON, `/capture` 256 KiB, `/settings` 512 KiB,
-  `/import` 10 MiB. See [SECURITY.md](../SECURITY.md) for the full boundary.
+  Limits: 256 KiB default for mutating routes; 64 KiB for backup, restore,
+  reprocess, integration-token, and other control routes; 640 KiB for
+  `POST /bookmarks` and `PUT /bookmarks/:id` (notes up to 100 000
+  characters); `/capture` 256 KiB; `/settings` 512 KiB; `/import` and
+  `/import/preview` 10 MiB. The source of truth is `bodyLimitFor` in
+  `daemon/src/server.ts`. See [SECURITY.md](../SECURITY.md) for the full
+  boundary.
 - The daemon remains loopback-only by default (`127.0.0.1:3210`, Docker
   `127.0.0.1:3210:3210`); any non-loopback origin must be an exact
   `CORS_ORIGINS` entry behind an authenticated proxy, never a wildcard.

@@ -238,6 +238,16 @@
               }
             }
           },
+          "413": {
+            "description": "Request body exceeds the 640 KiB bookmark JSON limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Invalid URL or missing url field",
             "content": {
@@ -316,20 +326,20 @@
             "name": "date_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound",
+            "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound"
+              "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "date_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound",
+            "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound"
+              "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
@@ -404,20 +414,20 @@
             "name": "last_opened_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound for last opened time",
+            "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound for last opened time"
+              "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "last_opened_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound for last opened time",
+            "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound for last opened time"
+              "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
@@ -686,7 +696,7 @@
           "Bookmarks"
         ],
         "summary": "Return page-independent active-library aggregate counts.",
-        "description": "Counts categories, tags, domains, read state, pinned/starred state, and read-later state for active bookmarks under the same approved library filter context as bookmark listing. Pagination and sorting are intentionally ignored.",
+        "description": "Counts categories, tags, domains, read state, pinned/starred state, and read-later state for active bookmarks under the same approved library filter context as bookmark listing. Pagination and sorting are intentionally ignored, including `limit`. The tag and domain lists are complete unless `list_limit` is given; then each is capped at that many rows and `tags_total`/`domains_total` with the `*_truncated` flags report the uncapped size. GET /tags and GET /domains also return complete lists.",
         "operationId": "getBookmarksAggregates",
         "parameters": [
           {
@@ -747,20 +757,20 @@
             "name": "date_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound",
+            "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound"
+              "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "date_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound",
+            "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound"
+              "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
@@ -835,20 +845,31 @@
             "name": "last_opened_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound for last opened time",
+            "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound for last opened time"
+              "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "last_opened_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound for last opened time",
+            "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound for last opened time"
+              "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
+            }
+          },
+          {
+            "name": "list_limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum tag rows and domain rows to return, each list capped separately (default: no cap)",
+            "schema": {
+              "type": "integer",
+              "description": "Maximum tag rows and domain rows to return, each list capped separately (default: no cap)",
+              "minimum": 1
             }
           }
         ],
@@ -978,8 +999,18 @@
               }
             }
           },
+          "413": {
+            "description": "Request body exceeds the 640 KiB bookmark JSON limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          },
           "422": {
-            "description": "Invalid patch field",
+            "description": "Invalid patch field or unknown category_id",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1223,15 +1254,51 @@
         "tags": [
           "Bookmarks"
         ],
-        "summary": "List trashed bookmarks.",
+        "summary": "List trashed bookmarks with the exact trash total.",
+        "description": "Returns trashed bookmarks newest first. `pagination.total` is the exact number of bookmarks in the trash even when it exceeds one page.",
         "operationId": "getTrash",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 500)",
+            "schema": {
+              "type": "integer",
+              "description": "Page size (default 500)",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Rows to skip (default 0)",
+            "schema": {
+              "type": "integer",
+              "description": "Rows to skip (default 0)",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Trashed bookmarks",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BookmarkArrayResponse"
+                  "$ref": "#/components/schemas/BookmarkListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid limit or offset",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -1294,6 +1361,65 @@
           },
           "422": {
             "description": "Embedding provider is not configured",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "x-grimoire-source-method": "GET"
+      }
+    },
+    "/bookmarks/status": {
+      "get": {
+        "tags": [
+          "Bookmarks"
+        ],
+        "summary": "Batch pipeline status for many bookmarks in one request.",
+        "description": "List views poll this instead of one `GET /bookmarks/:id/status` per card. Unknown ids are omitted from the response.",
+        "operationId": "getBookmarksStatus",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated bookmark ids, at most 500 per request",
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated bookmark ids, at most 500 per request"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pipeline status for each requested id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Response data",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "description": "Pipeline status per requested bookmark",
+                      "items": {
+                        "$ref": "#/components/schemas/BookmarkPipelineStatus"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid ids parameter",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1552,6 +1678,7 @@
           "Search"
         ],
         "summary": "Search bookmarks by keyword, semantic, or hybrid mode.",
+        "description": "Semantic and hybrid modes call the embedding provider. A browser request for them (one with a Sec-Fetch-Site or Origin header) must send the X-LittleImp-Frontend header, as the app does, so that web pages cannot trigger provider calls. Scripts that send neither header are unaffected.",
         "operationId": "getSearch",
         "parameters": [
           {
@@ -1637,20 +1764,20 @@
             "name": "date_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound",
+            "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound"
+              "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "date_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound",
+            "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound"
+              "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
@@ -1725,20 +1852,20 @@
             "name": "last_opened_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound for last opened time",
+            "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound for last opened time"
+              "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "last_opened_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound for last opened time",
+            "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound for last opened time"
+              "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
@@ -1809,6 +1936,16 @@
           },
           "400": {
             "description": "Invalid FTS query syntax",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Semantic or hybrid search from a browser without the X-LittleImp-Frontend header",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1999,6 +2136,7 @@
           "Categories"
         ],
         "summary": "Delete a category.",
+        "description": "Bookmarks in the category become uncategorized. Child categories move up to the deleted category's parent; a child whose name already exists at that level is renamed with a numeric suffix such as `News (2)`.",
         "operationId": "deleteCategoriesId",
         "parameters": [
           {
@@ -2846,8 +2984,55 @@
         "tags": [
           "Settings"
         ],
-        "summary": "Test connectivity to the configured LLM provider.",
+        "summary": "Test connectivity to the configured LLM provider, or to one fallback provider.",
+        "description": "Without a query this tests the primary provider. Pass provider to test a specific provider using its saved settings, for example a fallback.",
         "operationId": "postSettingsTestAi",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "description": "Provider to test using its saved settings",
+            "schema": {
+              "type": "string",
+              "description": "Provider to test using its saved settings",
+              "enum": [
+                "openai",
+                "ollama",
+                "anthropic",
+                "openrouter",
+                "openai_compatible",
+                "deepseek",
+                "cheaperinference",
+                "requesty",
+                "worldrouter",
+                "litellm"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Connectivity result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectivityTestResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-grimoire-source-method": "POST"
+      }
+    },
+    "/settings/test-embeddings": {
+      "post": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Test the configured embedding provider by embedding a short probe string.",
+        "operationId": "postSettingsTestEmbeddings",
         "responses": {
           "200": {
             "description": "Connectivity result",
@@ -3154,6 +3339,97 @@
           },
           "500": {
             "description": "Schedule settings could not be saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          }
+        },
+        "x-grimoire-source-method": "PUT"
+      }
+    },
+    "/backup/device": {
+      "get": {
+        "tags": [
+          "Backup"
+        ],
+        "summary": "Read this device's backup ID and label.",
+        "operationId": "getBackupDevice",
+        "responses": {
+          "200": {
+            "description": "This device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupDeviceResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-grimoire-source-method": "GET"
+      },
+      "put": {
+        "tags": [
+          "Backup"
+        ],
+        "summary": "Rename this device; the label is recorded in the snapshots it makes.",
+        "operationId": "putBackupDevice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupDevicePatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Renamed device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupDeviceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed or non-object JSON body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid device name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Device name could not be saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "device.json could not be read; this device is using a temporary ID",
             "content": {
               "application/json": {
                 "schema": {
@@ -3869,20 +4145,20 @@
             "name": "date_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound",
+            "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound"
+              "description": "Inclusive lower bound on saved time: ISO 8601 date (YYYY-MM-DD, a UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "date_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound",
+            "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound"
+              "description": "Inclusive upper bound on saved time: ISO 8601 date (YYYY-MM-DD, through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
@@ -3957,20 +4233,20 @@
             "name": "last_opened_from",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time lower bound for last opened time",
+            "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time lower bound for last opened time"
+              "description": "Inclusive lower bound for last opened time: ISO 8601 date (UTC day) or date-time with offset (compared as a UTC instant)"
             }
           },
           {
             "name": "last_opened_to",
             "in": "query",
             "required": false,
-            "description": "Inclusive ISO date or date-time upper bound for last opened time",
+            "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)",
             "schema": {
               "type": "string",
-              "description": "Inclusive ISO date or date-time upper bound for last opened time"
+              "description": "Inclusive upper bound for last opened time: ISO 8601 date (through the end of that UTC day) or date-time with offset (compared as a UTC instant)"
             }
           }
         ],
@@ -4192,12 +4468,112 @@
       }
     },
     "/capture/bookmarklet": {
+      "post": {
+        "tags": [
+          "Integrations"
+        ],
+        "summary": "Save a page from the bookmarklet bridge window.",
+        "description": "Called by the bridge window's Save button. It takes no integration token and is protected by the daemon's origin check, so web pages cannot call it. It behaves like `POST /capture` otherwise.",
+        "operationId": "postCaptureBookmarklet",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing active bookmark returned idempotently",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureResponse"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Bookmark captured and ingest queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin is not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "URL already exists in trash or archive",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds local JSON limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid capture request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Capture could not be persisted",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "x-grimoire-source-method": "POST"
+      },
       "get": {
         "tags": [
           "Integrations"
         ],
         "summary": "Bookmarklet capture bridge page.",
-        "description": "The browser bookmarklet opens this top-level HTML bridge to escape restrictive host-page frame CSP. The bridge is non-mutating, receives the capture payload and integration token only through a constrained postMessage handshake, and performs the authenticated same-origin POST /capture from the daemon origin. It is designed for the Settings → Browser Integration bookmarklet flow.",
+        "description": "The browser bookmarklet opens this top-level HTML bridge to escape restrictive host-page frame CSP. The bridge receives the page URL, title and selected text in the URL fragment, shows them, and saves only when the user clicks Save. No integration token is involved. It is designed for the Settings → Browser Integration bookmarklet flow.",
         "operationId": "getCaptureBookmarklet",
         "responses": {
           "200": {
@@ -4220,7 +4596,7 @@
           "Integrations"
         ],
         "summary": "Bookmarklet capture bridge script.",
-        "description": "Same-origin JavaScript for the bookmarklet bridge page. It accepts one postMessage request from its opener, sends the authenticated POST /capture, returns the HTTP result through postMessage, and closes the bridge window.",
+        "description": "Same-origin JavaScript for the bookmarklet bridge page. On Save it sends POST /capture/bookmarklet and reports the result in the bridge window.",
         "operationId": "getCaptureBookmarkletJs",
         "responses": {
           "200": {
@@ -5336,17 +5712,35 @@
           },
           "tags": {
             "type": "array",
-            "description": "Tag counts",
+            "description": "Tag counts ordered by count desc then name; capped only when `list_limit` is given",
             "items": {
               "$ref": "#/components/schemas/BookmarkAggregateTag"
             }
           },
+          "tags_total": {
+            "type": "integer",
+            "description": "Distinct tags matching the filter context before `list_limit`",
+            "minimum": 0
+          },
+          "tags_truncated": {
+            "type": "boolean",
+            "description": "Whether tags was cut at `list_limit`; use GET /tags for the full list"
+          },
           "domains": {
             "type": "array",
-            "description": "Domain counts",
+            "description": "Domain counts ordered by count desc then domain; capped only when `list_limit` is given",
             "items": {
               "$ref": "#/components/schemas/BookmarkAggregateDomain"
             }
+          },
+          "domains_total": {
+            "type": "integer",
+            "description": "Distinct domains matching the filter context before `list_limit`",
+            "minimum": 0
+          },
+          "domains_truncated": {
+            "type": "boolean",
+            "description": "Whether domains was cut at `list_limit`; use GET /domains for the full list"
           },
           "read": {
             "$ref": "#/components/schemas/BookmarkReadAggregate"
@@ -5362,7 +5756,11 @@
           "total",
           "categories",
           "tags",
+          "tags_total",
+          "tags_truncated",
           "domains",
+          "domains_total",
+          "domains_truncated",
           "read",
           "pinned",
           "read_later"
@@ -8093,9 +8491,19 @@
             "description": "Bookmarks merged into existing URLs",
             "minimum": 0
           },
+          "bookmarksRestored": {
+            "type": "integer",
+            "description": "Subset of bookmarksMerged: bookmarks in Trash restored because --merge was passed",
+            "minimum": 0
+          },
           "bookmarksSkipped": {
             "type": "integer",
             "description": "Bookmarks skipped",
+            "minimum": 0
+          },
+          "bookmarksSkippedInTrash": {
+            "type": "integer",
+            "description": "Subset of bookmarksSkipped: URLs left in Trash because --merge was not passed",
             "minimum": 0
           },
           "bookmarksFailed": {
@@ -8213,6 +8621,7 @@
               "openai_compatible",
               "deepseek",
               "cheaperinference",
+              "requesty",
               "worldrouter",
               "litellm",
               "none"
@@ -8281,6 +8690,13 @@
           "llm": {
             "$ref": "#/components/schemas/RuntimeLlmCapability"
           },
+          "llm_fallbacks": {
+            "type": "array",
+            "description": "Fallback LLM providers in order, including ones that are not fully configured",
+            "items": {
+              "$ref": "#/components/schemas/RuntimeLlmCapability"
+            }
+          },
           "embeddings": {
             "$ref": "#/components/schemas/RuntimeEmbeddingCapability"
           },
@@ -8315,6 +8731,7 @@
         },
         "required": [
           "llm",
+          "llm_fallbacks",
           "embeddings",
           "capabilities"
         ],
@@ -8361,10 +8778,31 @@
                   "openai_compatible",
                   "deepseek",
                   "cheaperinference",
+                  "requesty",
                   "worldrouter",
                   "litellm",
                   "none"
                 ]
+              },
+              "fallbacks": {
+                "type": "array",
+                "description": "Ordered fallback LLM providers tried when the primary fails. Each uses its own saved settings",
+                "items": {
+                  "type": "string",
+                  "description": "Fallback LLM provider",
+                  "enum": [
+                    "openai",
+                    "ollama",
+                    "anthropic",
+                    "openrouter",
+                    "openai_compatible",
+                    "deepseek",
+                    "cheaperinference",
+                    "requesty",
+                    "worldrouter",
+                    "litellm"
+                  ]
+                }
               },
               "openai": {
                 "type": "object",
@@ -8523,6 +8961,30 @@
                 ],
                 "additionalProperties": false
               },
+              "requesty": {
+                "type": "object",
+                "properties": {
+                  "api_key": {
+                    "type": "string",
+                    "description": "Redacted Requesty API key. Empty string means unset"
+                  },
+                  "base_url": {
+                    "type": "string",
+                    "description": "Requesty OpenAI-compatible base URL",
+                    "format": "uri"
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "Requesty chat model"
+                  }
+                },
+                "required": [
+                  "api_key",
+                  "base_url",
+                  "model"
+                ],
+                "additionalProperties": false
+              },
               "worldrouter": {
                 "type": "object",
                 "properties": {
@@ -8587,6 +9049,33 @@
                     "type": "string",
                     "description": "Embedding model"
                   },
+                  "openai": {
+                    "type": "object",
+                    "properties": {
+                      "api_key": {
+                        "type": "string",
+                        "description": "Redacted OpenAI embedding API key. Empty string means fall back to the OpenAI LLM key or EMBEDDING_API_KEY"
+                      }
+                    },
+                    "required": [
+                      "api_key"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "ollama": {
+                    "type": "object",
+                    "properties": {
+                      "base_url": {
+                        "type": "string",
+                        "description": "Ollama base URL for embeddings. Empty string means fall back to the Ollama LLM base URL",
+                        "format": "uri"
+                      }
+                    },
+                    "required": [
+                      "base_url"
+                    ],
+                    "additionalProperties": false
+                  },
                   "openai_compatible": {
                     "type": "object",
                     "properties": {
@@ -8615,6 +9104,8 @@
                 "required": [
                   "provider",
                   "model",
+                  "openai",
+                  "ollama",
                   "openai_compatible"
                 ],
                 "additionalProperties": false
@@ -8622,6 +9113,7 @@
             },
             "required": [
               "provider",
+              "fallbacks",
               "openai",
               "ollama",
               "anthropic",
@@ -8629,6 +9121,7 @@
               "openai_compatible",
               "deepseek",
               "cheaperinference",
+              "requesty",
               "worldrouter",
               "litellm",
               "embeddings"
@@ -8772,10 +9265,31 @@
                   "openai_compatible",
                   "deepseek",
                   "cheaperinference",
+                  "requesty",
                   "worldrouter",
                   "litellm",
                   "none"
                 ]
+              },
+              "fallbacks": {
+                "type": "array",
+                "description": "Ordered fallback LLM providers; empty array disables fallback",
+                "items": {
+                  "type": "string",
+                  "description": "Fallback LLM provider",
+                  "enum": [
+                    "openai",
+                    "ollama",
+                    "anthropic",
+                    "openrouter",
+                    "openai_compatible",
+                    "deepseek",
+                    "cheaperinference",
+                    "requesty",
+                    "worldrouter",
+                    "litellm"
+                  ]
+                }
               },
               "openai": {
                 "type": "object",
@@ -8901,6 +9415,25 @@
                 },
                 "additionalProperties": false
               },
+              "requesty": {
+                "type": "object",
+                "properties": {
+                  "api_key": {
+                    "type": "string",
+                    "description": "Requesty API key, empty string clears it"
+                  },
+                  "base_url": {
+                    "type": "string",
+                    "description": "Requesty OpenAI-compatible base URL",
+                    "format": "uri"
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "Requesty chat model"
+                  }
+                },
+                "additionalProperties": false
+              },
               "worldrouter": {
                 "type": "object",
                 "properties": {
@@ -8954,6 +9487,27 @@
                   "model": {
                     "type": "string",
                     "description": "Embedding model"
+                  },
+                  "openai": {
+                    "type": "object",
+                    "properties": {
+                      "api_key": {
+                        "type": "string",
+                        "description": "OpenAI embedding API key, empty string clears it"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "ollama": {
+                    "type": "object",
+                    "properties": {
+                      "base_url": {
+                        "type": "string",
+                        "description": "Ollama base URL for embeddings, empty string falls back to the LLM Ollama URL",
+                        "format": "uri"
+                      }
+                    },
+                    "additionalProperties": false
                   },
                   "openai_compatible": {
                     "type": "object",
@@ -9222,6 +9776,10 @@
             "description": "Next scheduled run timestamp",
             "format": "date-time",
             "nullable": true
+          },
+          "error": {
+            "type": "string",
+            "description": "Present when the saved cron cannot be used (unsupported, never fires, or more often than hourly); backups then run daily at 03:00 local time and next_run_at reflects that"
           }
         },
         "required": [
@@ -9241,11 +9799,11 @@
           },
           "cron": {
             "type": "string",
-            "description": "Five-part cron expression"
+            "description": "Five-part cron expression; must fire at most once per hour"
           },
           "retention_count": {
             "type": "integer",
-            "description": "Number of local snapshots to retain",
+            "description": "Number of scheduled snapshots to retain; manual snapshots and encrypted packages are never pruned",
             "minimum": 1
           }
         },
@@ -9257,6 +9815,52 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/BackupSchedule"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "BackupDevice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "This device's ID, recorded in the snapshots it makes"
+          },
+          "name": {
+            "type": "string",
+            "description": "This device's label, recorded in the snapshots it makes"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "BackupDevicePatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "New device label; trimmed, 1-64 characters, no control characters",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "BackupDeviceResponse": {
+        "type": "object",
+        "description": "Response data",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BackupDevice"
           }
         },
         "required": [
@@ -9348,6 +9952,27 @@
           "remote_url": {
             "type": "string",
             "description": "Remote S3 URL when uploaded"
+          },
+          "remote_error": {
+            "type": "string",
+            "description": "Present only when S3 is configured and the upload failed; the local backup was kept"
+          },
+          "media_skipped": {
+            "type": "integer",
+            "description": "Cached media files that could not be copied and are not in this backup; the database backup is complete",
+            "minimum": 1
+          },
+          "media_omitted": {
+            "type": "boolean",
+            "description": "True when cached media was left out of the S3 upload because the backup exceeds 512 MiB; the local snapshot keeps it"
+          },
+          "warnings": {
+            "type": "array",
+            "description": "Human-readable warnings about this backup",
+            "items": {
+              "type": "string",
+              "description": "Backup warning"
+            }
           }
         },
         "required": [
@@ -9391,6 +10016,20 @@
               "local",
               "remote"
             ]
+          },
+          "device_id": {
+            "type": "string",
+            "description": "ID of the device that made the snapshot; null for older snapshots and remote entries",
+            "nullable": true
+          },
+          "device_name": {
+            "type": "string",
+            "description": "Label of the device that made the snapshot; null for older snapshots and remote entries",
+            "nullable": true
+          },
+          "is_this_device": {
+            "type": "boolean",
+            "description": "True when this device made the snapshot"
           }
         },
         "required": [
@@ -9399,7 +10038,10 @@
           "size_bytes",
           "bookmark_count",
           "created_at",
-          "source"
+          "source",
+          "device_id",
+          "device_name",
+          "is_this_device"
         ],
         "additionalProperties": false
       },
@@ -9542,6 +10184,18 @@
             "type": "string",
             "description": "Package creation timestamp",
             "format": "date-time"
+          },
+          "media_omitted": {
+            "type": "boolean",
+            "description": "True when cached media was left out because the backup exceeds 512 MiB; the source snapshot keeps it"
+          },
+          "warnings": {
+            "type": "array",
+            "description": "Human-readable warnings about this package",
+            "items": {
+              "type": "string",
+              "description": "Package warning"
+            }
           }
         },
         "required": [
@@ -9671,6 +10325,14 @@
             "items": {
               "type": "string",
               "description": "Rollback recovery instruction"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "description": "Parts of the backup that were not restored, e.g. invalid settings sub-trees; the library was restored",
+            "items": {
+              "type": "string",
+              "description": "Restore warning"
             }
           }
         },
@@ -10278,6 +10940,41 @@
                 ],
                 "additionalProperties": false
               },
+              "llm_fallbacks": {
+                "type": "array",
+                "description": "Fallback LLM providers in the order they are tried",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "description": "Fallback LLM provider"
+                    },
+                    "configured": {
+                      "type": "boolean",
+                      "description": "Whether this fallback can run with current settings"
+                    },
+                    "model": {
+                      "type": "string",
+                      "description": "Resolved or selected fallback model",
+                      "nullable": true
+                    },
+                    "base_url": {
+                      "type": "string",
+                      "description": "Fallback base URL with credentials, query strings, and fragments removed",
+                      "format": "uri",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "configured",
+                    "model",
+                    "base_url"
+                  ],
+                  "additionalProperties": false
+                }
+              },
               "embeddings": {
                 "type": "object",
                 "properties": {
@@ -10312,6 +11009,7 @@
             },
             "required": [
               "llm",
+              "llm_fallbacks",
               "embeddings"
             ],
             "additionalProperties": false

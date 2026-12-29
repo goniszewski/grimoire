@@ -152,6 +152,29 @@ describe("littleimp backup CLI", () => {
     expect(JSON.parse(harness.stdout[0]).data[0].name).toBe("local-snapshot");
   });
 
+  it("shows which device made each backup in the text listing", async () => {
+    const base = { size_bytes: 100, bookmark_count: 2, created_at: "2026-05-15T12:00:00.000Z", source: "local" };
+    const harness = makeCliHarness({
+      data: [
+        { ...base, name: "mine", path: "/b/mine", device_id: "a", device_name: "macOS device aaaaaa", is_this_device: true },
+        { ...base, name: "theirs", path: "/b/theirs", device_id: "b", device_name: "Linux device bbbbbb", is_this_device: false },
+        { ...base, name: "old", path: "/b/old", device_id: null, device_name: null, is_this_device: false },
+        // A daemon from before device-scoped backups sends no device fields.
+        { ...base, name: "legacy", path: "/b/legacy" },
+      ],
+    });
+
+    const code = await harness.run(["backup", "list"]);
+
+    expect(code).toBe(0);
+    expect(harness.stdout).toEqual([
+      "2026-05-15T12:00:00.000Z  local   This device          mine  /b/mine",
+      "2026-05-15T12:00:00.000Z  local   Linux device bbbbbb  theirs  /b/theirs",
+      "2026-05-15T12:00:00.000Z  local   -                    old  /b/old",
+      "2026-05-15T12:00:00.000Z  local   -                    legacy  /b/legacy",
+    ]);
+  });
+
   it("requires explicit confirmation before restore", async () => {
     const harness = makeCliHarness({ restored_at: "never" });
 

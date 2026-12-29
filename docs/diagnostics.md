@@ -35,7 +35,7 @@ The diagnostics payload includes:
 - detected install mode: development, native, or Docker
 - data, database, settings, backup, frontend, and log file paths
 - daemon status, uptime, queue depth, and retained job counts
-- selected AI and embedding providers, model names, redacted base URLs, and configured status
+- selected AI and embedding providers, fallback LLM providers in order, model names, redacted base URLs, and configured status
 - local backup destination status, schedule settings, and non-secret S3 target fields
 - keyword, semantic, and hybrid search availability
 

@@ -159,6 +159,9 @@ describe("Backup S3 API", () => {
     expect(mockUploads.some((u) => u.key.endsWith("data/settings.json"))).toBeTrue();
     expect(mockUploads.some((u) => u.key.endsWith("checksums.sha256"))).toBeTrue();
     expect(mockUploads.at(-1)?.key.endsWith("snapshot.db")).toBeTrue();
+    // The device identity file stays on this machine.
+    expect(existsSync(join(dataDir, "device.json"))).toBeTrue();
+    expect(mockUploads.some((u) => u.key.endsWith("device.json"))).toBeFalse();
   });
 
   it("POST /backup skips S3 cleanly when config is absent — still returns 201", async () => {
@@ -192,9 +195,12 @@ describe("Backup S3 API", () => {
     const res = await app.request("/backup", { method: "POST" });
     expect(res.status).toBe(201);
 
-    const json = await res.json() as { remote_url?: string; path: string };
+    const json = await res.json() as { remote_url?: string; remote_error?: string; path: string };
     expect(json.remote_url).toBeUndefined();
     expect(json.path).toBeString();
+    // The failure must be distinguishable from "S3 not configured".
+    expect(json.remote_error).toBeString();
+    expect(json.remote_error).toInclude("mock S3");
   });
 
   // ─── GET /backup/list?include_remote=true ─────────────────────────────────
@@ -227,12 +233,19 @@ describe("Backup S3 API", () => {
     const res = await app.request("/backup/list?include_remote=true");
     expect(res.status).toBe(200);
 
-    const json = await res.json() as { data: Array<{ source: string }> };
+    const json = await res.json() as {
+      data: Array<{ source: string; device_id: string | null; device_name: string | null; is_this_device: boolean }>;
+    };
     expect(json.data.length).toBeGreaterThanOrEqual(2);
 
     const sources = json.data.map((e) => e.source);
     expect(sources).toContain("local");
     expect(sources).toContain("remote");
+    const local = json.data.find((e) => e.source === "local")!;
+    expect(local.device_id).toBeString();
+    expect(local.is_this_device).toBeTrue();
+    const remote = json.data.find((e) => e.source === "remote")!;
+    expect(remote).toMatchObject({ device_id: null, device_name: null, is_this_device: false });
   });
 
   it("GET /backup/list?include_remote=true only exposes restorable remote snapshots", async () => {

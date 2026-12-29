@@ -110,6 +110,37 @@ describe("extractWithReadability", () => {
     expect(result.markdown).not.toContain("Navigation stuff");
     expect(result.markdown).not.toContain("Footer content");
   });
+
+  it("keeps apostrophes inside double-quoted meta content", () => {
+    const html = `<html><head>
+      <meta property="og:title" content="Don't Panic: A Guide">
+      <meta name="author" content="Conan O'Brien">
+    </head><body><p>Content</p></body></html>`;
+    const result = extractWithReadability(html, html);
+    expect(result.title).toBe("Don't Panic: A Guide");
+    expect(result.author).toBe("Conan O'Brien");
+  });
+
+  it("decodes HTML entities in og:title", () => {
+    const html = `<html><head>
+      <meta property="og:title" content="Tom &amp; Jerry &#8211; The Movie">
+    </head><body><p>Content</p></body></html>`;
+    const result = extractWithReadability(html, html);
+    expect(result.title).toBe("Tom & Jerry \u2013 The Movie");
+  });
+
+  it("preserves apostrophes and decodes entities in the og:author fallback", () => {
+    const html = `<html><head>
+      <meta content="Conan O'Brien &amp; team" property="og:author">
+    </head><body><p>Content</p></body></html>`;
+    expect(extractWithReadability(html, html).author).toBe("Conan O'Brien & team");
+  });
+
+  it("decodes numeric and named entities in <title>", () => {
+    const html = `<html><head><title>It&#039;s here &ndash; Caf&eacute; &#x1F600;</title></head><body><p>Content</p></body></html>`;
+    const result = extractWithReadability(html, html);
+    expect(result.title).toBe("It's here \u2013 Caf\u00e9 \u{1F600}");
+  });
 });
 
 // ─── extractContent (strategy routing) ────────────────────────────────────────
@@ -145,5 +176,36 @@ describe("extractContent", () => {
     expect(result.markdown).not.toBeNull();
     // MINIMAL_HTML has body text — word count must be non-zero
     expect(result.wordCount).toBeGreaterThan(0);
+  });
+});
+
+describe("extractWithReadability robustness", () => {
+  it("keeps the whole content div even when it contains nested divs", () => {
+    const body = "word ".repeat(200);
+    const html = `<html><body><div class="post-content"><div class="hero">Hero caption</div><p>${body}</p></div></body></html>`;
+    const result = extractWithReadability(html, html);
+    expect(result.markdown).toContain("Hero caption");
+    expect(result.wordCount).toBeGreaterThanOrEqual(200);
+  });
+
+  it("decodes numeric and named HTML entities", () => {
+    const html = "<article><p>It&#8217;s a &mdash; test &#x27;q&#x27; &rsquo; caf&eacute;</p></article>";
+    const result = extractWithReadability(html, html);
+    expect(result.markdown).toBe("It’s a — test 'q' ’ café");
+  });
+
+  it("converts large documents with unclosed list items in linear time", () => {
+    const html = `<html><body><ul>${"<li>item text here ".repeat(50_000)}</ul></body></html>`;
+    const started = performance.now();
+    const result = extractWithReadability(html, html);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(result.markdown?.startsWith("- item text here")).toBe(true);
+  });
+
+  it("does not drop content because a wrapper class merely contains 'ad-'", () => {
+    const html = `<html><body><div class="thread-list"><p>Keep this thread text</p></div><div class="cookie-banner">Accept cookies</div></body></html>`;
+    const result = extractWithReadability(html, html);
+    expect(result.markdown).toContain("Keep this thread text");
+    expect(result.markdown).not.toContain("Accept cookies");
   });
 });

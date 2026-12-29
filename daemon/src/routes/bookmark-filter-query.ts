@@ -3,12 +3,16 @@ import {
   isBookmarkSortDirection,
   isBookmarkSortKey,
   MAX_TAG_FILTERS,
+  normalizeDateBound,
   normalizeTagFilter,
 } from "../db/bookmark-filters.js";
 import type { BookmarkSortDirection, BookmarkSortKey } from "../db/bookmark-filters.js";
 
 export interface BookmarkRouteFilters extends BookmarkParityFilters, BookmarkTagFilters {
   read_later?: 0 | 1;
+  /** Saved-date bounds, validated and normalised to stored UTC format. */
+  date_from?: string;
+  date_to?: string;
 }
 
 export interface BookmarkRouteSort {
@@ -50,13 +54,15 @@ function parseNonNegativeIntParam(
 
 function parseDateParam(
   val: string | null | undefined,
-  name: string
+  name: string,
+  bound: "lower" | "upper"
 ): { ok: true; value?: string } | { ok: false; detail: string } {
   if (val === undefined || val === null || val === "") return { ok: true };
-  if (Number.isNaN(Date.parse(val))) {
-    return { ok: false, detail: `\`${name}\` must be an ISO date or date-time` };
+  const normalized = normalizeDateBound(val, bound);
+  if (normalized === null) {
+    return { ok: false, detail: `\`${name}\` must be an ISO 8601 date (YYYY-MM-DD) or date-time` };
   }
-  return { ok: true, value: val };
+  return { ok: true, value: normalized };
 }
 
 export function parseBookmarkRouteFilters(
@@ -102,11 +108,17 @@ export function parseBookmarkRouteFilters(
     return { ok: false, detail: "`opened_count_min` must be less than or equal to `opened_count_max`" };
   }
 
-  const lastOpenedFrom = parseDateParam(query("last_opened_from"), "last_opened_from");
+  const lastOpenedFrom = parseDateParam(query("last_opened_from"), "last_opened_from", "lower");
   if (!lastOpenedFrom.ok) return lastOpenedFrom;
 
-  const lastOpenedTo = parseDateParam(query("last_opened_to"), "last_opened_to");
+  const lastOpenedTo = parseDateParam(query("last_opened_to"), "last_opened_to", "upper");
   if (!lastOpenedTo.ok) return lastOpenedTo;
+
+  const dateFrom = parseDateParam(query("date_from"), "date_from", "lower");
+  if (!dateFrom.ok) return dateFrom;
+
+  const dateTo = parseDateParam(query("date_to"), "date_to", "upper");
+  if (!dateTo.ok) return dateTo;
 
   return {
     ok: true,
@@ -120,6 +132,8 @@ export function parseBookmarkRouteFilters(
       opened_count_max: openedCountMax.value,
       last_opened_from: lastOpenedFrom.value,
       last_opened_to: lastOpenedTo.value,
+      date_from: dateFrom.value,
+      date_to: dateTo.value,
     },
   };
 }

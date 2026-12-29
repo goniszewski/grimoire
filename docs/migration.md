@@ -112,6 +112,14 @@ By default, existing bookmarks with the same canonical URL are skipped. Add
 reconciled instead of skipped. The apply is additive; it does not wipe the
 existing 1.x library.
 
+Bookmarks you moved to Trash are existing bookmarks too. Without `--merge`, a
+re-run leaves them in Trash and reports them as skipped (in trash), so retrying
+a migration never brings back bookmarks you deleted. With `--merge`, a trashed
+bookmark is restored from Trash and merged; its archive state is kept. The
+summary reports how many bookmarks were skipped because they are in Trash and
+how many were restored. A dry run (`--dry-run`) reports the same counts without
+writing anything.
+
 ### Optional owner-password verification
 
 Password verification proves ownership of the selected v0.5 account. It does
@@ -152,13 +160,19 @@ but it does not enqueue post-migration fetching for those URLs. Remote-only
 media is not downloaded. Invalid URLs, missing references, unsafe media paths,
 and files that fail media validation appear as skipped items or warnings.
 
+Migrated bookmarks keep their v0.5 created and updated timestamps. The
+background fetch that runs after the migration fills in missing content but
+does not change a migrated bookmark's updated time.
+
 Grimoire 1.x remains a local-first, single-user application. The migration does
 not import v0.5 users, password hashes, sessions, or account administration.
 
 ## Safety and recovery behavior
 
 - The source database is serialized into a temporary snapshot before reading;
-  the v0.5 data directory is not modified.
+  the v0.5 data directory is not modified. A WAL-mode `db.sqlite` copied
+  without its `-wal`/`-shm` files is copied into the snapshot instead of being
+  opened in place, so no sidecar files are created next to it.
 - Apply adds data to the existing 1.x library and commits database changes in a
   transaction. A crash before commit rolls back the database changes.
 - Individual bookmark or media problems are reported as warnings where the

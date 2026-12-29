@@ -18,6 +18,7 @@ import { CategoryRepository } from "../db/category-repository.js";
 import { TagRepository } from "../db/tag-repository.js";
 import type { JobQueue } from "../queue.js";
 import { combineFtsSummary } from "../lib/fts-summary.js";
+import { replaceBookmarkFtsRow } from "../db/search-repository.js";
 import { cleanupOrphanBookmarkMedia } from "../media/cleanup-orphan-bookmark-media.js";
 import { limitImportCategoryPath, canonicalUrlKey } from "./legacy-normalize.js";
 import type {
@@ -439,12 +440,12 @@ function rebuildBookmarkFts(db: Database, bookmarkId: string): void {
       )
       .get(bookmarkId)?.tags ?? "";
   const ftsSummary = combineFtsSummary(row?.description, contentRow?.summary);
-  db.run(`DELETE FROM bookmarks_fts WHERE bookmark_id = ?`, [bookmarkId]);
-  db.run(
-    `INSERT INTO bookmarks_fts(bookmark_id, title, summary, tags, content)
-     VALUES (?, ?, ?, ?, ?)`,
-    [bookmarkId, row?.title ?? "", ftsSummary, tags, contentRow?.markdown ?? ""]
-  );
+  replaceBookmarkFtsRow(db, bookmarkId, {
+    title: row?.title ?? "",
+    summary: ftsSummary,
+    tags,
+    content: contentRow?.markdown ?? "",
+  });
 }
 
 function upsertBookmarkContent(
@@ -761,7 +762,9 @@ function emptySummary(
     tagsReused: 0,
     bookmarksCreated: 0,
     bookmarksMerged: 0,
+    bookmarksRestored: 0,
     bookmarksSkipped: 0,
+    bookmarksSkippedInTrash: 0,
     bookmarksFailed: 0,
     mediaImported: 0,
     mediaSkipped: 0,
@@ -871,6 +874,27 @@ function countMediaPlan(
   }
 }
 
+/**
+ * Record an existing URL that is not merged. A trashed local row is the user's
+ * deletion (the migration itself never trashes rows), so without --merge it
+ * stays in Trash and is counted separately from active duplicates.
+ */
+function recordSkippedExisting(
+  summary: LegacyApplySummary,
+  url: string,
+  existing: { is_trashed: number }
+): void {
+  summary.bookmarksSkipped += 1;
+  if (existing.is_trashed === 1) {
+    summary.bookmarksSkippedInTrash += 1;
+    summary.warnings.push(
+      `Skipped URL in Trash ${url} (pass --merge to restore it and combine notes/tags/media)`
+    );
+    return;
+  }
+  summary.warnings.push(`Skipped existing URL ${url} (pass --merge to combine notes/tags/media)`);
+}
+
 function simulateLegacyLibrary(
   library: NormalizedLegacyLibrary,
   deps: LegacyApplyDeps
@@ -900,24 +924,25 @@ function simulateLegacyLibrary(
   const plannedUrls = new Set<string>();
   const plannedTags = new Set<string>();
   const urlIndex = buildCanonicalUrlIndex(deps.db);
+  // Apply restores a trashed row on its first merge; later duplicates of the
+  // same URL then see it active. Mirror that without writing.
+  const plannedRestores = new Set<string>();
 
   for (const bookmark of library.bookmarks) {
     const existingRow = findExistingByCanonicalUrl(bookmarkRepo, urlIndex, bookmark.url);
     const plannedDup = plannedUrls.has(bookmark.url);
-    const mergeExistingRow =
-      Boolean(existingRow) &&
-      (mergeDuplicates || existingRow!.is_trashed === 1);
+    const mergeExistingRow = Boolean(existingRow) && mergeDuplicates;
 
     if (existingRow && !mergeExistingRow) {
-      summary.bookmarksSkipped += 1;
-      summary.warnings.push(
-        `Skipped existing URL ${bookmark.url} (pass --merge to combine notes/tags/media)`
-      );
+      recordSkippedExisting(summary, bookmark.url, existingRow);
       continue;
     }
 
-    // Match apply: only plan taxonomy for bookmarks that will create or merge.
-    planCategoryPath(bookmark.categoryPath, categoryRepo, categoryCache, categoryStats);
+    // Match apply: only plan taxonomy for bookmarks that will create or merge,
+    // and merges keep an existing local category (apply's needsCategoryPath).
+    if (!mergeExistingRow || existingRow!.category_id == null) {
+      planCategoryPath(bookmark.categoryPath, categoryRepo, categoryCache, categoryStats);
+    }
 
     for (const tagName of bookmark.tags) {
       const key = tagName.trim().toLowerCase();
@@ -928,10 +953,10 @@ function simulateLegacyLibrary(
     }
 
     if (mergeExistingRow) {
-      if (existingRow!.is_trashed === 1 && !mergeDuplicates) {
-        summary.warnings.push(
-          `Restoring trashed duplicate for ${bookmark.url} during migrate (equivalent to --merge for trash)`
-        );
+      if (existingRow!.is_trashed === 1 && !plannedRestores.has(existingRow!.id)) {
+        plannedRestores.add(existingRow!.id);
+        summary.bookmarksRestored += 1;
+        summary.warnings.push(`Restoring ${bookmark.url} from Trash (--merge)`);
       }
       summary.bookmarksMerged += 1;
       countMediaPlan(bookmark, summary, {
@@ -1029,20 +1054,10 @@ async function applyLegacyLibraryWithWrites(
     for (let index = 0; index < library.bookmarks.length; index += 1) {
       const bookmark = library.bookmarks[index];
       const existing = findExistingByCanonicalUrl(bookmarkRepo, urlIndex, bookmark.url);
-      const mergeExisting =
-        Boolean(existing) &&
-        (mergeDuplicates || existing!.is_trashed === 1);
+      const mergeExisting = Boolean(existing) && mergeDuplicates;
       if (existing && !mergeExisting) {
-        summary.bookmarksSkipped += 1;
-        summary.warnings.push(
-          `Skipped existing URL ${bookmark.url} (pass --merge to combine notes/tags/media)`
-        );
+        recordSkippedExisting(summary, bookmark.url, existing);
         continue;
-      }
-      if (existing && existing.is_trashed === 1 && !mergeDuplicates) {
-        summary.warnings.push(
-          `Restoring trashed duplicate for ${bookmark.url} during migrate (equivalent to --merge for trash)`
-        );
       }
 
       const sp = savepointName(index);
@@ -1151,6 +1166,10 @@ async function applyLegacyLibraryWithWrites(
           }
         } else {
           summary.bookmarksMerged += 1;
+          if (existing?.is_trashed === 1) {
+            summary.bookmarksRestored += 1;
+            summary.warnings.push(`Restoring ${bookmark.url} from Trash (--merge)`);
+          }
         }
       } catch (err) {
         try {

@@ -100,3 +100,32 @@ describe("GuidedTour", () => {
     expect(screen.getByText("Skip tour")).toBeInTheDocument();
   });
 });
+
+describe("GuidedTour accessibility", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("renders as a modal dialog that takes focus from the page behind it", async () => {
+    const { findByRole } = render(
+      <>
+        <input aria-label="Search" autoFocus />
+        <GuidedTour />
+      </>
+    );
+
+    const dialog = await findByRole("dialog", { name: "Save a bookmark" });
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("dismisses the tour on Escape", async () => {
+    render(<GuidedTour />);
+    const dialog = await screen.findByRole("dialog");
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(localStorage.getItem(STORAGE_KEY)).toBe("true");
+  });
+});

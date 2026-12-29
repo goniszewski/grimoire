@@ -35,8 +35,12 @@ If the checkout has no frontend build output and cannot build one, the installer
 ## Release signatures
 
 The one-command installer (`install.sh` at the repository root) verifies each
-release archive's SHA-256 checksum and, when a detached `.asc` signature is
-published, its GPG signature. It needs `gpg` installed but not preconfigured:
+release archive's SHA-256 checksum and its detached `.asc` GPG signature. A
+release without a signature, or a machine without `gpg`, is refused unless you
+set `LITTLEIMP_ALLOW_UNSIGNED_UPGRADE=1`, which falls back to checksum
+verification only. Only use that opt-out for a source you trust: the checksum
+is downloaded from the same place as the archive. `gpg` must be installed but
+not preconfigured:
 it imports the `grimoire-release-key.asc` published with the release into a
 temporary keyring and accepts only signatures made by the Grimoire release
 key, whose primary-key fingerprint is:
@@ -74,14 +78,14 @@ cd daemon
 ```sh
 cd daemon
 ./install.sh --uninstall          # keep data
-./install.sh --uninstall --purge  # also delete the library
+./install.sh --uninstall --purge  # also delete the library and settings (API keys)
 ```
 
 ## Development without the installer
 
 For day-to-day coding, prefer [Development](./04-development.md) (`npm run daemon:dev` + `npm run dev`) instead of reinstalling.
 
-The published v1.4.0 Homebrew formula targets the signed macOS and Linux archives. On v1.3.0 the macOS path passed public download, install, service, reinstall, and uninstall checks, plus a v1.2 to v1.3 upgrade with bookmark and configuration preservation. Linux Homebrew remains unverified; use the native Linux installer above. The explicit repository URL uses Grimoire itself as the tap; no separate tap repository is required. Trust only this formula before tapping:
+The published v1.6.2 Homebrew formula targets the signed macOS and Linux archives. On v1.3.0 the macOS path passed public download, install, service, reinstall, and uninstall checks, plus a v1.2 to v1.3 upgrade with bookmark and configuration preservation. Linux Homebrew remains unverified; use the native Linux installer above. The explicit repository URL uses Grimoire itself as the tap; no separate tap repository is required. Trust only this formula before tapping:
 
 ```sh
 brew trust --formula goniszewski/grimoire/grimoire

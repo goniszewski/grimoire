@@ -5,6 +5,7 @@ import {
   rejectSuggestion,
   ApiSuggestion,
 } from "@/lib/api";
+import { invalidateLibrary } from "@/hooks/use-bookmarks";
 
 export type { ApiSuggestion };
 
@@ -49,6 +50,11 @@ export function useSuggestions() {
     },
     onError: (_err, _id, ctx) => {
       if (ctx?.previous) qc.setQueryData(suggestionKeys.pending(), ctx.previous);
+    },
+    onSuccess: () => {
+      // Accepted suggestions change tags, categories (merges) or bookmarks; refresh the
+      // library so a stale filter or sidebar entry is reconciled.
+      invalidateLibrary(qc);
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: suggestionKeys.pending() });

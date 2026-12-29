@@ -10,6 +10,7 @@
  */
 
 import { log } from "../logger.js";
+import { abortable } from "../lib/abortable.js";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
@@ -100,24 +101,29 @@ export async function getEmbedding(
         signal: controller.signal,
       });
 
-      clearTimeout(timer);
-
+      // An error reply is drained and never relayed: a hostile or broken
+      // endpoint could echo the Authorization header.
       if (res.status === 429 || res.status >= 500) {
-        const errText = await res.text().catch(() => "");
-        lastErr = new Error(`HTTP ${res.status}: ${errText.slice(0, 200)}`);
+        await abortable(controller.signal, res.text()).catch(() => "");
+        lastErr = new Error(`HTTP ${res.status}`);
         log.warn("Embedding request retryable error", { attempt, status: res.status });
         if (attempt < MAX_ATTEMPTS) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
         continue;
       }
 
       if (!res.ok) {
-        const errText = await res.text().catch(() => "");
-        throw new Error(`Embedding API HTTP ${res.status}: ${errText.slice(0, 200)}`);
+        await abortable(controller.signal, res.text()).catch(() => "");
+        throw new Error(`Embedding API HTTP ${res.status}`);
       }
 
-      const json = await res.json() as {
-        data?: Array<{ embedding?: number[] }>;
-      };
+      let json: { data?: Array<{ embedding?: number[] }> };
+      try {
+        json = await abortable(controller.signal, res.json()) as typeof json;
+      } catch (err) {
+        if (controller.signal.aborted) throw err;
+        // The parser's message quotes the reply.
+        throw new Error("Embedding API returned a response that is not JSON");
+      }
 
       const vector = json?.data?.[0]?.embedding;
       if (!Array.isArray(vector) || vector.length === 0) {
@@ -126,7 +132,6 @@ export async function getEmbedding(
 
       return vector as number[];
     } catch (err) {
-      clearTimeout(timer);
       const isAbort = err instanceof Error && err.name === "AbortError";
       const msg = err instanceof Error ? err.message : String(err);
       // Non-abort errors that aren't transient HTTP errors (already handled above)
@@ -138,6 +143,9 @@ export async function getEmbedding(
       lastErr = new Error(msg);
       log.warn("Embedding request timeout, retrying", { attempt, error: msg });
       if (attempt < MAX_ATTEMPTS) await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));
+    } finally {
+      // Cleared only after the body is read: the deadline covers the whole response.
+      clearTimeout(timer);
     }
   }
 

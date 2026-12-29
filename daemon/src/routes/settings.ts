@@ -1,7 +1,9 @@
 import { Hono, Context, type Next } from "hono";
-import { settingsManager, redactSettings, validateSettingsPatch } from "../settings.js";
+import { settingsManager, redactSettings, validateSettingsPatch, validateFallbackPrimaryOverlap, TESTABLE_AI_PROVIDERS } from "../settings.js";
+import { sanitizeUpstreamError } from "../lib/upstream-error.js";
 import { log } from "../logger.js";
-import { LITELLM_BASE_URL, resolveRuntimeSettings } from "../runtime-settings.js";
+import { LITELLM_BASE_URL, resolveRuntimeSettings, resolveLlmConfigForProvider } from "../runtime-settings.js";
+import { getEmbedding } from "../ai/embeddings.js";
 import { testProviderConnection } from "../ai/llm-provider.js";
 import { listProviderModels, trimTrailingSlashes } from "../ai/models-catalog.js";
 import { normalizeHttpsBaseUrl } from "../lib/base-url.js";
@@ -71,7 +73,9 @@ export function createSettingsRoute(): Hono {
       return problem(c, 400, "Bad Request", "Request body must be valid JSON");
     }
 
-    const validationError = validateSettingsPatch(body);
+    const validationError =
+      validateSettingsPatch(body) ??
+      validateFallbackPrimaryOverlap(body, settingsManager.read().ai.provider);
     if (validationError) {
       return problem(c, 422, "Unprocessable Entity", validationError);
     }
@@ -83,7 +87,8 @@ export function createSettingsRoute(): Hono {
         runtime: resolveRuntimeSettings(updated).runtime,
       });
     } catch (err) {
-      return problem(c, 500, "Internal Server Error", String(err));
+      log.error("Failed to save settings", { error: err instanceof Error ? err.message : String(err) });
+      return problem(c, 500, "Internal Server Error", "Failed to save settings");
     }
   });
 
@@ -94,8 +99,14 @@ export function createSettingsRoute(): Hono {
    */
   app.post("/settings/test-ai", async (c) => {
     const settings = settingsManager.read();
-    const { provider } = settings.ai;
-    const { llmConfig } = resolveRuntimeSettings(settings);
+    const requested = c.req.query("provider");
+    if (requested !== undefined && !TESTABLE_AI_PROVIDERS.includes(requested)) {
+      return c.json({ ok: false, error: `Unknown provider '${requested}'` });
+    }
+    const provider = (requested ?? settings.ai.provider) as typeof settings.ai.provider;
+    const llmConfig = requested
+      ? resolveLlmConfigForProvider(settings, provider)
+      : resolveRuntimeSettings(settings).llmConfig;
 
     if (!llmConfig) {
       const error = provider === "none"
@@ -118,7 +129,40 @@ export function createSettingsRoute(): Hono {
       return c.json({ ok: true });
     } catch (err) {
       log.warn("AI provider connectivity test failed", { provider, error: String(err) });
-      return c.json({ ok: false, error: `Connection failed: ${String(err)}` });
+      const hint = String(err).includes("HTTP 429")
+        ? "The provider is rate limiting requests. Free models have low limits: wait, or choose another model. "
+        : "";
+      return c.json({ ok: false, error: `Connection failed: ${hint}${sanitizeUpstreamError(err)}` });
+    }
+  });
+
+  /**
+   * POST /settings/test-embeddings
+   * Embeds a short probe string with the saved embedding provider.
+   * Returns { ok: true, message } or { ok: false, error }.
+   */
+  app.post("/settings/test-embeddings", async (c) => {
+    const { embeddingConfig } = resolveRuntimeSettings(settingsManager.read());
+    if (!embeddingConfig) {
+      return c.json({ ok: false, error: "Embedding provider is not configured" });
+    }
+    try {
+      const u = new URL(embeddingConfig.baseUrl);
+      if (u.protocol !== "http:" && u.protocol !== "https:") {
+        return c.json({ ok: false, error: "Embedding base URL must use http or https" });
+      }
+    } catch {
+      return c.json({ ok: false, error: "Embedding base URL is not a valid URL" });
+    }
+    try {
+      const vector = await getEmbedding(embeddingConfig, "grimoire connection test");
+      return c.json({ ok: true, message: `Received a ${vector.length}-dimension vector` });
+    } catch (err) {
+      log.warn("Embedding provider connectivity test failed", {
+        provider: embeddingConfig.provider,
+        error: String(err),
+      });
+      return c.json({ ok: false, error: `Connection failed: ${sanitizeUpstreamError(err)}` });
     }
   });
 

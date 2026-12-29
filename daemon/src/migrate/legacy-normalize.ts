@@ -118,7 +118,7 @@ function classifyUrl(
   const trimmed = url.trim();
   const parsed = parsePublicHttpUrl(trimmed);
   if (parsed.ok) {
-    return { ok: true, href: canonicalizeHttpUrl(parsed.url), isPrivateHost: false };
+    return { ok: true, href: parsed.url.href, isPrivateHost: false };
   }
 
   // Migration preserves private/LAN bookmarks already stored in v0.5. Credential
@@ -134,7 +134,7 @@ function classifyUrl(
       ) {
         return {
           ok: true,
-          href: canonicalizeHttpUrl(privateUrl),
+          href: privateUrl.href,
           isPrivateHost: true,
         };
       }
@@ -156,8 +156,10 @@ function classifyUrl(
 }
 
 /**
- * Stable migrate URL form: lowercase host via URL parser, but avoid forcing a
- * trailing slash on bare origins so `https://example.com` matches 1.x stubs.
+ * Duplicate-matching key: lowercase host via URL parser, and drop the root
+ * slash so `https://example.com` and `https://example.com/` (as browsers send it)
+ * match. Migrated rows are stored in WHATWG `href` form (root slash kept) so a
+ * later save/capture of the same page dedupes by exact URL.
  */
 export function canonicalizeHttpUrl(url: URL): string {
   const path = url.pathname === "/" ? "" : url.pathname;
@@ -486,6 +488,8 @@ export function normalizeLegacyLibrary(
     }
   }
 
+  const skippedImportance = new Map<string, number>();
+  const skippedContentTypes = new Map<string, number>();
   for (const bookmark of ownerBookmarks) {
     const result = normalizeBookmark(bookmark, contents, tagsById, categoriesById);
     if (!result.ok) {
@@ -498,17 +502,17 @@ export function normalizeLegacyLibrary(
     }
     warnings.push(...result.warnings);
     if (bookmark.importance) {
-      warnings.push(
-        `Skipped legacy importance=${bookmark.importance} for ${bookmark.url}`
-      );
+      countValue(skippedImportance, String(bookmark.importance));
     }
     if (bookmark.contentType?.trim()) {
-      warnings.push(
-        `Skipped legacy content_type=${bookmark.contentType.trim()} for ${bookmark.url}`
-      );
+      countValue(skippedContentTypes, bookmark.contentType.trim());
     }
     bookmarks.push(result.bookmark);
   }
+  // v0.5 sets these on most bookmarks; one aggregate line each keeps the
+  // actionable skip/failure warnings visible in truncated CLI output.
+  pushAggregateFieldWarning(warnings, "importance", skippedImportance);
+  pushAggregateFieldWarning(warnings, "content_type", skippedContentTypes);
 
   const collapsed = collapseDuplicateUrls(bookmarks, warnings);
   warnNearDuplicateUrls(collapsed, warnings);
@@ -521,6 +525,26 @@ export function normalizeLegacyLibrary(
     skippedBookmarks,
     warnings,
   };
+}
+
+function countValue(counts: Map<string, number>, value: string): void {
+  counts.set(value, (counts.get(value) ?? 0) + 1);
+}
+
+function pushAggregateFieldWarning(
+  warnings: string[],
+  field: string,
+  counts: Map<string, number>
+): void {
+  if (counts.size === 0) return;
+  const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
+  const shown = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  const MAX_VALUES = 10;
+  const parts = shown.slice(0, MAX_VALUES).map(([value, n]) => `${field}=${value} (${n})`);
+  if (shown.length > MAX_VALUES) parts.push(`…${shown.length - MAX_VALUES} more value(s)`);
+  warnings.push(
+    `Skipped legacy ${field} on ${total} bookmark(s) (no 1.x equivalent): ${parts.join(", ")}`
+  );
 }
 
 /** Merge same-URL rows within one owner's library so notes/tags/media are not dropped. */

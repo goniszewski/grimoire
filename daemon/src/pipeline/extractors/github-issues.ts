@@ -8,6 +8,7 @@
 
 import { ExtractionResult } from "./types.js";
 import { version as APP_VERSION } from "../../../package.json";
+import { abortable } from "../../lib/abortable.js";
 
 const GITHUB_API = "https://api.github.com";
 const TIMEOUT_MS = 15_000;
@@ -71,7 +72,7 @@ async function ghIssueFetch(path: string): Promise<unknown> {
       }
       throw new Error(`GitHub API ${res.status}: ${path}`);
     }
-    return await res.json();
+    return await abortable(controller.signal, res.json());
   } finally {
     clearTimeout(timer);
   }

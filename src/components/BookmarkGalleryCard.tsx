@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { UIBookmark } from "@/hooks/use-bookmarks";
 
@@ -17,7 +17,7 @@ const MAX_TAGS = 3;
  * Tab / Enter / Space work with no extra key handling. Bookmarks without a
  * cached image (or whose image fails to load) get a placeholder tile.
  */
-export function BookmarkGalleryCard({ bookmark, onClick, selectionMode, selected, onToggleSelect }: BookmarkGalleryCardProps) {
+function BookmarkGalleryCardView({ bookmark, onClick, selectionMode, selected, onToggleSelect }: BookmarkGalleryCardProps) {
   // Track which URL failed so a refreshed screenshot URL gets a fresh attempt.
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const imageUrl = bookmark.screenshot && bookmark.screenshot !== failedUrl ? bookmark.screenshot : null;
@@ -75,3 +75,5 @@ export function BookmarkGalleryCard({ bookmark, onClick, selectionMode, selected
     </article>
   );
 }
+
+export const BookmarkGalleryCard = memo(BookmarkGalleryCardView);

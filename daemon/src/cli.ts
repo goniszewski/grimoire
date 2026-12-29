@@ -63,6 +63,10 @@ type BackupEntry = {
   bookmark_count: number;
   created_at: string;
   source: "local" | "remote";
+  // Absent on daemons older than device-scoped backups.
+  device_id?: string | null;
+  device_name?: string | null;
+  is_this_device?: boolean;
 };
 
 type DiagnosticsResponse = {
@@ -279,9 +283,26 @@ function printBackupList(io: Required<Pick<CliIO, "stdout">>, entries: BackupEnt
     io.stdout("No backups found.");
     return;
   }
-  for (const entry of entries) {
-    io.stdout(`${entry.created_at}  ${entry.source.padEnd(6)}  ${entry.name}  ${entry.path}`);
-  }
+  const devices = entries.map(backupDeviceLabel);
+  const width = Math.max(...devices.map((label) => label.length));
+  entries.forEach((entry, index) => {
+    io.stdout(
+      `${entry.created_at}  ${entry.source.padEnd(6)}  ${devices[index].padEnd(width)}  ${entry.name}  ${entry.path}`
+    );
+  });
+}
+
+/** "This device", the device label recorded in the snapshot, or "-" when unknown. */
+function backupDeviceLabel(entry: BackupEntry): string {
+  if (entry.is_this_device) return "This device";
+  // Labels are user-editable; keep one entry per line.
+  const name = Array.from(entry.device_name ?? "", (char) => {
+    const code = char.charCodeAt(0);
+    return code < 0x20 || code === 0x7f ? " " : char;
+  })
+    .join("")
+    .trim();
+  return name ? name : "-";
 }
 
 function printDiagnostics(io: Required<Pick<CliIO, "stdout">>, diagnostics: DiagnosticsResponse["data"]): void {
@@ -469,7 +490,9 @@ function printMigrateApply(
     tagsReused: number;
     bookmarksCreated: number;
     bookmarksMerged: number;
+    bookmarksRestored?: number;
     bookmarksSkipped: number;
+    bookmarksSkippedInTrash?: number;
     bookmarksFailed: number;
     mediaImported: number;
     mediaSkipped: number;
@@ -484,20 +507,42 @@ function printMigrateApply(
   io.stdout(
     `Bookmarks: created ${data.bookmarksCreated}, merged ${data.bookmarksMerged}, skipped ${data.bookmarksSkipped}, failed ${data.bookmarksFailed}`
   );
+  if (data.bookmarksRestored) {
+    io.stdout(`  ${data.bookmarksRestored} of the merged bookmarks ${data.dryRun ? "would be" : "were"} restored from Trash (--merge).`);
+  }
+  if (data.bookmarksSkippedInTrash) {
+    io.stdout(
+      `  ${data.bookmarksSkippedInTrash} of the skipped bookmarks are in Trash and ${data.dryRun ? "would be" : "were"} left there. Re-run with --merge to restore them.`
+    );
+  }
   io.stdout(
     `Categories: created ${data.categoriesCreated}, reused ${data.categoriesReused}`
   );
   io.stdout(`Tags: created ${data.tagsCreated}, reused ${data.tagsReused}`);
   io.stdout(`Media: imported ${data.mediaImported}, skipped ${data.mediaSkipped}`);
   if (data.warnings.length > 0) {
+    // Failures and dropped bookmarks are always shown in full and first; routine
+    // notices are truncated so they cannot push the actionable reasons out of view.
+    const critical = data.warnings.filter(isCriticalMigrateWarning);
+    const routine = data.warnings.filter((warning) => !isCriticalMigrateWarning(warning));
     io.stdout(`Warnings (${data.warnings.length}):`);
-    for (const warning of data.warnings.slice(0, 20)) {
+    for (const warning of critical) {
       io.stdout(`- ${warning}`);
     }
-    if (data.warnings.length > 20) {
-      io.stdout(`- …and ${data.warnings.length - 20} more`);
+    const routineLimit = Math.max(0, MIGRATE_WARNING_LIMIT - critical.length);
+    for (const warning of routine.slice(0, routineLimit)) {
+      io.stdout(`- ${warning}`);
+    }
+    if (routine.length > routineLimit) {
+      io.stdout(`- …and ${routine.length - routineLimit} more`);
     }
   }
+}
+
+const MIGRATE_WARNING_LIMIT = 20;
+
+function isCriticalMigrateWarning(warning: string): boolean {
+  return warning.startsWith("Failed ") || warning.startsWith("Skipped bookmark ");
 }
 
 async function handleMigrateCommand(args: string[], io: CliRuntime): Promise<number> {
@@ -880,6 +925,7 @@ async function handleBackupCommand(args: string[], io: CliRuntime): Promise<numb
       bookmark_count: number;
       created_at: string;
       remote_url?: string;
+      remote_error?: string;
     }>(io, `${daemonUrl}/backup`, encrypt
       ? {
           method: "POST",
@@ -906,6 +952,13 @@ async function handleBackupCommand(args: string[], io: CliRuntime): Promise<numb
 
     if (json) printJson(io, result);
     else printCreateResult(io, result);
+    if (result.remote_error) {
+      // The local backup exists, but the configured offsite copy is missing.
+      // The message comes from the remote store; keep it to one line of plain text.
+      const remoteError = String(result.remote_error).replace(/[\r\n]+/g, " ").replace(/\p{Cc}/gu, "");
+      io.stderr(`Warning: backup saved locally, but the S3 upload failed: ${remoteError}`);
+      return 1;
+    }
     return 0;
   }
 

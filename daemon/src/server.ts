@@ -43,6 +43,8 @@ export interface AppDeps {
   version: string;
   staticDir?: string | false;
   dataDir?: string;
+  /** Called right before a restore closes `db` (see BackupDeps.onDatabaseClose). */
+  onDatabaseClose?: () => void;
 }
 
 const IMPORT_MAX_BYTES = 10 * 1024 * 1024;
@@ -50,6 +52,12 @@ const LOCAL_JSON_BODY_MAX_BYTES = 64 * 1024;
 const CAPTURE_JSON_BODY_MAX_BYTES = 256 * 1024;
 /** Default cap for mutating routes that are not on the allowlist below. */
 const DEFAULT_JSON_BODY_MAX_BYTES = 256 * 1024;
+/**
+ * Bookmark create/update bodies may carry notes up to 100 000 characters.
+ * JSON escaping can take 6 bytes per character, so allow 640 KiB.
+ */
+const BOOKMARK_JSON_BODY_MAX_BYTES = 640 * 1024;
+const BOOKMARK_ITEM_PATH = /^\/bookmarks\/[^/]+$/;
 const ORIGIN_REJECTED_MESSAGE =
   "Origin is not allowed for this local daemon. Add the exact trusted browser origin to CORS_ORIGINS.";
 
@@ -76,7 +84,7 @@ const LOCAL_JSON_BODY_LIMIT_PATHS = new Set([
 /** Larger JSON mutators that still need an explicit higher cap. */
 const LARGE_JSON_BODY_LIMIT_PATHS = new Map<string, number>([
   ["/settings", 512 * 1024],
-  ["/bookmarks", LOCAL_JSON_BODY_MAX_BYTES],
+  ["/bookmarks", BOOKMARK_JSON_BODY_MAX_BYTES],
 ]);
 
 function isFrontendNavigation(c: Context): boolean {
@@ -174,7 +182,7 @@ function isValidCspSourceOrigin(origin: string): boolean {
   }
 }
 
-function securityHeaders(path?: string): Record<string, string> {
+function securityHeaders(): Record<string, string> {
   const connectSrc = ["'self'", ...[...allowedBrowserOrigins()].filter(isValidCspSourceOrigin)].join(" ");
   return {
     "Content-Security-Policy": [
@@ -189,10 +197,7 @@ function securityHeaders(path?: string): Record<string, string> {
       "font-src 'self' data: https://fonts.gstatic.com",
       `connect-src ${connectSrc}`,
     ].join("; "),
-    // The bookmarklet bridge is intentionally opened from arbitrary web pages.
-    // Keep its opener relationship so it can return the capture result via
-    // postMessage; every other daemon document remains isolated.
-    "Cross-Origin-Opener-Policy": path === "/capture/bookmarklet" ? "unsafe-none" : "same-origin",
+    "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=()",
     "Referrer-Policy": "no-referrer",
@@ -205,10 +210,11 @@ function bodyLimitFor(path: string, method: string): number | null {
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return null;
   if (path === "/import") return IMPORT_MAX_BYTES;
   if (path === "/import/preview") return IMPORT_MAX_BYTES;
-  if (path === "/capture") return CAPTURE_JSON_BODY_MAX_BYTES;
+  if (path === "/capture" || path === "/capture/bookmarklet") return CAPTURE_JSON_BODY_MAX_BYTES;
   if (LOCAL_JSON_BODY_LIMIT_PATHS.has(path)) return LOCAL_JSON_BODY_MAX_BYTES;
   const large = LARGE_JSON_BODY_LIMIT_PATHS.get(path);
   if (large != null) return large;
+  if (BOOKMARK_ITEM_PATH.test(path)) return BOOKMARK_JSON_BODY_MAX_BYTES;
   // Bookmark / category / tag patch routes use path params — apply default.
   return DEFAULT_JSON_BODY_MAX_BYTES;
 }
@@ -223,7 +229,7 @@ function declaredContentLength(c: Context): number | "invalid" | null {
 
 async function applySecurityHeaders(c: Context, next: Next): Promise<void> {
   await next();
-  for (const [name, value] of Object.entries(securityHeaders(c.req.path))) {
+  for (const [name, value] of Object.entries(securityHeaders())) {
     c.header(name, value);
   }
 }
@@ -389,7 +395,17 @@ export function createApp(deps: AppDeps): Hono {
     log.error("Unhandled request error", {
       error: err instanceof Error ? err.message : String(err),
     });
-    return c.json({ error: message }, 500);
+    // Problem+json, matching the 500 shape most routes declare in the contract.
+    return c.json(
+      {
+        type: "https://littleimp.app/problems/internal-server-error",
+        title: "Internal Server Error",
+        status: 500,
+        detail: message,
+      },
+      500,
+      { "Content-Type": "application/problem+json" }
+    );
   });
 
   // Routes
@@ -410,7 +426,11 @@ export function createApp(deps: AppDeps): Hono {
   app.route("/", createDomainsRoute({ db: deps.db }));
   app.route("/", createTimelineRoute({ db: deps.db }));
   app.route("/", createSuggestionsRoute({ db: deps.db }));
-  app.route("/", createBackupRoute({ db: deps.db, dbPath: join(Config.DATA_DIR, "littleimp.db") }));
+  app.route("/", createBackupRoute({
+    db: deps.db,
+    dbPath: join(Config.DATA_DIR, "littleimp.db"),
+    onDatabaseClose: deps.onDatabaseClose,
+  }));
   app.route("/", createUpdatesRoute());
   app.route("/", createReprocessRoute({ db: deps.db, queue: deps.queue }));
   app.route("/", createIntegrationTokensRoute({ db: deps.db }));

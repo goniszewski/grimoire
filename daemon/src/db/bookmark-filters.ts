@@ -48,8 +48,58 @@ interface SortableBookmarkRow {
   last_opened_at: string | null;
 }
 
+const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DATE_TIME_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i;
+
+function isRealCalendarDate(year: string, month: string, day: string): boolean {
+  const y = Number(year);
+  const m = Number(month);
+  const d = Number(day);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}
+
+/**
+ * Parse a date filter bound into the stored timestamp format so plain string
+ * comparison against `YYYY-MM-DDTHH:MM:SSZ` columns is correct.
+ *
+ * - Date-only values (`YYYY-MM-DD`) are UTC days: lower bounds stay as the
+ *   bare date, upper bounds become the last second of that day.
+ * - Date-times must carry `Z` or a UTC offset (an offset-less local time is
+ *   ambiguous) and are converted to that UTC instant, truncated to seconds.
+ *
+ * Returns null for anything that is not a strict ISO 8601 date or date-time.
+ */
+export function normalizeDateBound(value: string, bound: "lower" | "upper"): string | null {
+  const trimmed = value.trim();
+  const dateOnly = DATE_ONLY_PATTERN.exec(trimmed);
+  if (dateOnly) {
+    if (!isRealCalendarDate(dateOnly[1], dateOnly[2], dateOnly[3])) return null;
+    return bound === "upper" ? `${trimmed}T23:59:59Z` : trimmed;
+  }
+
+  const dateTime = DATE_TIME_PATTERN.exec(trimmed);
+  if (!dateTime) return null;
+  if (!isRealCalendarDate(dateTime[1], dateTime[2], dateTime[3])) return null;
+  if (Number(dateTime[4]) > 23 || Number(dateTime[5]) > 59 || Number(dateTime[6] ?? "0") > 59) return null;
+
+  let offset = dateTime[7];
+  if (/^[+-]\d{4}$/.test(offset)) offset = `${offset.slice(0, 3)}:${offset.slice(3)}`;
+  const withoutOffset = trimmed.slice(0, trimmed.length - dateTime[7].length);
+  const ms = Date.parse(`${withoutOffset}${offset.toUpperCase()}`);
+  if (Number.isNaN(ms)) return null;
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/** Lower bound for a stored-timestamp comparison; unparseable input passes through unchanged. */
+export function normalizeDateLowerBound(value: string): string {
+  return normalizeDateBound(value, "lower") ?? value;
+}
+
+/** Upper bound for a stored-timestamp comparison; unparseable input passes through unchanged. */
 export function normalizeDateUpperBound(value: string): string {
-  return value.length === 10 ? `${value}T23:59:59Z` : value;
+  return normalizeDateBound(value, "upper") ?? value;
 }
 
 /** Trim, drop empties, and de-duplicate (case-insensitively) a tag filter value. */
@@ -117,7 +167,7 @@ export function appendBookmarkParityFilterConditions(
 
   if (filters.last_opened_from) {
     conditions.push(`${alias}.last_opened_at >= ?`);
-    params.push(filters.last_opened_from);
+    params.push(normalizeDateLowerBound(filters.last_opened_from));
   }
 
   if (filters.last_opened_to) {

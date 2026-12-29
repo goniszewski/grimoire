@@ -393,3 +393,48 @@ describe("BookmarkCard — overflow tags", () => {
     expect(screen.getByText("+2")).toBeInTheDocument();
   });
 });
+
+describe("BookmarkCard — review regressions", () => {
+  it("does not open the detail when the trash confirmation backdrop is clicked", async () => {
+    const onClick = vi.fn();
+    const user = userEvent.setup();
+    renderCard(<BookmarkCard bookmark={makeBookmark()} onDelete={noop} onClick={onClick} />);
+
+    await user.click(screen.getByRole("button", { name: "Move bookmark to trash" }));
+    const dialog = await screen.findByRole("alertdialog");
+    const overlay = dialog.previousElementSibling ?? document.querySelector("[data-state='open'].fixed");
+    expect(overlay).not.toBeNull();
+    fireEvent.click(overlay!);
+
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("opens the detail from the keyboard through the title button", async () => {
+    const onClick = vi.fn();
+    const user = userEvent.setup();
+    renderCard(<BookmarkCard bookmark={makeBookmark()} onDelete={noop} onClick={onClick} compact />);
+
+    screen.getByRole("button", { name: "Test Article" }).focus();
+    await user.keyboard("{Enter}");
+
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggles selection from the keyboard in selection mode", async () => {
+    const onToggleSelect = vi.fn();
+    const onClick = vi.fn();
+    const user = userEvent.setup();
+    renderCard(
+      <BookmarkCard bookmark={makeBookmark()} onDelete={noop} onClick={onClick} selectionMode selected={false} onToggleSelect={onToggleSelect} />
+    );
+
+    const title = screen.getByRole("button", { name: "Test Article" });
+    expect(title).toHaveAttribute("aria-pressed", "false");
+    title.focus();
+    await user.keyboard(" ");
+
+    expect(onToggleSelect).toHaveBeenCalledTimes(1);
+    expect(onToggleSelect).toHaveBeenCalledWith("bm-1");
+    expect(onClick).not.toHaveBeenCalled();
+  });
+});

@@ -8,7 +8,7 @@ security decision.
 ## Prerequisites
 
 - Bun 1.x or later
-- Node.js 18 or later
+- Node.js 20 or later
 - npm
 - Git
 - Docker, only for container or installed-artifact validation

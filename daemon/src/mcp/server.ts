@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import { Database } from "bun:sqlite";
@@ -7,13 +7,21 @@ import { CategoryRepository } from "../db/category-repository.js";
 import { SearchRepository, SearchMode } from "../db/search-repository.js";
 import { JobQueue } from "../queue.js";
 import { log } from "../logger.js";
-import { isPublicHttpUrl } from "../lib/public-url.js";
+import { isPublicHttpUrl, redactUrlForLog } from "../lib/public-url.js";
 import { resolveRuntimeSettings } from "../runtime-settings.js";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function isValidUrl(raw: string): boolean {
   return isPublicHttpUrl(raw);
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }
 
 function textContent(text: string) {
@@ -261,7 +269,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
       const bookmark = bookmarkRepo.create(url, title);
       deps.queue.enqueue("ingest", { bookmarkId: bookmark.id, url: bookmark.url });
 
-      log.info("MCP add_bookmark", { bookmarkId: bookmark.id, url });
+      log.info("MCP add_bookmark", { bookmarkId: bookmark.id, url: redactUrlForLog(url) });
 
       return textContent(
         `Saved! Bookmark id:${bookmark.id} — the content extraction pipeline has started.`
@@ -293,14 +301,17 @@ export function createMcpServer(deps: McpDeps): McpServer {
 
   server.registerResource(
     "bookmark",
-    "bookmark://{id}",
+    // A ResourceTemplate (not a plain string) so bookmark://<id> URIs match;
+    // the id is the URI host, so it is taken from the template variables.
+    new ResourceTemplate("bookmark://{id}", { list: undefined }),
     {
       title: "Bookmark",
       description: "Full bookmark record including content, notes, and tags",
       mimeType: "text/plain",
     },
-    (uri) => {
-      const id = uri.pathname.replace(/^\/\//, "");
+    (uri, variables) => {
+      const rawId = variables.id;
+      const id = safeDecode((Array.isArray(rawId) ? rawId[0] : rawId) ?? "");
       const bookmark = bookmarkRepo.findByIdWithContent(id);
       if (!bookmark) {
         return { contents: [{ uri: uri.href, text: `Bookmark ${id} not found.` }] };

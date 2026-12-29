@@ -17,6 +17,37 @@ describe("Bookmarks API", () => {
 
   // ─── POST /bookmarks ──────────────────────────────────────────────────────
 
+  it("GET /bookmarks/status returns batch pipeline status and validates ids", async () => {
+    const create = async (url: string) =>
+      (await app.request("/bookmarks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      })) as Response;
+    const a = (await (await create("https://example.com/a")).json()) as { data: { id: string } };
+    const b = (await (await create("https://example.com/b")).json()) as { data: { id: string } };
+
+    const res = await app.request(`/bookmarks/status?ids=${a.data.id},${b.data.id},bm_missing`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: Array<{ bookmarkId: string; bookmarkStatus: string }> };
+    expect(body.data.map((s) => s.bookmarkId).sort()).toEqual([a.data.id, b.data.id].sort());
+    expect(body.data[0].bookmarkStatus).toBe("saved");
+
+    const noIds = await app.request("/bookmarks/status");
+    expect(noIds.status).toBe(422);
+    const tooMany = await app.request(
+      `/bookmarks/status?ids=${Array.from({ length: 501 }, (_, i) => `bm_${i}`).join(",")}`
+    );
+    expect(tooMany.status).toBe(422);
+  });
+
+  it("GET /bookmarks/status is not swallowed by the /bookmarks/:id detail route", async () => {
+    const res = await app.request("/bookmarks/status?ids=bm_none");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: unknown[] };
+    expect(body.data).toEqual([]);
+  });
+
   it("POST /bookmarks creates a bookmark and enqueues a job", async () => {
     const res = await app.request("/bookmarks", {
       method: "POST",
@@ -785,6 +816,26 @@ describe("Bookmarks API", () => {
     expect(csv).toContain("alpha;beta");
     expect(csv).toContain('"Research, ""AI"""');
     expect(csv).toContain('"Line one\nLine two, with ""quotes"""');
+  });
+
+  it("GET /export?format=csv neutralizes spreadsheet formula prefixes", async () => {
+    const createRes = await app.request("/bookmarks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: "https://example.com/csv-formula" }),
+    });
+    const { data: bm } = await createRes.json() as { data: { id: string } };
+    await app.request(`/bookmarks/${bm.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "=1+1", notes: '@SUM(A1),=HYPERLINK("http://evil.test","x")' }),
+    });
+
+    const csv = await (await app.request("/export?format=csv")).text();
+    const row = csv.split("\n").find((line) => line.startsWith(bm.id))!;
+
+    expect(row).toContain(`,"'=1+1",`);
+    expect(row).toContain(`,"'@SUM(A1),=HYPERLINK(""http://evil.test"",""x"")"`);
   });
 
   it("GET /export rejects invalid read_later filters", async () => {

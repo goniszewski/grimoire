@@ -54,6 +54,18 @@ decision and returns to that card.
 
 Optional AI can suggest summary, tags, and a broad category during ingest. When an **embedding** provider is configured, an organization agent may propose duplicates or similar categories; review them in **Review Queue**. Suspected duplicates are never moved to Trash unless you accept the suggestion.
 
+### AI settings
+
+Open **Settings → AI**. Changes are saved with the Save bar that appears at the bottom; leaving the page asks before discarding unsaved edits.
+
+- **LLM provider** — summaries, tags and categories. Use **Test connection** after saving.
+- **Fallback providers** (optional) — if the LLM provider fails, Grimoire tries these in order. Each keeps its own credentials; use **Configure** to edit them and **Test** to check one. Fallbacks apply to enrichment only, and are ignored while the LLM provider is *None*.
+- **Embedding provider** — semantic search and related bookmarks, configured independently of the LLM (for example a remote LLM with local Ollama embeddings). Pick a preset, then **Test embeddings**. The status line shows whether a saved provider is active.
+
+### Library maintenance
+
+**Settings → Library** has **Retry failed**, **Reprocess all** (asks for confirmation) and **Rebuild embeddings**. Rebuild embeddings needs a saved embedding provider and should be run after changing the embedding provider or model, because existing vectors came from the old model. *Allow AI field updates* is per run and is not saved: when on, existing summaries and categories are overwritten.
+
 ## Search
 
 | Mode | When it works |
@@ -94,20 +106,18 @@ Install Companion from the [Chrome Web Store](https://chromewebstore.google.com/
 For other browsers, or if you'd rather not install an extension, use the built-in bookmarklet:
 
 1. Open **Settings → Browser Integration**
-2. Create an integration token (the full secret is shown once — copy it if you need it elsewhere)
-3. While that new token is still on screen, use **copy the bookmarklet URL** (or the **Bookmarklet** button on that token row)
-4. In your browser, create a bookmark and paste the copied `javascript:…` URL into the bookmark’s URL field
+2. Use **Copy bookmarklet URL**
+3. In your browser, create a bookmark and paste the copied `javascript:…` URL into the bookmark’s URL field
 
-Existing tokens only store a prefix. You cannot regenerate a bookmarklet for an old token — create a new one. The bookmarklet embeds the token; treat it like a password.
+When clicked, the bookmarklet opens a local Grimoire capture window showing the
+page's address, title, and any selected text. Click **Save** there. A separate
+window avoids restrictive page CSPs such as GitHub's. Allow popups for the page
+if the browser blocks it.
 
-Replace bookmarklets created by older Grimoire versions after upgrading. The
-old full token is not recoverable, so create a new integration token and copy a
+The bookmarklet runs inside the page you are saving, so it holds no secret.
+Bookmarklets created by Grimoire 1.6.1 or earlier contain an integration token
+that those pages can read: delete them, **revoke their tokens**, and copy the
 new bookmarklet URL.
-
-When clicked, the bookmarklet opens a short-lived local Grimoire capture window
-and reports success only after the daemon confirms the save. This avoids
-restrictive page CSPs such as GitHub's. Allow popups for the page if the browser
-blocks the capture window.
 
 ### Save from your phone or Safari (Share menu)
 
@@ -154,8 +164,8 @@ Shortcut”. Treat the file like a password and revoke the token under
 
 1. Open Grimoire in Chrome on the phone using an **HTTPS** address.
 2. Choose **Install app** from the Chrome menu.
-3. In any browser, tap **Share → Grimoire**. The link is saved and a
-   confirmation page appears.
+3. In any browser, tap **Share → Grimoire**. Check the URL and tap
+   **Save bookmark**. Grimoire confirms when the link is saved.
 
 Android only lists installed web apps in the Share menu, which is why HTTPS is
 required. Shared links go through the same access as the web UI; no token is
@@ -197,7 +207,7 @@ a custom script, or an Android share action:
 http://127.0.0.1:3210/add?url=https%3A%2F%2Fexample.com%2Fpost&title=Nice%20post&note=Read%20later&tags=reading,rust
 ```
 
-`127.0.0.1:3210` is the default address of the installed app and the Docker image. When running the Vite dev server (`npm run dev`), use `http://localhost:5173` instead.
+`127.0.0.1:3210` is the default address of the installed app and the Docker image. When running the Vite dev server (`npm run dev`), use `http://127.0.0.1:8080` instead.
 
 | Parameter | Meaning | Limits |
 |-----------|---------|--------|
@@ -225,7 +235,92 @@ backups. Clearing site data removes them.
 
 ## Backups
 
-From Settings or the `grimoire` CLI you can create, list, verify, and restore local snapshots. The legacy `littleimp` command remains available as a compatibility alias. Encrypted packages and optional scheduled/S3 targets are available in Settings when configured. Restores verify checksums and create a rollback copy first.
+From **Settings → Backup** (folder, schedule, remote, then Backup & Restore) or the `grimoire` CLI you can create, list, verify, and restore local snapshots. The legacy `littleimp` command remains available as a compatibility alias. Encrypted packages and optional scheduled/S3 targets are available in Settings when configured. Restores verify checksums and create a rollback copy first.
+
+- **Contents.** A snapshot holds the database, a manifest, checksums, portable
+  settings (secrets omitted), and the cached media files (`media-cache/`) of
+  your bookmarks. Because of the media, snapshots can be much larger than the
+  database alone. Media that has not changed since the previous snapshot in
+  the same folder is hard-linked rather than copied, so it takes no extra
+  space (on file systems without hard links it is copied). A media file that
+  cannot be read is skipped and counted (`media_skipped` in the API response);
+  the database backup is still made.
+- **Encrypted packages and S3 uploads** include the media only while the whole
+  backup stays under 512 MiB. Above that they carry the database and settings
+  only, and the result reports `media_omitted` with a warning; the local
+  snapshot still has the media.
+- **Restore keeps this device's backup setup.** A restore replaces the library
+  and the portable AI and app settings, but keeps the backup destination,
+  schedule, and S3 connection configured on this device, as well as all local
+  secrets. Those backup settings are taken from the snapshot only when they are
+  not set here, and a destination folder that does not exist on this device is
+  skipped. A settings section in the snapshot that fails validation (for
+  example an unknown AI provider) is left out and listed in the restore
+  result's `warnings`; the library is restored anyway.
+- **Schedule.** The schedule is a 5-part numeric cron expression: minute, hour,
+  day of month, month, day of week (0-7; Sunday is 0 or 7). Each field accepts
+  `*`, `n`, `a-b`, `*/n`, `a-b/n`, and comma lists of those. Month and day
+  names and the `L`, `W`, and `#` operators are not supported, and a schedule
+  may run at most once per hour (the minute field must be a single value); the
+  API rejects other expressions with `422`. If a saved schedule cannot be used
+  (for example one edited by hand in `config.json` or set through
+  `BACKUP_SCHEDULE_CRON`), the daemon logs an error, `GET /backup/schedule`
+  reports it in `error`, and backups run daily at 03:00 local time until it is
+  fixed. A scheduled run that was missed while the daemon was stopped
+  or the machine was asleep is caught up shortly after the daemon is running
+  again. A manual backup made on this device counts as the last run, so it can
+  postpone the next scheduled one; backups made by other devices do not.
+  Scheduled runs are skipped while another backup or a restore
+  is in progress.
+- **Retention** keeps this device's newest *scheduled* snapshots up to the
+  configured count. Manual snapshots, encrypted packages, snapshots made by
+  other devices, and snapshots made before schedule marking existed are never
+  deleted automatically. In the default backup folder (`backups` in the data
+  directory), scheduled snapshots made before devices were recorded count as
+  this device's, for retention and for working out when the next one is due;
+  in a custom destination they are never deleted automatically.
+- **Sharing a destination between devices.** Several devices can use the same
+  synced backup folder (iCloud Drive, Dropbox and similar). Each install has
+  its own device ID, kept in `device.json` in the data directory; it is never
+  part of a backup and a restore does not replace it. Each snapshot records the
+  device that made it, and its folder name ends with a short device tag so two
+  devices backing up at the same moment do not collide. Each device prunes
+  only its own scheduled snapshots and works out when its next scheduled backup
+  is due from its own snapshots. The backup list in Settings shows "This
+  device" or the other device's name for each snapshot (`device_id`,
+  `device_name` and `is_this_device` in `GET /backup/list`), and so does
+  `grimoire backup list`, which shows `-` for unknown devices; older snapshots
+  show "Unknown device" in Settings. You can restore a snapshot made by any
+  device.
+  - **Device name.** Each device has a label, shown as "This device: …" above
+    the backup list, where you can rename it (`GET`/`PUT /backup/device`). The
+    default is the platform and the start of the device ID, for example
+    "macOS device a1b2c3"; your computer's host name is never recorded.
+  - **Copied data directories.** `device.json` also stores a hash of a machine
+    identifier (the hardware UUID on macOS, `/etc/machine-id` on Linux, the
+    host name otherwise; never the raw value). If you copy the whole data
+    directory to another machine, that machine notices and gives itself a new
+    device ID, keeping the old one under `previous_ids`. In Docker the check is
+    skipped, because the container's machine ID and host name change when it
+    is recreated; the ID lives in the data volume. To reset a device ID by
+    hand, stop the daemon first, then delete `device.json`.
+  - If `device.json` cannot be read (permissions, disk errors, a cloud file
+    that is not downloaded), Grimoire leaves it untouched, uses a temporary ID
+    until it can read it again, logs an error, and skips retention so nothing
+    is pruned under the wrong ID.
+  - **Every device sharing a destination must run this version or later.**
+    Older versions prune scheduled snapshots folder-wide, including other
+    devices' snapshots. Rolling back one device to an older version brings
+    that back.
+- **Restarting after a restore on macOS.** The LaunchAgent restarts the daemon
+  whenever it stops, so the restore result tells you to use
+  `launchctl unload -w ~/Library/LaunchAgents/com.littleimp.daemon.plist` to
+  stop it and `launchctl load -w` on the same file to start it again. Homebrew
+  installs use `brew services stop grimoire` / `brew services restart grimoire`.
+- **S3 upload failures.** When S3 is configured and the upload fails, the local
+  snapshot is kept. Settings shows a warning, the API response includes
+  `remote_error`, and `grimoire backup create` prints a warning and exits with
+  status `1`.
 
 The already-published v1.1.0 archive predates the CLI rename and uses
 `littleimp` when invoked directly; current source installs and future

@@ -136,6 +136,7 @@ describe("littleimp migrate CLI", () => {
         bookmarksCreated: 1,
         bookmarksMerged: 0,
         bookmarksSkipped: 1,
+        bookmarksSkippedInTrash: 1,
         bookmarksFailed: 0,
         mediaImported: 1,
         mediaSkipped: 0,
@@ -153,6 +154,9 @@ describe("littleimp migrate CLI", () => {
       "--dry-run",
     ]);
     expect(code).toBe(0);
+    expect(harness.stdout.join("\n")).toContain(
+      "1 of the skipped bookmarks are in Trash and would be left there. Re-run with --merge to restore them."
+    );
     const body = JSON.parse(String(harness.calls[0]?.init?.body));
     expect(body).toMatchObject({
       dataDir: "/tmp/v05-data",
@@ -262,6 +266,41 @@ describe("littleimp migrate CLI", () => {
     ).toBe(1);
     expect(harness.stdout.join("\n")).toContain("failed 2");
     expect(harness.stderr.join("\n")).toMatch(/Partial apply: 2 bookmark\(s\) failed/i);
+  });
+
+  it("prints failures and skipped bookmarks even behind many routine warnings", async () => {
+    const routine = Array.from({ length: 40 }, (_, i) => `Merged duplicate URL in source library: https://example.com/${i}`);
+    const harness = makeCliHarness({
+      data: {
+        owner: { username: "alice" },
+        dryRun: false,
+        categoriesCreated: 0,
+        categoriesReused: 0,
+        tagsCreated: 0,
+        tagsReused: 0,
+        bookmarksCreated: 0,
+        bookmarksMerged: 0,
+        bookmarksSkipped: 1,
+        bookmarksFailed: 1,
+        mediaImported: 0,
+        mediaSkipped: 0,
+        warnings: [
+          ...routine,
+          "Skipped bookmark 31 (ftp://example.com/file): non_http_url",
+          "Failed https://example.com/x: boom",
+        ],
+      },
+    }, 207);
+    expect(
+      await harness.run(["migrate", "apply", "--data-dir", "/tmp/v05-data", "--yes"])
+    ).toBe(1);
+    const out = harness.stdout.join("\n");
+    expect(out).toContain("Skipped bookmark 31 (ftp://example.com/file): non_http_url");
+    expect(out).toContain("Failed https://example.com/x: boom");
+    expect(out).toContain("…and 22 more");
+    expect(out.indexOf("Failed https://example.com/x")).toBeLessThan(
+      out.indexOf("Merged duplicate URL")
+    );
   });
 
   it("surfaces problem+json detail from migrate auth failures", async () => {

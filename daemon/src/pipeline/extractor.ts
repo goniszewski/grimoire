@@ -9,7 +9,7 @@
  *   - everything else → Readability-style HTML extractor
  */
 
-import { FetchResult } from "./fetcher.js";
+import { FetchResult, isPdfMimeType } from "./fetcher.js";
 import { extractWithReadability } from "./extractors/readability.js";
 import { extractFromGitHub, parseGitHubUrl } from "./extractors/github.js";
 import { extractFromGitHubIssue, parseGitHubIssueUrl } from "./extractors/github-issues.js";
@@ -18,6 +18,7 @@ import { extractFromPdf } from "./extractors/pdf.js";
 import { extractFromYouTube, parseYouTubeUrl } from "./extractors/youtube.js";
 import { ExtractionResult } from "./extractors/types.js";
 import { log } from "../logger.js";
+import { redactUrlForLog } from "../lib/public-url.js";
 
 export type { ExtractionResult };
 
@@ -29,13 +30,13 @@ function isGitHubIssue(url: string): boolean {
   return parseGitHubIssueUrl(url) !== null;
 }
 
-function isPDF(url: string, contentType: string): boolean {
-  if (contentType.includes("application/pdf")) return true;
-  try {
-    return new URL(url).pathname.toLowerCase().endsWith(".pdf");
-  } catch {
-    return false;
-  }
+/**
+ * The fetcher decides what is a PDF (Content-Type, or a .pdf suffix confirmed by
+ * the %PDF- magic bytes) and only then returns raw bytes. A .pdf suffix alone
+ * must not route an HTML page (e.g. a GitHub file viewer) to the PDF parser.
+ */
+function isPDF(fetched: FetchResult): boolean {
+  return isPdfMimeType(fetched.contentType) || fetched.bytes !== undefined;
 }
 
 function isStackOverflow(url: string): boolean {
@@ -62,36 +63,37 @@ export async function extractContent(
   fetched: FetchResult,
   fallbackTitle?: string | null
 ): Promise<ExtractionResult> {
+  const logUrl = redactUrlForLog(url);
   // Strategy: YouTube
   if (isYouTube(url)) {
-    log.info("Using YouTube extractor", { url });
+    log.info("Using YouTube extractor", { url: logUrl });
     try {
       return await extractFromYouTube(url);
     } catch (err) {
       log.warn("YouTube extractor failed, falling back to readability", {
-        url,
+        url: logUrl,
         error: err instanceof Error ? err.message : String(err),
       });
     }
   }
 
   // Strategy: PDF
-  if (isPDF(url, fetched.contentType)) {
-    log.info("Using PDF extractor", { url });
+  if (isPDF(fetched)) {
+    log.info("Using PDF extractor", { url: logUrl });
     if (!fetched.bytes || fetched.bytes.byteLength === 0) {
-      throw new Error(`Expected PDF bytes for ${url} but received none (content-type: ${fetched.contentType})`);
+      throw new Error(`Expected PDF bytes for ${logUrl} but received none (content-type: ${fetched.contentType})`);
     }
     return extractFromPdf(fetched.bytes, fallbackTitle ?? null);
   }
 
   // Strategy: GitHub issue
   if (isGitHubIssue(url)) {
-    log.info("Using GitHub issue extractor", { url });
+    log.info("Using GitHub issue extractor", { url: logUrl });
     try {
       return await extractFromGitHubIssue(url);
     } catch (err) {
       log.warn("GitHub issue extractor failed, falling back to readability", {
-        url,
+        url: logUrl,
         error: err instanceof Error ? err.message : String(err),
       });
     }
@@ -99,12 +101,12 @@ export async function extractContent(
 
   // Strategy: GitHub repository
   if (isGitHub(url)) {
-    log.info("Using GitHub extractor", { url });
+    log.info("Using GitHub extractor", { url: logUrl });
     try {
       return await extractFromGitHub(url);
     } catch (err) {
       log.warn("GitHub extractor failed, falling back to readability", {
-        url,
+        url: logUrl,
         error: err instanceof Error ? err.message : String(err),
       });
     }
@@ -112,18 +114,18 @@ export async function extractContent(
 
   // Strategy: StackOverflow / StackExchange
   if (isStackOverflow(url) && parseSOUrl(url) !== null) {
-    log.info("Using StackOverflow extractor", { url });
+    log.info("Using StackOverflow extractor", { url: logUrl });
     try {
       return await extractFromStackOverflow(url);
     } catch (err) {
       log.warn("StackOverflow extractor failed, falling back to readability", {
-        url,
+        url: logUrl,
         error: err instanceof Error ? err.message : String(err),
       });
     }
   }
 
   // Default: Readability
-  log.info("Using readability extractor", { url });
+  log.info("Using readability extractor", { url: logUrl });
   return extractWithReadability(fetched.html, fetched.html);
 }

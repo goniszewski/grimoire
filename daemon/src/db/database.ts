@@ -6,6 +6,7 @@ import { log } from "../logger.js";
 import { EmbeddingRepository } from "./embedding-repository.js";
 import { runMigrations } from "./migrations.js";
 import { ensureBookmarksUpdatedAtTrigger } from "./bookmarks-updated-at-trigger.js";
+import { repairBookmarkFtsDrift } from "./fts-rowid-repair.js";
 import { configureSqliteForVectorExtensions } from "./sqlite-vec.js";
 import { cleanupOrphanBookmarkMedia } from "../media/cleanup-orphan-bookmark-media.js";
 
@@ -32,6 +33,8 @@ export function getDatabase(): Database {
 
   runMigrations(db);
   ensureBookmarksUpdatedAtTrigger(db);
+  // An older release (after a rollback) writes FTS rows without the rowid mapping.
+  repairBookmarkFtsDrift(db);
   // Migrate may leave media-cache dirs if the process dies before COMMIT.
   cleanupOrphanBookmarkMedia(db, Config.DATA_DIR);
   new EmbeddingRepository(db).rebuildVectorIndex();

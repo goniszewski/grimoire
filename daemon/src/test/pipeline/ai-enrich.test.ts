@@ -6,7 +6,9 @@
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { Database } from "bun:sqlite";
-import { enrichBookmark } from "../../ai/enrichment.js";
+import { enrichBookmark, EnrichmentPersistError } from "../../ai/enrichment.js";
+import { runWithLlmFallback } from "../../ai/fallback.js";
+import type { ProviderLlmConfig } from "../../ai/llm-provider.js";
 import { makeTestDb } from "../helpers/db.js";
 import { mockFetch } from "../helpers/fetch.js";
 
@@ -407,6 +409,110 @@ describe("enrichBookmark", () => {
   });
 
   // ── HTTP error from LLM ─────────────────────────────────────────────────
+
+  it("tags a local database failure so it is never retried against a fallback", async () => {
+    const bookmarkId = insertBookmark(db);
+    globalThis.fetch = mockFetch(async () =>
+      makeLlmResponse(JSON.stringify({ summary: "S", tags: ["a"], category: "Article", confidence: 0.9 }))
+    );
+    db.run("DROP TABLE bookmark_tags");
+
+    await expect(
+      enrichBookmark(db, LLM_CONFIG, { bookmarkId, title: "T", content: "C" })
+    ).rejects.toBeInstanceOf(EnrichmentPersistError);
+  });
+
+  it("falls back to the next provider when the first LLM request fails, without double-writing", async () => {
+    const bookmarkId = insertBookmark(db);
+    const chain = [
+      { ...LLM_CONFIG, kind: "openai-compatible", provider: "openai", baseUrl: "https://primary.test/v1" },
+      { ...LLM_CONFIG, kind: "openai-compatible", provider: "ollama", baseUrl: "https://secondary.test/v1" },
+    ] as unknown as ProviderLlmConfig[];
+    const hosts: string[] = [];
+    globalThis.fetch = mockFetch(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url;
+      hosts.push(new URL(url).host);
+      if (url.includes("primary.test")) return new Response("unauthorized", { status: 401 });
+      return makeLlmResponse(
+        JSON.stringify({ summary: "From fallback", tags: ["x"], category: "Article", confidence: 0.8 })
+      );
+    });
+
+    await runWithLlmFallback(chain, (config) =>
+      enrichBookmark(db, config, { bookmarkId, title: "T", content: "C" })
+    );
+
+    expect(hosts).toContain("primary.test");
+    expect(hosts[hosts.length - 1]).toBe("secondary.test");
+    const row = db
+      .query<{ summary: string | null }, [string]>("SELECT summary FROM bookmark_content WHERE bookmark_id = ?")
+      .get(bookmarkId);
+    expect(row?.summary).toBe("From fallback");
+  });
+
+  it("saves nothing when the answer arrives after the chain deadline", async () => {
+    const bookmarkId = insertBookmark(db);
+    const chain = [{ ...LLM_CONFIG, kind: "openai-compatible", provider: "openai" }] as unknown as ProviderLlmConfig[];
+    let answered: Promise<unknown> = Promise.resolve();
+    // Ignores the abort signal, like a response that is already on its way.
+    globalThis.fetch = mockFetch(() => {
+      const late = new Promise<Response>((resolve) =>
+        setTimeout(() => resolve(makeLlmResponse(
+          JSON.stringify({ summary: "Too late", tags: ["x"], category: "Article", confidence: 0.8 })
+        )), 60)
+      );
+      answered = late;
+      return late;
+    });
+
+    await expect(
+      runWithLlmFallback(
+        chain,
+        (config, signal) => enrichBookmark(db, config, { bookmarkId, title: "T", content: "C" }, { signal }),
+        {},
+        () => true,
+        { deadlineMs: 15 }
+      )
+    ).rejects.toThrow("deadline");
+    await answered;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const summary = db
+      .query<{ summary: string | null }, [string]>("SELECT summary FROM bookmark_content WHERE bookmark_id = ?")
+      .get(bookmarkId);
+    const bookmark = db
+      .query<{ status: string }, [string]>("SELECT status FROM bookmarks WHERE id = ?")
+      .get(bookmarkId);
+    expect(summary).toBeNull();
+    expect(bookmark?.status).toBe("extracted");
+  });
+
+  it("cancels the in-flight request at the deadline and does not retry it", async () => {
+    const bookmarkId = insertBookmark(db);
+    const chain = [{ ...LLM_CONFIG, kind: "openai-compatible", provider: "openai" }] as unknown as ProviderLlmConfig[];
+    const signals: AbortSignal[] = [];
+    globalThis.fetch = mockFetch((_input, init) => {
+      const signal = init!.signal!;
+      signals.push(signal);
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    });
+
+    await expect(
+      runWithLlmFallback(
+        chain,
+        (config, signal) => enrichBookmark(db, config, { bookmarkId, title: "T", content: "C" }, { signal }),
+        {},
+        () => true,
+        { deadlineMs: 15 }
+      )
+    ).rejects.toThrow("deadline");
+    expect(signals[0]?.aborted).toBe(true);
+    // Longer than the client's first retry backoff (1 s).
+    await new Promise((resolve) => setTimeout(resolve, 1_300));
+    expect(signals).toHaveLength(1);
+  });
 
   it("throws on LLM HTTP 400 (non-retryable) error", async () => {
     const bookmarkId = insertBookmark(db);

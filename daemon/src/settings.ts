@@ -7,9 +7,10 @@
 
 import { homedir } from "os";
 import { join } from "path";
-import { mkdirSync, existsSync, readFileSync, writeFileSync } from "fs";
+import { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, copyFileSync, rmSync } from "fs";
 import { log } from "./logger.js";
 import { Config } from "./config.js";
+import { backupCronError } from "./lib/cron.js";
 
 // ─── Config file path ─────────────────────────────────────────────────────────
 
@@ -34,6 +35,7 @@ export type AiProvider =
   | "openai_compatible"
   | "deepseek"
   | "cheaperinference"
+  | "requesty"
   | "worldrouter"
   | "litellm"
   | "none";
@@ -46,8 +48,15 @@ export interface ApiKeyProviderSettings {
   model: string;
 }
 
+export type FallbackAiProvider = Exclude<AiProvider, "none">;
+
 export interface AiSettings {
   provider: AiProvider;
+  /**
+   * Ordered fallback LLM providers, tried when the primary (or an earlier
+   * fallback) fails. Each uses its own saved credentials under `ai.<provider>`.
+   */
+  fallbacks: FallbackAiProvider[];
   openai: {
     api_key: string;
     model: string;
@@ -61,12 +70,17 @@ export interface AiSettings {
   openai_compatible: ApiKeyProviderSettings;
   deepseek: ApiKeyProviderSettings;
   cheaperinference: ApiKeyProviderSettings;
+  requesty: ApiKeyProviderSettings;
   worldrouter: ApiKeyProviderSettings;
   /** A LiteLLM proxy: base_url is the proxy, api_key an optional virtual key. */
   litellm: ApiKeyProviderSettings;
   embeddings: {
     provider: EmbeddingProvider;
     model: string;
+    /** Empty api_key falls back to the OpenAI LLM key, then EMBEDDING_API_KEY. */
+    openai: { api_key: string };
+    /** Empty base_url falls back to the Ollama LLM base URL. */
+    ollama: { base_url: string };
     openai_compatible: ApiKeyProviderSettings;
   };
 }
@@ -123,6 +137,7 @@ export interface Settings {
 const DEFAULT_SETTINGS: Settings = {
   ai: {
     provider: Config.LLM_API_KEY ? "openai" : "none",
+    fallbacks: [],
     openai: {
       // Runtime resolution falls back to Config.LLM_API_KEY without persisting it.
       api_key: "",
@@ -157,6 +172,11 @@ const DEFAULT_SETTINGS: Settings = {
       base_url: "https://api.cheaperinference.com/v1",
       model: "gpt-5.4-mini",
     },
+    requesty: {
+      api_key: "",
+      base_url: "https://router.requesty.ai/v1",
+      model: "openai/gpt-4o-mini",
+    },
     worldrouter: {
       api_key: "",
       base_url: "https://inference-api.worldrouter.ai/v1",
@@ -166,6 +186,8 @@ const DEFAULT_SETTINGS: Settings = {
     embeddings: {
       provider: "openai",
       model: Config.EMBEDDING_MODEL,
+      openai: { api_key: "" },
+      ollama: { base_url: "" },
       openai_compatible: {
         api_key: "",
         base_url: "http://localhost:8000/v1",
@@ -203,6 +225,11 @@ const DEFAULT_SETTINGS: Settings = {
 
 const REDACTED_SECRET = "***";
 
+/** A fresh copy of the built-in defaults (the shared object is never exposed). */
+export function getDefaultSettings(): Settings {
+  return structuredClone(DEFAULT_SETTINGS);
+}
+
 // ─── Deep merge helper ────────────────────────────────────────────────────────
 
 /**
@@ -238,9 +265,10 @@ function removeRedactedSecretPlaceholders(patch: Partial<Settings>): Partial<Set
   removeIfRedacted(sanitized.ai?.anthropic, "api_key");
   removeIfRedacted(sanitized.ai?.openrouter, "api_key");
   removeIfRedacted(sanitized.ai?.openai_compatible, "api_key");
-  for (const provider of ["deepseek", "cheaperinference", "worldrouter", "litellm"] as const) {
+  for (const provider of ["deepseek", "cheaperinference", "requesty", "worldrouter", "litellm"] as const) {
     removeIfRedacted(sanitized.ai?.[provider], "api_key");
   }
+  removeIfRedacted(sanitized.ai?.embeddings?.openai, "api_key");
   removeIfRedacted(sanitized.ai?.embeddings?.openai_compatible, "api_key");
   removeIfRedacted(sanitized.app?.lock, "pin_hash");
   removeIfRedacted(sanitized.backup?.s3, "access_key");
@@ -266,10 +294,15 @@ const VALID_AI_PROVIDERS = new Set<AiProvider>([
   "openai_compatible",
   "deepseek",
   "cheaperinference",
+  "requesty",
   "worldrouter",
   "litellm",
   "none",
 ]);
+/** Providers that can be connectivity-tested (everything except the disabled "none"). */
+export const TESTABLE_AI_PROVIDERS: readonly string[] = [...VALID_AI_PROVIDERS].filter(
+  (p) => p !== "none"
+);
 const VALID_EMBEDDING_PROVIDERS = new Set<EmbeddingProvider>([
   "openai",
   "ollama",
@@ -295,6 +328,9 @@ function validateProviderConfig(path: string, value: unknown): string | null {
     }
     if (url.protocol !== "http:" && url.protocol !== "https:") {
       return `\`${path}.base_url\` must use http or https`;
+    }
+    if (url.username || url.password) {
+      return `\`${path}.base_url\` must not include embedded credentials`;
     }
   }
   if ("model" in record && (typeof record.model !== "string" || !(record.model as string).trim())) {
@@ -358,10 +394,27 @@ export function validateSettingsPatch(patch: unknown): string | null {
       if ("model" in oo && (typeof oo.model !== "string" || !(oo.model as string).trim())) return "`ai.ollama.model` must be a non-empty string";
     }
 
-    for (const provider of ["anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "worldrouter", "litellm"] as const) {
+    for (const provider of ["anthropic", "openrouter", "openai_compatible", "deepseek", "cheaperinference", "requesty", "worldrouter", "litellm"] as const) {
       if (provider in a) {
         const error = validateProviderConfig(`ai.${provider}`, a[provider]);
         if (error) return error;
+      }
+    }
+
+    if ("fallbacks" in a) {
+      const f = a.fallbacks;
+      if (!Array.isArray(f)) return "`ai.fallbacks` must be an array";
+      const seen = new Set<string>();
+      for (const item of f) {
+        if (
+          typeof item !== "string" ||
+          item === "none" ||
+          !VALID_AI_PROVIDERS.has(item as AiProvider)
+        ) {
+          return `\`ai.fallbacks\` entries must be one of: ${[...VALID_AI_PROVIDERS].filter((x) => x !== "none").join(", ")}`;
+        }
+        if (seen.has(item)) return "`ai.fallbacks` must not contain duplicates";
+        seen.add(item);
       }
     }
 
@@ -375,6 +428,38 @@ export function validateSettingsPatch(patch: unknown): string | null {
         return `\`ai.embeddings.provider\` must be one of: ${[...VALID_EMBEDDING_PROVIDERS].join(", ")}`;
       }
       if ("model" in ee && (typeof ee.model !== "string" || !(ee.model as string).trim())) return "`ai.embeddings.model` must be a non-empty string";
+      if ("openai" in ee) {
+        const o = ee.openai;
+        if (typeof o !== "object" || o === null || Array.isArray(o)) {
+          return "`ai.embeddings.openai` must be an object";
+        }
+        const oo = o as Record<string, unknown>;
+        if ("api_key" in oo && typeof oo.api_key !== "string") return "`ai.embeddings.openai.api_key` must be a string";
+      }
+      if ("ollama" in ee) {
+        const o = ee.ollama;
+        if (typeof o !== "object" || o === null || Array.isArray(o)) {
+          return "`ai.embeddings.ollama` must be an object";
+        }
+        const oo = o as Record<string, unknown>;
+        if ("base_url" in oo) {
+          if (typeof oo.base_url !== "string") return "`ai.embeddings.ollama.base_url` must be a string";
+          if ((oo.base_url as string).trim()) {
+            let url: URL;
+            try {
+              url = new URL(oo.base_url as string);
+            } catch {
+              return "`ai.embeddings.ollama.base_url` must be a valid URL";
+            }
+            if (url.protocol !== "http:" && url.protocol !== "https:") {
+              return "`ai.embeddings.ollama.base_url` must use http or https";
+            }
+            if (url.username || url.password) {
+              return "`ai.embeddings.ollama.base_url` must not include embedded credentials";
+            }
+          }
+        }
+      }
       if ("openai_compatible" in ee) {
         const error = validateProviderConfig("ai.embeddings.openai_compatible", ee.openai_compatible);
         if (error) return error;
@@ -446,10 +531,8 @@ export function validateSettingsPatch(patch: unknown): string | null {
         if (typeof s.cron !== "string" || !(s.cron as string).trim()) {
           return "`backup.schedule.cron` must be a non-empty string";
         }
-        const parts = (s.cron as string).trim().split(/\s+/);
-        if (parts.length !== 5) {
-          return "`backup.schedule.cron` must be a 5-part cron expression (e.g. \"0 3 * * *\")";
-        }
+        const cronError = backupCronError(s.cron);
+        if (cronError) return `\`backup.schedule.cron\` is invalid: ${cronError}`;
       }
       if ("retention_count" in s) {
         const rc = s.retention_count;
@@ -487,8 +570,61 @@ function redactApiKeyProvider(provider: ApiKeyProviderSettings): ApiKeyProviderS
   return { ...provider, api_key: provider.api_key ? "***" : "" };
 }
 
+/** Keys whose string values are URLs that must never carry credentials in API responses. */
+const CREDENTIAL_URL_KEYS = new Set(["base_url", "endpoint"]);
+
+/**
+ * Strip only embedded credentials from a saved URL. Query/fragment are kept so
+ * a client that round-trips the value in a PATCH does not rewrite a working
+ * base_url (e.g. one carrying `?api-version=...`). A URL without credentials
+ * is returned byte-for-byte unchanged.
+ */
+function stripUrlCredentials(value: string): string {
+  try {
+    const url = new URL(value);
+    if (!url.username && !url.password) return value;
+    url.username = "";
+    url.password = "";
+    return url.toString();
+  } catch {
+    return value;
+  }
+}
+
+/** Deep-walk a settings-shaped object and strip embedded credentials from URL fields. */
+function redactCredentialedUrlFields<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((v) => redactCredentialedUrlFields(v)) as T;
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] =
+        CREDENTIAL_URL_KEYS.has(k) && typeof v === "string" && v
+          ? stripUrlCredentials(v)
+          : redactCredentialedUrlFields(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+/**
+ * Rejects an `ai.fallbacks` list that names the effective primary provider.
+ * The runtime silently drops that entry, so reject it at write time instead.
+ */
+export function validateFallbackPrimaryOverlap(patch: unknown, currentProvider: AiProvider): string | null {
+  const ai = (patch as { ai?: unknown } | null)?.ai;
+  if (!ai || typeof ai !== "object") return null;
+  const a = ai as { provider?: unknown; fallbacks?: unknown };
+  const primary = typeof a.provider === "string" ? (a.provider as AiProvider) : currentProvider;
+  if (!Array.isArray(a.fallbacks)) return null;
+  if (a.fallbacks.includes(primary)) {
+    return "`ai.fallbacks` must not contain the primary `ai.provider`";
+  }
+  return null;
+}
+
 export function redactSettings(settings: Settings): object {
-  return {
+  return redactCredentialedUrlFields({
     ...settings,
     ai: {
       ...settings.ai,
@@ -510,10 +646,14 @@ export function redactSettings(settings: Settings): object {
       },
       deepseek: redactApiKeyProvider(settings.ai.deepseek),
       cheaperinference: redactApiKeyProvider(settings.ai.cheaperinference),
+      requesty: redactApiKeyProvider(settings.ai.requesty),
       worldrouter: redactApiKeyProvider(settings.ai.worldrouter),
       litellm: redactApiKeyProvider(settings.ai.litellm),
       embeddings: {
         ...settings.ai.embeddings,
+        openai: {
+          api_key: settings.ai.embeddings.openai.api_key ? "***" : "",
+        },
         openai_compatible: {
           ...settings.ai.embeddings.openai_compatible,
           api_key: settings.ai.embeddings.openai_compatible.api_key ? "***" : "",
@@ -535,49 +675,145 @@ export function redactSettings(settings: Settings): object {
         access_key: settings.backup.s3.access_key ? "***" : "",
       },
     } as Settings["backup"],
-  };
+  });
+}
+
+// ─── Override merge (persisted file shape) ────────────────────────────────────
+
+type RawOverrides = Record<string, unknown>;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Merges a patch into the raw on-disk overrides. Only keys known to the schema
+ * are taken from the patch (allowlist), nulls are ignored, and keys already in
+ * the file are kept. Unlike deepMerge this never materialises defaults, so
+ * environment-derived values (S3 credentials, schedule, provider) are not
+ * frozen into config.json by an unrelated save.
+ */
+function mergeOverrides(raw: RawOverrides, patch: unknown, schema: object): RawOverrides {
+  const result: RawOverrides = { ...raw };
+  if (!isPlainObject(patch)) return result;
+  const schemaRecord = schema as Record<string, unknown>;
+  for (const key of Object.keys(schemaRecord)) {
+    const val = patch[key];
+    if (val === undefined || val === null) continue;
+    const schemaVal = schemaRecord[key];
+    if (isPlainObject(val) && isPlainObject(schemaVal)) {
+      const existing = isPlainObject(raw[key]) ? (raw[key] as RawOverrides) : {};
+      result[key] = mergeOverrides(existing, val, schemaVal);
+    } else {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+/** Writes `contents` to `file` atomically: temp file (0600) + rename. */
+function writeFileAtomic(file: string, contents: string): void {
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    writeFileSync(tmp, contents, { encoding: "utf-8", mode: 0o600 });
+    renameSync(tmp, file);
+  } catch (err) {
+    try { rmSync(tmp, { force: true }); } catch { /* best-effort */ }
+    throw err;
+  }
 }
 
 // ─── SettingsManager ──────────────────────────────────────────────────────────
 
 export class SettingsManager {
   private cache: Settings | null = null;
+  /** User-supplied overrides exactly as stored in config.json. */
+  private overrides: RawOverrides = {};
+  /**
+   * Set when config.json exists but could not be read or parsed and a safety
+   * copy could not be made. Writes are refused so the unreadable file (which
+   * may hold API keys and credentials) is never replaced by defaults.
+   */
+  private unreadableConfigError: string | null = null;
+  /** Contents of the unreadable config already preserved, to avoid duplicate copies. */
+  private preservedCorruptContents: string | null = null;
 
   read(): Settings {
     if (this.cache) return this.cache;
 
+    this.overrides = {};
+    this.unreadableConfigError = null;
     const configFile = getConfigFile();
     if (!existsSync(configFile)) {
       this.cache = structuredClone(DEFAULT_SETTINGS);
       return this.cache;
     }
 
+    let raw: string | null = null;
     try {
-      const raw = readFileSync(configFile, "utf-8");
-      const parsed = JSON.parse(raw) as Partial<Settings>;
-      this.cache = deepMerge(DEFAULT_SETTINGS, parsed);
+      raw = readFileSync(configFile, "utf-8");
+      const parsed = JSON.parse(raw) as unknown;
+      if (!isPlainObject(parsed)) throw new Error("config root must be a JSON object");
+      this.overrides = parsed;
+      this.preservedCorruptContents = null;
+      this.cache = deepMerge(DEFAULT_SETTINGS, parsed as Partial<Settings>);
       return this.cache;
     } catch (err) {
-      log.error("Failed to read settings file, using defaults", {
-        file: configFile,
-        error: String(err),
-      });
+      if (raw === null || raw !== this.preservedCorruptContents) {
+        this.preserveUnreadableConfig(configFile, err);
+        if (!this.unreadableConfigError) this.preservedCorruptContents = raw;
+      }
       this.cache = structuredClone(DEFAULT_SETTINGS);
       return this.cache;
     }
   }
 
+  /**
+   * Keeps a copy of an unreadable config.json before any later save can
+   * overwrite it. If the copy fails, writes are refused until the file is
+   * fixed (or removed) and the daemon re-reads settings.
+   */
+  private preserveUnreadableConfig(configFile: string, err: unknown): void {
+    const corruptCopy = `${configFile}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+    try {
+      copyFileSync(configFile, corruptCopy);
+      log.error("Failed to read settings file; kept a copy and using defaults", {
+        file: configFile,
+        copy: corruptCopy,
+        error: String(err),
+      });
+    } catch (copyErr) {
+      this.unreadableConfigError =
+        `Settings file ${configFile} could not be read (${String(err)}) and could not be backed up ` +
+        `(${String(copyErr)}); refusing to overwrite it. Fix or remove the file and restart the daemon.`;
+      log.error("Failed to read settings file; saving is disabled until it is fixed", {
+        file: configFile,
+        error: String(err),
+        copyError: String(copyErr),
+      });
+    }
+  }
+
   write(patch: Partial<Settings>): Settings {
-    const current = this.read();
-    const updated = deepMerge(current, removeRedactedSecretPlaceholders(patch));
+    this.read();
+    if (this.unreadableConfigError) {
+      throw new Error(`Could not persist settings: ${this.unreadableConfigError}`);
+    }
+    const nextOverrides = mergeOverrides(
+      this.overrides,
+      removeRedactedSecretPlaceholders(patch),
+      DEFAULT_SETTINGS
+    );
+    const updated = deepMerge(DEFAULT_SETTINGS, nextOverrides as Partial<Settings>);
 
     try {
       const configDir = getConfigDir();
       const configFile = getConfigFile();
       // 0o700: owner rwx only — config file contains API keys and S3 credentials.
       mkdirSync(configDir, { recursive: true, mode: 0o700 });
-      // 0o600: owner read/write only.
-      writeFileSync(configFile, JSON.stringify(updated, null, 2), { encoding: "utf-8", mode: 0o600 });
+      // 0o600 temp file + rename: a crash or full disk never leaves a truncated config.
+      writeFileAtomic(configFile, JSON.stringify(nextOverrides, null, 2));
+      this.overrides = nextOverrides;
       this.cache = updated;
       log.info("Settings saved", { file: configFile });
     } catch (err) {
@@ -589,6 +825,25 @@ export class SettingsManager {
     }
 
     return updated;
+  }
+
+  /** Raw user overrides (as persisted), for callers that must roll back a write. */
+  snapshotOverrides(): Record<string, unknown> {
+    this.read();
+    return structuredClone(this.overrides);
+  }
+
+  /** Replaces the persisted overrides wholesale (used to roll back a failed restore). */
+  restoreOverrides(snapshot: Record<string, unknown>): void {
+    this.read();
+    if (this.unreadableConfigError) {
+      throw new Error(`Could not persist settings: ${this.unreadableConfigError}`);
+    }
+    const configDir = getConfigDir();
+    mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    writeFileAtomic(getConfigFile(), JSON.stringify(snapshot, null, 2));
+    this.overrides = structuredClone(snapshot);
+    this.cache = deepMerge(DEFAULT_SETTINGS, snapshot as Partial<Settings>);
   }
 
   /** Invalidate cache (e.g. after provider change). */

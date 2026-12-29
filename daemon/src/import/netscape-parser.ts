@@ -65,8 +65,10 @@ export interface ParseResult {
 // ─── Regex pattern sources ────────────────────────────────────────────────────
 // Stored as strings so each matchAll call gets a fresh RegExp with its own lastIndex.
 
-// Matches <A ...> tags (case-insensitive, multiline-safe)
-const A_TAG_SRC = /<A\s([^>]*)>([\s\S]*?)<\/A>/gi.source;
+// Matches <A ...> tags (case-insensitive, multiline-safe). The body may not
+// contain another "<A " so an unclosed anchor fails at the next anchor instead
+// of scanning to the end of the input (which made malformed files quadratic).
+const A_TAG_SRC = /<A\s([^>]*)>((?:(?!<\/A>|<A\s)[\s\S])*)<\/A>/gi.source;
 // Matches <H3 ...>...</H3> — folder names
 const H3_TAG_SRC = /<H3[^>]*>([\s\S]*?)<\/H3>/gi.source;
 // Matches opening <DL> to track nesting depth changes
@@ -108,9 +110,12 @@ function stripTags(s: string): string {
   return s.replace(/<[^>]*>/g, "").trim();
 }
 
+// Sticky so it matches at a given offset without copying the rest of the input.
+const NOTE_AFTER_ANCHOR = /\s*<DD>([\s\S]*?)(?=\s*<DT\b|\s*<\/DL\b|\s*<DL\b|$)/iy;
+
 function noteAfterAnchor(html: string, anchorEnd: number): string | null {
-  const rest = html.slice(anchorEnd);
-  const match = /^\s*<DD>([\s\S]*?)(?=\s*<DT\b|\s*<\/DL\b|\s*<DL\b|$)/i.exec(rest);
+  NOTE_AFTER_ANCHOR.lastIndex = anchorEnd;
+  const match = NOTE_AFTER_ANCHOR.exec(html);
   const note = match ? decodeHtmlEntities(stripTags(match[1])) : "";
   return note || null;
 }

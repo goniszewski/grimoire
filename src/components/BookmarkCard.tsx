@@ -18,7 +18,7 @@ import {
 import { toast } from "@/hooks/use-toast";
 import { openBookmarkExternal, type RecordedOpenMetrics } from "@/lib/bookmark-open";
 import { formatDistanceToNow } from "date-fns";
-import { useEffect, useRef, useState, useCallback } from "react";
+import { memo, useEffect, useRef, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import {
   DropdownMenu,
@@ -52,7 +52,7 @@ interface BookmarkCardProps {
   compact?: boolean;
 }
 
-export function BookmarkCard({ bookmark, onDelete, onClick, onPin, onUnpin, onReadLater, onClearReadLater, onArchive, onMarkRead, onMarkUnread, selectionMode, selected, onToggleSelect, searchQuery = "", compact }: BookmarkCardProps) {
+function BookmarkCardView({ bookmark, onDelete, onClick, onPin, onUnpin, onReadLater, onClearReadLater, onArchive, onMarkRead, onMarkUnread, selectionMode, selected, onToggleSelect, searchQuery = "", compact }: BookmarkCardProps) {
   const [swipeX, setSwipeX] = useState(0);
   const [swiping, setSwiping] = useState(false);
   const [openMetrics, setOpenMetrics] = useState({
@@ -191,6 +191,29 @@ export function BookmarkCard({ bookmark, onDelete, onClick, onPin, onUnpin, onRe
     }
   };
 
+  const activate = () => {
+    if (selectionMode) onToggleSelect?.(bookmark.id);
+    else onClick(bookmark);
+  };
+
+  // The title is the card's keyboard entry point: it opens the detail, or toggles the
+  // selection in selection mode (the card itself is a mouse/touch target only).
+  const handleTitleClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    activate();
+  };
+  const titleButtonClass = "min-w-0 text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+  // React events from portalled menus and dialogs bubble through the component tree;
+  // keep them (backdrop clicks, touches) from reaching the card's click and swipe handlers.
+  const stopBubbling = (e: React.SyntheticEvent) => e.stopPropagation();
+  const actionGroupGuards = {
+    onClick: stopBubbling,
+    onTouchStart: stopBubbling,
+    onTouchMove: stopBubbling,
+    onTouchEnd: stopBubbling,
+  };
+
   const deleteRevealed = swipeX <= -threshold;
   const editRevealed = swipeX >= threshold;
   const openedText = openMetrics.opened_count > 0 ? `opened ${openMetrics.opened_count}x` : null;
@@ -308,7 +331,7 @@ export function BookmarkCard({ bookmark, onDelete, onClick, onPin, onUnpin, onRe
         {compact ? (
           <>
             {selectionMode && (
-              <div className={`flex items-center justify-center h-4 w-4 rounded border shrink-0 transition-colors ${selected ? 'bg-primary border-primary' : 'border-muted-foreground/40'}`}>
+              <div aria-hidden="true" className={`flex items-center justify-center h-4 w-4 rounded border shrink-0 transition-colors ${selected ? 'bg-primary border-primary' : 'border-muted-foreground/40'}`}>
                 {selected && <Check className="h-3 w-3 text-primary-foreground" />}
               </div>
             )}
@@ -318,9 +341,14 @@ export function BookmarkCard({ bookmark, onDelete, onClick, onPin, onUnpin, onRe
               className="h-4 w-4 rounded-sm shrink-0"
               onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
             />
-            <span className="text-sm font-medium truncate min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={handleTitleClick}
+              aria-pressed={selectionMode ? !!selected : undefined}
+              className={`${titleButtonClass} text-sm font-medium truncate flex-1`}
+            >
               <HighlightText text={bookmark.title} query={searchQuery} />
-            </span>
+            </button>
             <span className="text-xs text-muted-foreground font-mono shrink-0 hidden sm:inline">{bookmark.domain}</span>
             <PipelineBadge bookmarkId={bookmark.id} initialStatus={bookmark.status} />
             {bookmark.tags.slice(0, 2).map((tag) => (
@@ -342,7 +370,7 @@ export function BookmarkCard({ bookmark, onDelete, onClick, onPin, onUnpin, onRe
             <span className="text-[10px] text-muted-foreground shrink-0 hidden lg:inline">
               {openedText ?? formatDistanceToNow(new Date(bookmark.savedAt), { addSuffix: true })}
             </span>
-            <div role="group" aria-label="Bookmark actions" className="flex items-center gap-1 shrink-0">
+            <div role="group" aria-label="Bookmark actions" className="flex items-center gap-1 shrink-0" {...actionGroupGuards}>
               {(onPin || onUnpin) && (
                 <Button variant="ghost" size="icon" className={`h-6 w-6 ${bookmark.is_pinned ? 'text-primary' : ''}`} onClick={handlePin} title={bookmark.is_pinned ? "Unpin" : "Pin"}>
                   {bookmark.is_pinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
@@ -360,7 +388,7 @@ export function BookmarkCard({ bookmark, onDelete, onClick, onPin, onUnpin, onRe
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2 min-w-0">
                 {selectionMode && (
-                  <div className={`flex items-center justify-center h-4 w-4 rounded border shrink-0 transition-colors ${selected ? 'bg-primary border-primary' : 'border-muted-foreground/40'}`}>
+                  <div aria-hidden="true" className={`flex items-center justify-center h-4 w-4 rounded border shrink-0 transition-colors ${selected ? 'bg-primary border-primary' : 'border-muted-foreground/40'}`}>
                     {selected && <Check className="h-3 w-3 text-primary-foreground" />}
                   </div>
                 )}
@@ -387,7 +415,14 @@ export function BookmarkCard({ bookmark, onDelete, onClick, onPin, onUnpin, onRe
 
             <div className="space-y-1.5">
               <h3 className="font-semibold text-sm leading-snug text-card-foreground line-clamp-2">
-                <HighlightText text={bookmark.title} query={searchQuery} />
+                <button
+                  type="button"
+                  onClick={handleTitleClick}
+                  aria-pressed={selectionMode ? !!selected : undefined}
+                  className={titleButtonClass}
+                >
+                  <HighlightText text={bookmark.title} query={searchQuery} />
+                </button>
               </h3>
               <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2">
                 <HighlightText text={bookmark.summary} query={searchQuery} />
@@ -442,7 +477,7 @@ export function BookmarkCard({ bookmark, onDelete, onClick, onPin, onUnpin, onRe
                 {formatDistanceToNow(new Date(bookmark.savedAt), { addSuffix: true })}
                 {openedText ? ` · ${openedText}` : ""}
               </span>
-              <div role="group" aria-label="Bookmark actions" className="flex items-center gap-1">
+              <div role="group" aria-label="Bookmark actions" className="flex items-center gap-1" {...actionGroupGuards}>
                 {(onPin || onUnpin) && (
                   <Button variant="ghost" size="icon" className={`h-6 w-6 ${bookmark.is_pinned ? 'text-primary' : ''}`} onClick={handlePin} title={bookmark.is_pinned ? "Unpin" : "Pin"}>
                     {bookmark.is_pinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
@@ -461,3 +496,6 @@ export function BookmarkCard({ bookmark, onDelete, onClick, onPin, onUnpin, onRe
     </div>
   );
 }
+
+/** Memoized: typing in search must not re-render every card (pass stable callbacks). */
+export const BookmarkCard = memo(BookmarkCardView);

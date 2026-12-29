@@ -184,4 +184,18 @@ describe("EmbeddingRepository vector index", () => {
     });
     expect(nearest.map((row) => row.bookmarkId)).toEqual([bookmark.id]);
   });
+
+  it("getAllForModel returns nothing for an empty allowedIds set instead of every embedding", () => {
+    const db = makeTestDb();
+    const bookmarks = new BookmarkRepository(db);
+    const embeddings = new EmbeddingRepository(db);
+    const bookmark = bookmarks.create("https://vectors.example.com/empty-allow", "Empty allow");
+    embeddings.upsert(bookmark.id, "test-model", [1, 0]);
+
+    expect(embeddings.getAllForModel("test-model", new Set())).toEqual([]);
+    expect(embeddings.getAllForModel("test-model", new Set([bookmark.id])).map((r) => r.bookmarkId)).toEqual([
+      bookmark.id,
+    ]);
+    expect(embeddings.getAllForModel("test-model")).toHaveLength(1);
+  });
 });

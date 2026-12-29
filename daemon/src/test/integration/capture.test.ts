@@ -286,16 +286,16 @@ describe("capture endpoint", () => {
   });
 
   describe("bookmarklet bridge", () => {
-    it("returns a non-mutating top-level bridge without query-string authentication", async () => {
+    it("returns a non-mutating top-level page that stays isolated from its opener", async () => {
       const res = await app.request(
         "/capture/bookmarklet?token=legacy-token&url=https://example.com/should-not-save"
       );
       expect(res.status).toBe(200);
       expect(res.headers.get("cache-control")).toBe("no-store");
-      expect(res.headers.get("cross-origin-opener-policy")).toBe("unsafe-none");
+      expect(res.headers.get("cross-origin-opener-policy")).toBe("same-origin");
 
       const text = await res.text();
-      expect(text).toContain('id="grimoire-capture-status"');
+      expect(text).toContain('id="grimoire-capture-save"');
       expect(text).toContain('/capture/bookmarklet.js"');
       expect(text).not.toContain("legacy-token");
 
@@ -303,17 +303,43 @@ describe("capture endpoint", () => {
       expect(count?.count).toBe(0);
     });
 
-    it("serves the same-origin bridge script that posts authenticated capture requests", async () => {
+    it("serves a bridge script that takes no token and talks to no opener", async () => {
       const res = await app.request("/capture/bookmarklet.js");
       expect(res.status).toBe(200);
-      expect(res.headers.get("cache-control")).toBe("no-store");
       expect(res.headers.get("content-type")).toContain("application/javascript");
 
       const text = await res.text();
-      expect(text).toContain('fetch("/capture"');
-      expect(text).toContain('Authorization: "Bearer " + request.token');
-      expect(text).toContain("grimoire-bookmarklet-result");
-      expect(text).not.toContain("token=");
+      expect(() => new Function(text)).not.toThrow();
+      expect(text).toContain('fetch("/capture/bookmarklet"');
+      expect(text).not.toMatch(/Authorization|postMessage|window\.opener/);
+    });
+
+    async function save(headers: Record<string, string>) {
+      return app.request("/capture/bookmarklet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({
+          url: "https://example.com/from-bookmarklet",
+          title: "From bookmarklet",
+          source: { client: "bookmarklet", selected_text: "Picked" },
+        }),
+      });
+    }
+
+    it("saves without a token for the bridge's own origin", async () => {
+      const res = await save({ Origin: "http://127.0.0.1:3210" });
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as CaptureResponse;
+      expect(body.data.capture?.source_client).toBe("bookmarklet");
+      expect(body.data.capture?.selected_text).toBe("Picked");
+    });
+
+    it("rejects other web pages and browser extensions", async () => {
+      for (const origin of ["https://evil.example", "null", "chrome-extension://abcdefghijklmnop"]) {
+        expect((await save({ Origin: origin })).status).toBe(403);
+      }
+      const count = db.query<{ count: number }, []>("SELECT COUNT(*) AS count FROM bookmarks").get();
+      expect(count?.count).toBe(0);
     });
   });
 });

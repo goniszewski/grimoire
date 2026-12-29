@@ -5,7 +5,8 @@ import { join } from "path";
 import { tmpdir } from "os";
 import { createBackupRoute, applyRetentionPolicy, createBackupSnapshot } from "../../routes/backup.js";
 import { runMigrations } from "../../db/migrations.js";
-import { cronToIntervalMs, nextCronRunAt } from "../../lib/cron.js";
+import { loadDeviceIdentity } from "../../backup/device.js";
+import { isValidCron, nextCronRunAt } from "../../lib/cron.js";
 import { settingsManager } from "../../settings.js";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -46,37 +47,41 @@ function restoreConfigHome(): void {
 
 // ─── Cron utilities ───────────────────────────────────────────────────────────
 
-describe("cronToIntervalMs", () => {
-  it("returns 1 day for a daily schedule (0 3 * * *)", () => {
-    expect(cronToIntervalMs("0 3 * * *")).toBe(24 * 60 * 60_000);
+describe("nextCronRunAt across the end of daylight saving time", () => {
+  it("never returns a time before the one given during the repeated hour", () => {
+    const originalTz = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    try {
+      // 01:01 on the second pass through the 01:00 hour.
+      const after = new Date("2026-11-01T06:01:00Z");
+      expect(nextCronRunAt("30 * * * *", after)?.toISOString()).toBe("2026-11-01T07:30:00.000Z");
+    } finally {
+      process.env.TZ = originalTz ?? "Etc/UTC";
+    }
+  });
+});
+
+describe("parseCron", () => {
+  it("accepts steps, ranges and lists", () => {
+    expect(isValidCron("0 */6 * * *")).toBe(true);
+    expect(isValidCron("15,45 9-17 * * 1-5")).toBe(true);
+    expect(isValidCron("0 3 1 * *")).toBe(true);
+    expect(isValidCron("0 3 * * 7")).toBe(true);
   });
 
-  it("returns 1 day for any fixed-hour schedule", () => {
-    expect(cronToIntervalMs("30 6 * * *")).toBe(24 * 60 * 60_000);
-  });
-
-  it("returns 1 week when dow is specified", () => {
-    expect(cronToIntervalMs("0 3 * * 0")).toBe(7 * 24 * 60 * 60_000);
-  });
-
-  it("returns 1 week when dom is specified", () => {
-    expect(cronToIntervalMs("0 3 1 * *")).toBe(7 * 24 * 60 * 60_000);
-  });
-
-  it("returns 1 hour when only minute is fixed", () => {
-    expect(cronToIntervalMs("30 * * * *")).toBe(60 * 60_000);
-  });
-
-  it("falls back to 1 day for invalid expression", () => {
-    expect(cronToIntervalMs("not-a-cron")).toBe(24 * 60 * 60_000);
-  });
-
-  it("falls back to 1 day when all fields are wildcards", () => {
-    expect(cronToIntervalMs("* * * * *")).toBe(24 * 60 * 60_000);
+  it("rejects unsupported or out-of-range expressions", () => {
+    expect(isValidCron("not-a-cron")).toBe(false);
+    expect(isValidCron("* *")).toBe(false);
+    expect(isValidCron("60 3 * * *")).toBe(false);
+    expect(isValidCron("0 3 * JAN *")).toBe(false);
+    expect(isValidCron("0 3 L * *")).toBe(false);
+    expect(isValidCron("0 */0 * * *")).toBe(false);
   });
 });
 
 describe("nextCronRunAt", () => {
+  const from = new Date(2026, 0, 14, 10, 20, 30); // Wed 14 Jan 2026 10:20:30 local
+
   it("returns a Date in the future for a daily schedule", () => {
     const next = nextCronRunAt("0 3 * * *");
     expect(next).not.toBeNull();
@@ -88,23 +93,34 @@ describe("nextCronRunAt", () => {
     expect(nextCronRunAt("* *")).toBeNull();
   });
 
-  it("returns null when hour field is a wildcard (next run indeterminate)", () => {
-    expect(nextCronRunAt("* * * * *")).toBeNull();
-    expect(nextCronRunAt("0 * * * *")).toBeNull();
+  it("evaluates wildcard hours as real cron does", () => {
+    expect(nextCronRunAt("* * * * *", from)).toEqual(new Date(2026, 0, 14, 10, 21));
+    expect(nextCronRunAt("0 * * * *", from)).toEqual(new Date(2026, 0, 14, 11, 0));
   });
 
   it("sets the correct hour and minute", () => {
-    const next = nextCronRunAt("30 14 * * *");
-    expect(next).not.toBeNull();
-    expect(next!.getHours()).toBe(14);
-    expect(next!.getMinutes()).toBe(30);
+    expect(nextCronRunAt("30 14 * * *", from)).toEqual(new Date(2026, 0, 14, 14, 30));
+    expect(nextCronRunAt("30 9 * * *", from)).toEqual(new Date(2026, 0, 15, 9, 30));
   });
 
-  it("defaults minute to 0 when minute field is wildcard", () => {
-    const next = nextCronRunAt("* 3 * * *");
-    expect(next).not.toBeNull();
-    expect(next!.getHours()).toBe(3);
-    expect(next!.getMinutes()).toBe(0);
+  it("starts at minute 0 of the matching hour when minute is a wildcard", () => {
+    expect(nextCronRunAt("* 3 * * *", from)).toEqual(new Date(2026, 0, 15, 3, 0));
+  });
+
+  it("honours hour steps instead of firing hourly", () => {
+    expect(nextCronRunAt("0 */6 * * *", from)).toEqual(new Date(2026, 0, 14, 12, 0));
+    const after = nextCronRunAt("0 */6 * * *", new Date(2026, 0, 14, 12, 0))!;
+    expect(after).toEqual(new Date(2026, 0, 14, 18, 0));
+  });
+
+  it("honours day-of-month (monthly) and day-of-week (weekly)", () => {
+    expect(nextCronRunAt("0 3 1 * *", from)).toEqual(new Date(2026, 1, 1, 3, 0));
+    expect(nextCronRunAt("0 3 * * 0", from)).toEqual(new Date(2026, 0, 18, 3, 0));
+    expect(nextCronRunAt("0 3 * * 7", from)).toEqual(new Date(2026, 0, 18, 3, 0));
+  });
+
+  it("returns null for a schedule that never fires", () => {
+    expect(nextCronRunAt("0 0 31 2 *", from)).toBeNull();
   });
 });
 
@@ -135,11 +151,11 @@ describe("applyRetentionPolicy", () => {
   it("deletes oldest backups beyond retention count", async () => {
     // Create 4 snapshots with small delays to get distinct timestamps
     for (let i = 0; i < 4; i++) {
-      await createBackupSnapshot(db, backupsDir);
+      await createBackupSnapshot(db, backupsDir, { dataDir: tmpDir, trigger: "scheduled" });
       await Bun.sleep(5);
     }
 
-    const deleted = applyRetentionPolicy(backupsDir, 2);
+    const deleted = applyRetentionPolicy(backupsDir, 2, { deviceId: loadDeviceIdentity(tmpDir).id });
     expect(deleted).toBe(2);
 
     // Only 2 remain
@@ -151,20 +167,20 @@ describe("applyRetentionPolicy", () => {
   });
 
   it("does nothing when backups are within retention count", async () => {
-    await createBackupSnapshot(db, backupsDir);
-    await createBackupSnapshot(db, backupsDir);
+    await createBackupSnapshot(db, backupsDir, { dataDir: tmpDir });
+    await createBackupSnapshot(db, backupsDir, { dataDir: tmpDir });
 
-    const deleted = applyRetentionPolicy(backupsDir, 5);
+    const deleted = applyRetentionPolicy(backupsDir, 5, { deviceId: loadDeviceIdentity(tmpDir).id });
     expect(deleted).toBe(0);
   });
 
   it("deletes all but one when retention_count is 1", async () => {
     for (let i = 0; i < 3; i++) {
-      await createBackupSnapshot(db, backupsDir);
+      await createBackupSnapshot(db, backupsDir, { dataDir: tmpDir, trigger: "scheduled" });
       await Bun.sleep(5);
     }
 
-    const deleted = applyRetentionPolicy(backupsDir, 1);
+    const deleted = applyRetentionPolicy(backupsDir, 1, { deviceId: loadDeviceIdentity(tmpDir).id });
     expect(deleted).toBe(2);
   });
 });
@@ -293,6 +309,15 @@ describe("PUT /backup/schedule", () => {
     expect(res.status).toBe(422);
     const json = await res.json() as { error: string };
     expect(json.error).toInclude("cron");
+  });
+
+  it("returns 422 for a cron expression the scheduler cannot evaluate", async () => {
+    const res = await app.request("/backup/schedule", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cron: "0 3 L * *" }),
+    });
+    expect(res.status).toBe(422);
   });
 
   it("returns 422 for empty cron string", async () => {

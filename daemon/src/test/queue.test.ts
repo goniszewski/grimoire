@@ -155,7 +155,68 @@ describe("JobQueue SQLite persistence", () => {
 
     expect(recovered?.id).toBe(job.id);
     expect(recovered?.status).toBe(JobStatus.Running);
-    expect(recovered?.attempts).toBe(0);
+    // The interruption counts as an attempt so a job that kills the daemon
+    // cannot be re-run forever on every restart.
+    expect(recovered?.attempts).toBe(1);
+  });
+
+  it("fails an interrupted job once interruptions reach max attempts", () => {
+    const queue = new JobQueue(db, { maxAttempts: 2 });
+    const job = queue.enqueue("ingest", {
+      bookmarkId: "bookmark-wedged",
+      url: "https://example.com/wedged",
+    });
+
+    expect(queue.dequeue()?.id).toBe(job.id);
+    const second = new JobQueue(db, { maxAttempts: 2 });
+    expect(second.dequeue()?.id).toBe(job.id);
+
+    const third = new JobQueue(db, { maxAttempts: 2 });
+    expect(third.dequeue()).toBeNull();
+    const stored = third.getById(job.id);
+    expect(stored?.status).toBe(JobStatus.Failed);
+    expect(stored?.attempts).toBe(2);
+    expect(stored?.error).toMatch(/interrupted/i);
+  });
+
+  it("records a pipeline failure when an interrupted job exhausts its attempts", () => {
+    const bookmarkId = crypto.randomUUID();
+    db.run(
+      "INSERT INTO bookmarks (id, url, domain, title, status) VALUES (?, ?, 'example.com', 't', 'fetched')",
+      [bookmarkId, "https://example.com/stuck"]
+    );
+    const queue = new JobQueue(db, { maxAttempts: 1 });
+    queue.enqueue("ingest", { bookmarkId, url: "https://example.com/stuck" });
+    expect(queue.dequeue()).not.toBeNull();
+
+    new JobQueue(db, { maxAttempts: 1 });
+
+    const failure = db
+      .query<{ stage: string; message: string; retryable: number }, [string]>(
+        "SELECT stage, message, retryable FROM pipeline_failures WHERE bookmark_id = ?"
+      )
+      .get(bookmarkId);
+    expect(failure?.stage).toBe("extract");
+    expect(failure?.message).toMatch(/interrupted/i);
+    expect(failure?.retryable).toBe(1);
+  });
+
+  it("does not record a pipeline failure for an interrupted job that will be retried", () => {
+    const bookmarkId = crypto.randomUUID();
+    db.run(
+      "INSERT INTO bookmarks (id, url, domain, title) VALUES (?, ?, 'example.com', 't')",
+      [bookmarkId, "https://example.com/retry"]
+    );
+    const queue = new JobQueue(db, { maxAttempts: 3 });
+    queue.enqueue("ingest", { bookmarkId, url: "https://example.com/retry" });
+    expect(queue.dequeue()).not.toBeNull();
+
+    new JobQueue(db, { maxAttempts: 3 });
+
+    const count = db
+      .query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM pipeline_failures WHERE bookmark_id = ?")
+      .get(bookmarkId)?.n;
+    expect(count).toBe(0);
   });
 
   it("reschedules failed jobs with exponential backoff before marking them failed", () => {

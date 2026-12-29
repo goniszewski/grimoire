@@ -4,11 +4,19 @@ Also published at [goniszewski.com/grimoire/faq](https://goniszewski.com/grimoir
 
 ## Can I sync my bookmarks across devices?
 
-Not yet. Grimoire is local-first and single-user for `1.4.0`. Backups are snapshot-based, so you can move or restore a saved backup, but there is no continuous multi-device sync service.
+Not yet. Grimoire is local-first and single-user for `1.6.2`. Backups are snapshot-based, so you can move or restore a saved backup, but there is no continuous multi-device sync service.
 
 ## Is my data private?
 
 Yes, by default. Bookmarks, extracted content, notes, tags, categories, embeddings, settings, backups, and logs are stored locally. External AI providers are optional; if you configure one, the content sent to that provider is governed by that provider's terms. You can use Grimoire without AI providers.
+
+## Can I use a remote LLM with local embeddings?
+
+Yes. The LLM and embedding providers are independent. Choose your remote LLM under **LLM Provider**, then pick **Local (Ollama)** under **Embedding Provider**, set its base URL if Ollama is not on the daemon's machine, run `ollama pull nomic-embed-text`, and press **Test embeddings**.
+
+## Can Grimoire fall back to another AI provider?
+
+Yes. Add **Fallback providers** under Settings → AI. If the primary LLM fails while enriching a bookmark, the fallbacks are tried in order. Embeddings do not have fallbacks.
 
 ## What happens if the daemon crashes?
 
@@ -68,14 +76,14 @@ the rename and uses `littleimp` as its direct archive command.
 
 ## Does it work on Windows?
 
-There is no native Windows installer in `1.4.0`. Docker on Windows with WSL2 is the supported path. Keep Docker port publishing bound to loopback, for example `127.0.0.1:3210:3210`.
+There is no native Windows installer in `1.6.2`. Docker on Windows with WSL2 is the supported path. Keep Docker port publishing bound to loopback, for example `127.0.0.1:3210:3210`.
 
 ## Can I run it on a server?
 
 The [hosted public demo](https://goniszewski.com/grimoire/demo/) is only a
 static, client-only showcase with synthetic session data; it has no hosted
 library. For a private library, you can run Grimoire through Docker, but
-Grimoire itself is not a public-server product in `1.4.0`. Keep the daemon
+Grimoire itself is not a public-server product in `1.6.2`. Keep the daemon
 loopback-bound or put an authenticated tunnel, VPN, or reverse proxy in front
 of it before traffic reaches Grimoire. Reverse-proxy browser access also
 requires the exact public origin in `CORS_ORIGINS`. See

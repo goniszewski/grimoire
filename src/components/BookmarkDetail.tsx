@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { useDraftAutosave } from "@/hooks/use-draft-autosave";
 import { clearDraft, editDraftKey, isStringDraft, loadDraft } from "@/lib/draft-storage";
 import { useQuery } from "@tanstack/react-query";
-import { UIBookmark as Bookmark } from "@/hooks/use-bookmarks";
+import { UIBookmark as Bookmark, bookmarkDetailKey } from "@/hooks/use-bookmarks";
+import { toast } from "@/hooks/use-toast";
 import { getBookmark } from "@/lib/api";
 import {
   Dialog,
@@ -33,7 +34,7 @@ interface BookmarkDetailProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onUpdateTags: (id: string, tags: string[]) => void;
-  onUpdateCategory: (id: string, category: string) => void;
+  onUpdateCategory: (id: string, category: string) => Promise<boolean> | boolean | void;
   onUpdateField: (id: string, field: "title" | "url" | "summary", value: string) => Promise<void> | void;
   onUpdateNotes: (id: string, notes: string | null) => Promise<void> | void;
   onPin?: (id: string, callbacks: { onSuccess: () => void; onError: () => void }) => void;
@@ -45,6 +46,18 @@ interface BookmarkDetailProps {
   onMarkUnread?: (id: string, callbacks: { onSuccess: () => void; onError: () => void }) => void;
   relatedBookmarks: Bookmark[];
   onSelectRelated: (bookmark: Bookmark) => void;
+  /** Used to name the category of the freshly fetched record. */
+  categories?: Array<{ id: string; name: string }>;
+}
+
+/**
+ * Radix handles Escape on the document before the focused field sees it, so an inline
+ * editor's Escape would close the whole dialog. Fields marked data-escape-cancels-edit
+ * cancel their own edit instead; the dialog stays open.
+ */
+function keepOpenForInlineEditEscape(event: KeyboardEvent): void {
+  const target = event.target;
+  if (target instanceof Element && target.closest("[data-escape-cancels-edit]")) event.preventDefault();
 }
 
 export function BookmarkDetail({
@@ -64,6 +77,7 @@ export function BookmarkDetail({
   onMarkUnread,
   relatedBookmarks,
   onSelectRelated,
+  categories,
 }: BookmarkDetailProps) {
   const isMobile = useIsMobile();
   const [editingTitle, setEditingTitle] = useState(false);
@@ -102,7 +116,7 @@ export function BookmarkDetail({
   };
 
   const detailQuery = useQuery({
-    queryKey: ["bookmark-detail", bookmarkId],
+    queryKey: bookmarkDetailKey(bookmarkId),
     queryFn: () => getBookmark(bookmarkId!),
     enabled: open && !!bookmarkId,
     staleTime: 10_000,
@@ -110,13 +124,38 @@ export function BookmarkDetail({
 
   if (!bookmark) return null;
 
-  const detailData = detailQuery.data?.data;
+  // The per-id detail query is the source of truth once loaded: the bookmark prop may be
+  // a snapshot (palette, Related, share link) that list refetches never refresh, and
+  // updateBookmarkMutation patches and invalidates this key.
+  const detailData = detailQuery.data?.data?.id === bookmark.id ? detailQuery.data.data : undefined;
   const detailContent = detailData?.content;
   const detailMedia = normaliseBookmarkMediaSet(detailData?.media);
+  const detailCategory = (() => {
+    if (!detailData) return bookmark.category;
+    if (!detailData.category_id) return "Uncategorized";
+    if (detailData.category_id === bookmark.category_id && bookmark.category !== "Uncategorized") return bookmark.category;
+    return categories?.find((c) => c.id === detailData.category_id)?.name ?? bookmark.category;
+  })();
   const bookmarkWithDetail: Bookmark =
     detailData !== undefined
       ? {
           ...bookmark,
+          url: detailData.url,
+          title: detailData.title ?? detailData.url,
+          rawTitle: detailData.title,
+          domain: detailData.domain,
+          tags: detailData.tags,
+          category: detailCategory,
+          category_id: detailData.category_id,
+          status: detailData.status,
+          updatedAt: detailData.updated_at,
+          is_pinned: detailData.is_pinned,
+          is_archived: detailData.is_archived,
+          read_later: detailData.read_later,
+          read_at: detailData.read_at,
+          opened_count: detailData.opened_count,
+          last_opened_at: detailData.last_opened_at,
+          notes: detailData.notes,
           summary: detailContent?.summary ?? bookmark.summary,
           favicon:
             normaliseDaemonMediaUrl(detailData.favicon_url) ??
@@ -128,13 +167,19 @@ export function BookmarkDetail({
       : bookmark;
 
   const handleTitleSubmit = () => {
-    if (titleInput.trim() && titleInput.trim() !== bookmark.title) {
+    if (titleInput.trim() && titleInput.trim() !== bookmarkWithDetail.title) {
       // Keep the draft until the save succeeds, so a failed save can be restored.
       const draftKey = titleDraftKey;
       closeTitleEditor(false);
       void Promise.resolve(onUpdateField(bookmark.id, "title", titleInput.trim())).then(
         () => { if (draftKey) clearDraft(draftKey); },
-        () => undefined,
+        (error: unknown) => {
+          toast({
+            title: "Could not save title",
+            description: `${error instanceof Error ? error.message : "Unknown error"}. Your draft is kept; edit the title again to retry.`,
+            variant: "destructive",
+          });
+        },
       );
       return;
     }
@@ -153,7 +198,7 @@ export function BookmarkDetail({
           }}
         />
         <span className="text-xs text-muted-foreground font-mono">{bookmarkWithDetail.domain}</span>
-        <PipelineBadge bookmarkId={bookmark.id} initialStatus={bookmark.status} />
+        <PipelineBadge bookmarkId={bookmark.id} initialStatus={bookmarkWithDetail.status} trackIndexed />
       </div>
     </div>
   );
@@ -184,13 +229,13 @@ export function BookmarkDetail({
     </div>
   ) : (
     <div className="flex items-center gap-1.5 group/title">
-      <span className="text-lg font-semibold leading-snug">{bookmark.title}</span>
+      <span className="text-lg font-semibold leading-snug">{bookmarkWithDetail.title}</span>
       <Button
         variant="ghost"
         size="icon"
         className="h-6 w-6 shrink-0 opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100"
         aria-label="Edit bookmark title"
-        onClick={() => { setTitleInput(bookmark.title); setEditingTitle(true); }}
+        onClick={() => { setTitleInput(bookmarkWithDetail.title); setEditingTitle(true); }}
       >
         <Pencil className="h-3 w-3" />
       </Button>
@@ -218,10 +263,10 @@ export function BookmarkDetail({
   if (isMobile) {
     return (
       <Drawer open={open} onOpenChange={(o) => { onOpenChange(o); if (!o) setEditingTitle(false); }}>
-        <DrawerContent className="max-h-[85vh]">
+        <DrawerContent className="max-h-[85vh]" onEscapeKeyDown={keepOpenForInlineEditEscape}>
           <DrawerHeader className="text-left pb-2">
             {headerContent}
-            <DrawerTitle className="sr-only">{bookmark.title}</DrawerTitle>
+            <DrawerTitle className="sr-only">{bookmarkWithDetail.title}</DrawerTitle>
             {editableTitle}
           </DrawerHeader>
           <div className="overflow-y-auto px-4 pb-6">
@@ -234,10 +279,10 @@ export function BookmarkDetail({
 
   return (
     <Dialog open={open} onOpenChange={(o) => { onOpenChange(o); if (!o) setEditingTitle(false); }}>
-      <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto" onEscapeKeyDown={keepOpenForInlineEditEscape}>
         <DialogHeader>
           {headerContent}
-          <DialogTitle className="sr-only">{bookmark.title}</DialogTitle>
+          <DialogTitle className="sr-only">{bookmarkWithDetail.title}</DialogTitle>
           {editableTitle}
         </DialogHeader>
         {content}

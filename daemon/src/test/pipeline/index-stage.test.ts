@@ -15,7 +15,7 @@ import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import { runPipeline } from "../../pipeline/pipeline.js";
 import * as extractor from "../../pipeline/extractor.js";
-import { SearchRepository } from "../../db/search-repository.js";
+import { SearchRepository, replaceBookmarkFtsRow } from "../../db/search-repository.js";
 import { makeTestDb } from "../helpers/db.js";
 import { mockFetch } from "../helpers/fetch.js";
 import * as bookmarkMedia from "../../media/bookmark-media.js";
@@ -332,17 +332,12 @@ describe("pipeline index stage", () => {
       [bookmarkId, "<p>imported</p>", "imported markdown without that token"]
     );
     // Seed FTS the way migrate does (description in summary column).
-    db.run(`DELETE FROM bookmarks_fts WHERE bookmark_id = ?`, [bookmarkId]);
-    db.run(
-      `INSERT INTO bookmarks_fts(bookmark_id, title, summary, tags, content)
-       VALUES (?, ?, ?, '', ?)`,
-      [
-        bookmarkId,
-        "Imported Title",
-        "uniquephasedescmigrate only in description",
-        "imported markdown without that token",
-      ]
-    );
+    replaceBookmarkFtsRow(db, bookmarkId, {
+      title: "Imported Title",
+      summary: "uniquephasedescmigrate only in description",
+      tags: "",
+      content: "imported markdown without that token",
+    });
     globalThis.fetch = mockFetch(async () => makeHtmlResponse(html, url));
 
     await runPipeline(db, { bookmarkId, url }, { preserveExistingContent: true });
@@ -509,12 +504,12 @@ describe("pipeline index stage", () => {
       "uniqueextractfaildesc",
       bookmarkId,
     ]);
-    db.run(`DELETE FROM bookmarks_fts WHERE bookmark_id = ?`, [bookmarkId]);
-    db.run(
-      `INSERT INTO bookmarks_fts(bookmark_id, title, summary, tags, content)
-       VALUES (?, 'Imported Title', 'uniqueextractfaildesc', '', '')`,
-      [bookmarkId]
-    );
+    replaceBookmarkFtsRow(db, bookmarkId, {
+      title: "Imported Title",
+      summary: "uniqueextractfaildesc",
+      tags: "",
+      content: "",
+    });
 
     const extractSpy = spyOn(extractor, "extractContent").mockImplementation(async () => {
       throw new Error("injected extract failure");

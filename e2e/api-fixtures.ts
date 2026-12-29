@@ -47,6 +47,7 @@ export function makeSettings(aiProvider: SettingsDto["ai"]["provider"] = "none")
   return {
     ai: {
       provider: aiProvider,
+      fallbacks: [],
       openai: { api_key: openaiConfigured ? "***" : "", model: "gpt-4o-mini" },
       ollama: { base_url: "http://localhost:11434", model: "llama3" },
       anthropic: {
@@ -74,6 +75,11 @@ export function makeSettings(aiProvider: SettingsDto["ai"]["provider"] = "none")
         base_url: "https://api.cheaperinference.com/v1",
         model: "gpt-5.4-mini",
       },
+      requesty: {
+        api_key: "",
+        base_url: "https://router.requesty.ai/v1",
+        model: "openai/gpt-4o-mini",
+      },
       worldrouter: {
         api_key: "",
         base_url: "https://inference-api.worldrouter.ai/v1",
@@ -83,6 +89,8 @@ export function makeSettings(aiProvider: SettingsDto["ai"]["provider"] = "none")
       embeddings: {
         provider: "openai",
         model: "text-embedding-3-small",
+        openai: { api_key: "" },
+        ollama: { base_url: "http://localhost:11434", model: "nomic-embed-text" },
         openai_compatible: {
           api_key: "",
           base_url: "http://localhost:8000/v1",
@@ -118,6 +126,7 @@ export function makeSettings(aiProvider: SettingsDto["ai"]["provider"] = "none")
             ? "http://localhost:11434/v1"
             : null,
       },
+      llm_fallbacks: [],
       embeddings: {
         enabled: embeddingsEnabled,
         provider: "openai",

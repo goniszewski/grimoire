@@ -129,6 +129,11 @@ describe("Homebrew formula packaging", () => {
     expect(formula).toContain('(bin/"littleimp").chmod 0555');
     expect(formula).toContain('(bin/"littleimpd").write');
     expect(formula).toContain('(bin/"littleimpd").chmod 0555');
+    // The daemon reports `brew services` restart commands after a restore.
+    const daemonWrapper = formula.slice(formula.indexOf('(bin/"littleimpd").write'));
+    expect(daemonWrapper.slice(0, daemonWrapper.indexOf("EOS\n", daemonWrapper.indexOf("EOS") + 3))).toContain(
+      'export LITTLEIMP_PACKAGE_MANAGER="homebrew"'
+    );
     expect(formula).toContain("service do");
     expect(formula).toContain("keep_alive true");
     expect(formula).toMatch(/HOST:\s+"127\.0\.0\.1"/);

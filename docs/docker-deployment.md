@@ -26,7 +26,7 @@ cd grimoire
 docker compose up -d
 ```
 
-Compose pulls `goniszewski/grimoire:1.4.0` for `linux/amd64` and `linux/arm64`.
+Compose pulls `goniszewski/grimoire:1.6.2` for `linux/amd64` and `linux/arm64`.
 Override the version with `GRIMOIRE_VERSION=<x.y.z> docker compose up -d`, or
 build from source with `docker compose build`.
 
@@ -75,7 +75,7 @@ The Docker image sets these runtime defaults:
 | `DATA_DIR` | `/data` | SQLite database, backups, and runtime data. |
 | `XDG_CONFIG_HOME` | `/data/config` | Persisted settings directory inside the data volume. |
 | `HOME` | `/data` | Writable home directory for the non-root container user. |
-| `CORS_ORIGINS` | built-in loopback development origins | Comma-separated exact browser origins trusted for writes through an authenticated reverse proxy or non-default browser-facing port. |
+| `CORS_ORIGINS` | none (only the daemon's own origin is trusted in production) | Comma-separated exact browser origins trusted for writes through an authenticated reverse proxy or non-default browser-facing port. |
 | `ALLOWED_HOSTS` | none | Comma-separated extra hostnames accepted in the `Host` header, for example `host.docker.internal`. `localhost`, IP addresses, and `CORS_ORIGINS` hostnames are always accepted. |
 | `NODE_ENV` | `production` | Production error responses and logging defaults. |
 | `LOG_FORMAT` | `json` | Structured container logs. |
@@ -83,22 +83,42 @@ The Docker image sets these runtime defaults:
 AI and embedding execution uses persisted Settings UI/API values first.
 Environment variables are only first-start or unattended defaults.
 
+`config.json` (under `XDG_CONFIG_HOME`) stores only the values you have
+changed in Settings; everything else follows the environment. Versions before
+this change saved every setting on each save, so a `config.json` written by an
+older version can still hold copies of environment values, for example
+`BACKUP_S3_*` fields or AI provider `"none"`. Those saved values keep winning
+over the environment until you change them in Settings or delete the keys from
+`config.json` and restart the container.
+
 | Variable | Description |
 |----------|-------------|
 | `LLM_API_KEY` | Seeds OpenAI LLM execution and makes the default AI provider `openai`. |
 | `LLM_BASE_URL` | Optional OpenAI-compatible LLM endpoint override. |
 | `LLM_MODEL` | Default OpenAI LLM model. |
-| `EMBEDDING_API_KEY` | Optional embedding API key override. Falls back to `LLM_API_KEY`. |
+| `EMBEDDING_API_KEY` | Embedding API key, used when no embedding key is saved in Settings. Required when the embedding endpoint is neither `api.openai.com` nor the `LLM_BASE_URL` address; `LLM_API_KEY` is never sent there. |
 | `EMBEDDING_BASE_URL` | Optional OpenAI-compatible embedding endpoint override. |
 | `EMBEDDING_MODEL` | Default embedding model. |
 
 Additional LLM providers are configured through persisted Settings after
 startup: Anthropic, OpenRouter, custom OpenAI-compatible chat endpoints,
-DeepSeek international, Cheaper Inference, and WorldRouter each have separate
-API key, base URL, and model fields. A LiteLLM proxy takes a base URL, a model chosen from the
+DeepSeek international, Cheaper Inference, Requesty, and WorldRouter each have separate API
+key, base URL, and model fields. A LiteLLM proxy takes a base URL, a model chosen from the
 list the proxy serves, and an optional virtual key.
-Custom OpenAI-compatible embeddings use their own provider, API key, base URL,
-and model instead of sharing the selected LLM provider.
+Embeddings are configured independently of the LLM provider, so you can use a
+remote LLM with local embeddings:
+
+- **OpenAI** embeddings use the key saved under *Embedding Provider*. If it is
+  empty and the endpoint is `api.openai.com`, they use the saved OpenAI LLM
+  key, then `EMBEDDING_API_KEY`, then `LLM_API_KEY`. For any other endpoint
+  they use `EMBEDDING_API_KEY`, then `LLM_API_KEY` only if the endpoint is the
+  same address as `LLM_BASE_URL`.
+- **Ollama** embeddings use their own base URL; if empty, the Ollama LLM URL.
+- **OpenAI compatible** embeddings have their own base URL, key and model.
+
+Optional **fallback LLM providers** (Settings → AI → Fallback providers) are
+tried in order when the primary provider fails during enrichment. Each fallback
+keeps its own credentials; embeddings have no fallback.
 
 Example OpenAI override:
 
@@ -129,11 +149,18 @@ curl -X PUT http://127.0.0.1:3210/settings \
       },
       "embeddings": {
         "provider": "ollama",
-        "model": "nomic-embed-text"
+        "model": "nomic-embed-text",
+        "ollama": { "base_url": "http://ollama:11434" }
       }
     }
   }'
 ```
+
+`embeddings.ollama.base_url` is optional when the LLM provider is also Ollama
+(it falls back to `ai.ollama.base_url`) but required when the LLM is remote.
+Inside a container, `localhost` is the Grimoire container itself; use the
+Ollama service name or `host.docker.internal` for an Ollama running on the
+host.
 
 The commented Ollama port mapping is loopback-only
 (`127.0.0.1:11434:11434`) so local tools can still reach Ollama without
@@ -142,26 +169,43 @@ exposing it to the network.
 ## Data and Backups
 
 The `grimoire-data` volume contains the SQLite database, backups, and runtime
-data. Prefer the in-app backup/restore flow for portable snapshots.
+data. Prefer the in-app backup/restore flow for portable snapshots. See
+[Backups](./03-using-grimoire.md#backups) for what a snapshot contains and what
+a restore keeps.
 
-For emergency volume-level backup:
+Compose prefixes the volume with the project name (for example
+`grimoire_grimoire-data`; check with `docker volume ls`), so a bare
+`-v grimoire-data:/data` would mount a different, empty volume. The commands
+below borrow the volume from the `grimoire` container instead, so they work
+whatever the project name is. The container must exist (`docker compose stop`
+keeps it; after `docker compose down`, run `docker compose create` first).
+
+For emergency volume-level backup, stop Grimoire so the database is consistent:
 
 ```sh
+docker compose stop
 docker run --rm \
-  -v grimoire-data:/data \
+  --volumes-from grimoire \
   -v "$PWD":/backup \
   alpine tar czf /backup/grimoire-data.tar.gz /data
+docker compose start
+```
+
+Check that the archive contains the database before relying on it:
+
+```sh
+tar tzf grimoire-data.tar.gz | grep littleimp.db
 ```
 
 For emergency volume-level restore, stop Grimoire first:
 
 ```sh
-docker compose down
+docker compose stop
 docker run --rm \
-  -v grimoire-data:/data \
+  --volumes-from grimoire \
   -v "$PWD":/backup \
   alpine tar xzf /backup/grimoire-data.tar.gz -C /
-docker compose up -d
+docker compose start
 ```
 
 ## Health and Logs

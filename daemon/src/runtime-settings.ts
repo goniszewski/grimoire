@@ -1,5 +1,6 @@
 import { Config } from "./config.js";
 import { settingsManager } from "./settings.js";
+import { redactUrlForLog } from "./lib/public-url.js";
 import type { AiProvider, EmbeddingProvider, Settings } from "./settings.js";
 import type { EmbeddingConfig } from "./ai/embeddings.js";
 import type { ProviderLlmConfig } from "./ai/llm-provider.js";
@@ -21,6 +22,7 @@ export interface RuntimeCapability {
 
 export interface RuntimeCapabilities {
   llm: RuntimeCapability;
+  llm_fallbacks: RuntimeCapability[];
   embeddings: RuntimeCapability;
   capabilities: {
     enrichment: boolean;
@@ -32,6 +34,11 @@ export interface RuntimeCapabilities {
 
 export interface EffectiveRuntimeSettings {
   llmConfig: EffectiveLlmConfig | null;
+  /**
+   * Fully configured fallback providers, in order, with the primary and
+   * duplicates removed. Empty when the primary provider is "none".
+   */
+  llmFallbackConfigs: EffectiveLlmConfig[];
   embeddingConfig: EffectiveEmbeddingConfig | null;
   runtime: RuntimeCapabilities;
 }
@@ -45,6 +52,7 @@ export const LITELLM_BASE_URL = "http://localhost:4000";
 const KEYED_OPENAI_COMPATIBLE_BASE_URLS = {
   deepseek: "https://api.deepseek.com",
   cheaperinference: "https://api.cheaperinference.com/v1",
+  requesty: "https://router.requesty.ai/v1",
   worldrouter: "https://inference-api.worldrouter.ai/v1",
 } as const;
 type KeyedOpenAiCompatibleProvider = keyof typeof KEYED_OPENAI_COMPATIBLE_BASE_URLS;
@@ -62,6 +70,7 @@ const AI_PROVIDERS = new Set<AiProvider>([
   "openai_compatible",
   "deepseek",
   "cheaperinference",
+  "requesty",
   "worldrouter",
   "litellm",
   "none",
@@ -88,6 +97,30 @@ function selectedAiProvider(settings: Settings): AiProvider {
     : "none";
 }
 
+/** Valid, de-duplicated fallbacks excluding the primary. Disabled when AI is off. */
+function fallbackProviderList(settings: Settings, primary: AiProvider): AiProvider[] {
+  if (primary === "none") return [];
+  const raw = (settings.ai.fallbacks ?? []) as unknown[];
+  const seen = new Set<AiProvider>([primary]);
+  const result: AiProvider[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || item === "none" || !AI_PROVIDERS.has(item as AiProvider)) continue;
+    const provider = item as AiProvider;
+    if (seen.has(provider)) continue;
+    seen.add(provider);
+    result.push(provider);
+  }
+  return result;
+}
+
+/** Resolve a single provider using its saved settings (for per-provider connection tests). */
+export function resolveLlmConfigForProvider(
+  settings: Settings,
+  provider: AiProvider
+): EffectiveLlmConfig | null {
+  return resolveLlmConfig(settings, provider);
+}
+
 function selectedEmbeddingProvider(settings: Settings): EmbeddingProvider | "none" {
   const provider = settings.ai.embeddings.provider as unknown;
   return typeof provider === "string" && EMBEDDING_PROVIDERS.has(provider as EmbeddingProvider)
@@ -95,8 +128,21 @@ function selectedEmbeddingProvider(settings: Settings): EmbeddingProvider | "non
     : "none";
 }
 
+function isOpenAiHost(baseUrl: string): boolean {
+  try {
+    return new URL(baseUrl).hostname.toLowerCase() === new URL(OPENAI_BASE_URL).hostname;
+  } catch {
+    return false;
+  }
+}
+
 function normalizeBaseUrl(raw: string, fallback: string): string {
   return (clean(raw) || fallback).replace(/\/+$/, "");
+}
+
+/** Embedding Ollama URL, falling back to the LLM Ollama URL when unset. */
+function embeddingOllamaBaseUrl(settings: Settings): string {
+  return clean(settings.ai.embeddings.ollama.base_url) || settings.ai.ollama.base_url;
 }
 
 function normalizeOllamaOpenAiBaseUrl(raw: string): string {
@@ -109,8 +155,10 @@ function normalizeAnthropicBaseUrl(raw: string): string {
   return baseUrl.endsWith("/v1") ? baseUrl : `${baseUrl}/v1`;
 }
 
-function resolveLlmConfig(settings: Settings): EffectiveLlmConfig | null {
-  const provider = selectedAiProvider(settings);
+function resolveLlmConfig(
+  settings: Settings,
+  provider: AiProvider = selectedAiProvider(settings)
+): EffectiveLlmConfig | null {
   if (provider === "none") return null;
 
   if (provider === "openai") {
@@ -204,6 +252,8 @@ function resolveLlmConfig(settings: Settings): EffectiveLlmConfig | null {
       baseUrl: normalizeBaseUrl(config.base_url, KEYED_OPENAI_COMPATIBLE_BASE_URLS[provider]),
       apiKey,
       model,
+      // DeepSeek thinks by default, which categorising a bookmark does not need.
+      ...(provider === "deepseek" ? { extraBody: { thinking: { type: "disabled" } } } : {}),
     };
   }
 
@@ -216,14 +266,26 @@ function resolveEmbeddingConfig(settings: Settings): EffectiveEmbeddingConfig | 
 
   if (provider === "openai") {
     const model = clean(settings.ai.embeddings.model) || Config.EMBEDDING_MODEL;
+    const baseUrl = normalizeBaseUrl(Config.EMBEDDING_BASE_URL, OPENAI_BASE_URL);
+    const savedKey = cleanSecret(settings.ai.openai.api_key);
+    // An embedding-specific key only ever goes to the host it was configured
+    // for, and it always wins.
+    const envKey = cleanSecret(Config.EMBEDDING_API_KEY);
+    // The saved OpenAI LLM key is an OpenAI secret and is only ever sent to
+    // api.openai.com. LLM_API_KEY also serves embeddings at exactly the
+    // LLM_BASE_URL address, where it is configured to go anyway. For any other
+    // endpoint (a proxy or third party), only an embedding key is used.
+    const llmEnvKey = cleanSecret(Config.LLM_API_KEY);
+    const sharesLlmEndpoint = baseUrl === normalizeBaseUrl(Config.LLM_BASE_URL, OPENAI_BASE_URL);
     const apiKey =
-      cleanSecret(settings.ai.openai.api_key) ||
-      cleanSecret(Config.EMBEDDING_API_KEY) ||
-      cleanSecret(Config.LLM_API_KEY);
+      cleanSecret(settings.ai.embeddings.openai.api_key) ||
+      (isOpenAiHost(baseUrl)
+        ? savedKey || envKey || llmEnvKey
+        : envKey || (sharesLlmEndpoint ? llmEnvKey : ""));
     if (!apiKey || !model) return null;
     return {
       provider: "openai",
-      baseUrl: normalizeBaseUrl(Config.EMBEDDING_BASE_URL, OPENAI_BASE_URL),
+      baseUrl,
       apiKey,
       model,
     };
@@ -234,7 +296,7 @@ function resolveEmbeddingConfig(settings: Settings): EffectiveEmbeddingConfig | 
     if (!model) return null;
     return {
       provider: "ollama",
-      baseUrl: normalizeOllamaOpenAiBaseUrl(settings.ai.ollama.base_url),
+      baseUrl: normalizeOllamaOpenAiBaseUrl(embeddingOllamaBaseUrl(settings)),
       apiKey: "",
       model,
     };
@@ -265,12 +327,15 @@ function runtimeCapability(
     enabled: effective !== null,
     provider: effective?.provider ?? provider,
     model: effective?.model ?? model,
-    base_url: effective?.baseUrl ?? baseUrl,
+    // Never expose embedded credentials in API responses (GET /settings runtime).
+    base_url: (effective?.baseUrl ?? baseUrl) ? redactUrlForLog(effective?.baseUrl ?? baseUrl ?? "") : null,
   };
 }
 
-function configuredLlmModel(settings: Settings): string | null {
-  const provider = selectedAiProvider(settings);
+function configuredLlmModel(
+  settings: Settings,
+  provider: AiProvider = selectedAiProvider(settings)
+): string | null {
   if (provider === "openai") return clean(settings.ai.openai.model) || Config.LLM_MODEL;
   if (provider === "ollama") return clean(settings.ai.ollama.model) || null;
   if (provider === "anthropic") return clean(settings.ai.anthropic.model) || null;
@@ -281,8 +346,10 @@ function configuredLlmModel(settings: Settings): string | null {
   return null;
 }
 
-function configuredLlmBaseUrl(settings: Settings): string | null {
-  const provider = selectedAiProvider(settings);
+function configuredLlmBaseUrl(
+  settings: Settings,
+  provider: AiProvider = selectedAiProvider(settings)
+): string | null {
   if (provider === "openai") return normalizeBaseUrl(Config.LLM_BASE_URL, OPENAI_BASE_URL);
   if (provider === "ollama") return normalizeOllamaOpenAiBaseUrl(settings.ai.ollama.base_url);
   if (provider === "anthropic") return normalizeAnthropicBaseUrl(settings.ai.anthropic.base_url);
@@ -301,7 +368,7 @@ function configuredEmbeddingBaseUrl(settings: Settings): string | null {
     return normalizeBaseUrl(Config.EMBEDDING_BASE_URL, OPENAI_BASE_URL);
   }
   if (provider === "ollama") {
-    return normalizeOllamaOpenAiBaseUrl(settings.ai.ollama.base_url);
+    return normalizeOllamaOpenAiBaseUrl(embeddingOllamaBaseUrl(settings));
   }
   if (provider === "openai_compatible") {
     return normalizeBaseUrl(settings.ai.embeddings.openai_compatible.base_url, "");
@@ -325,6 +392,11 @@ export function resolveRuntimeSettings(
 ): EffectiveRuntimeSettings {
   const llmConfig = resolveLlmConfig(settings);
   const embeddingConfig = resolveEmbeddingConfig(settings);
+  const primaryProvider = selectedAiProvider(settings);
+  const fallbackProviders = fallbackProviderList(settings, primaryProvider);
+  const llmFallbackConfigs = fallbackProviders
+    .map((provider) => resolveLlmConfig(settings, provider))
+    .filter((config): config is EffectiveLlmConfig => config !== null);
 
   const runtime: RuntimeCapabilities = {
     llm: runtimeCapability(
@@ -333,6 +405,14 @@ export function resolveRuntimeSettings(
       configuredLlmBaseUrl(settings),
       llmConfig
     ),
+    llm_fallbacks: fallbackProviders.map((provider) =>
+      runtimeCapability(
+        provider,
+        configuredLlmModel(settings, provider),
+        configuredLlmBaseUrl(settings, provider),
+        resolveLlmConfig(settings, provider)
+      )
+    ),
     embeddings: runtimeCapability(
       selectedEmbeddingProvider(settings),
       configuredEmbeddingModel(settings),
@@ -340,12 +420,12 @@ export function resolveRuntimeSettings(
       embeddingConfig
     ),
     capabilities: {
-      enrichment: llmConfig !== null,
+      enrichment: llmConfig !== null || llmFallbackConfigs.length > 0,
       semantic_search: embeddingConfig !== null,
       related_bookmarks: embeddingConfig !== null,
       organization_agent: embeddingConfig !== null,
     },
   };
 
-  return { llmConfig, embeddingConfig, runtime };
+  return { llmConfig, llmFallbackConfigs, embeddingConfig, runtime };
 }

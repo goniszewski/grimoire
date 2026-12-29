@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { resolveLegacySourcePaths, resolveLegacyUploadPath, LegacySourceError } from "./legacy-paths.js";
@@ -33,23 +33,86 @@ function openSourceDbSnapshot(dbPath: string): {
     }
   };
 
-  let source: Database | undefined;
-  let readTransactionOpen = false;
   try {
-    // Serialize the source from one read transaction. This includes committed
-    // WAL pages in one SQLite image instead of racing separate sidecar copies.
-    source = new Database(dbPath, { readonly: true });
-    source.exec("BEGIN;");
-    readTransactionOpen = true;
-    const bytes = source.serialize();
-    source.exec("COMMIT;");
-    readTransactionOpen = false;
-    writeFileSync(snapshotPath, bytes, { mode: 0o600 });
+    try {
+      if (isWalDatabaseMissingSidecars(dbPath)) {
+        // Opening this in place, even read-only, makes SQLite create -wal/-shm
+        // beside the user's file whenever the directory is writable (Homebrew
+        // SQLite, which the daemon loads for sqlite-vec, does; the macOS system
+        // build refuses instead). With no -wal there are no pending pages to
+        // capture, so a plain copy is a complete snapshot.
+        throw new Error("WAL-mode database without -wal/-shm sidecars");
+      }
+      writeFileSync(snapshotPath, serializeReadOnly(dbPath), { mode: 0o600 });
+    } catch (readOnlyErr) {
+      // A busy/locked source is live (v0.5 still running or mid-checkpoint).
+      // Copying the main file and -wal separately would race the writer and
+      // can yield a torn snapshot, so report it instead of falling back.
+      if (isBusyOrLocked(readOnlyErr)) throw toSourceError(readOnlyErr);
+      // A WAL-mode db.sqlite copied or archived without its -wal/-shm sidecars
+      // cannot be opened read-only by some SQLite builds (macOS system SQLite:
+      // "unable to open database file" / serialize "Out of memory"). Fall back to
+      // copying the file (plus any sidecars) into the private temp dir and opening
+      // that copy read-write, so recovery/sidecars never touch the source path.
+      copySourceFiles(dbPath, snapshotPath, readOnlyErr);
+    }
 
     // Open the disposable snapshot read-write so WAL -shm can be created beside
     // the copy. query_only still blocks mutations; the user's source path is untouched.
-    const db = new Database(snapshotPath);
+    let db: Database;
+    try {
+      db = new Database(snapshotPath);
+      // Force SQLite to read the header so unreadable files fail here, not later.
+      db.query("SELECT COUNT(*) FROM sqlite_master").get();
+    } catch (err) {
+      throw toSourceError(err);
+    }
     return { db, cleanup };
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
+}
+
+/**
+ * True when the header says WAL mode (file format versions 2) but the -wal or
+ * -shm file is missing, e.g. a db.sqlite copied or archived on its own. A live
+ * WAL database always has both while a connection is open.
+ */
+function isWalDatabaseMissingSidecars(dbPath: string): boolean {
+  if (existsSync(`${dbPath}-wal`) && existsSync(`${dbPath}-shm`)) return false;
+  const header = Buffer.alloc(20);
+  let fd: number | undefined;
+  try {
+    fd = openSync(dbPath, "r");
+    if (readSync(fd, header, 0, header.length, 0) < header.length) return false;
+  } catch {
+    // Let the normal open path report unreadable files.
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  if (header.toString("latin1", 0, 16) !== "SQLite format 3\u0000") return false;
+  return header[18] === 2 || header[19] === 2;
+}
+
+/**
+ * Serialize the source from one read transaction. This includes committed
+ * WAL pages in one SQLite image instead of racing separate sidecar copies.
+ */
+function serializeReadOnly(dbPath: string): Uint8Array {
+  let source: Database | undefined;
+  let readTransactionOpen = false;
+  try {
+    source = new Database(dbPath, { readonly: true });
+    source.exec("BEGIN;");
+    readTransactionOpen = true;
+    // Touch the schema so an unreadable file fails before serialize().
+    source.query("SELECT COUNT(*) FROM sqlite_master").get();
+    const bytes = source.serialize();
+    source.exec("COMMIT;");
+    readTransactionOpen = false;
+    return bytes;
   } catch (err) {
     if (readTransactionOpen) {
       try {
@@ -58,11 +121,38 @@ function openSourceDbSnapshot(dbPath: string): {
         // best-effort transaction cleanup
       }
     }
-    cleanup();
     throw err;
   } finally {
     source?.close();
   }
+}
+
+function copySourceFiles(dbPath: string, snapshotPath: string, cause: unknown): void {
+  try {
+    copyFileSync(dbPath, snapshotPath);
+    chmodSync(snapshotPath, 0o600);
+    for (const suffix of ["-wal", "-journal"]) {
+      if (existsSync(`${dbPath}${suffix}`)) {
+        copyFileSync(`${dbPath}${suffix}`, `${snapshotPath}${suffix}`);
+        chmodSync(`${snapshotPath}${suffix}`, 0o600);
+      }
+    }
+  } catch {
+    throw toSourceError(cause);
+  }
+}
+
+function isBusyOrLocked(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const code = (err as Error & { code?: unknown }).code;
+  if (typeof code === "string" && /^SQLITE_(BUSY|LOCKED)/.test(code)) return true;
+  return /database is locked|database table is locked|database is busy/i.test(err.message);
+}
+
+function toSourceError(err: unknown): LegacySourceError {
+  if (err instanceof LegacySourceError) return err;
+  const detail = err instanceof Error ? err.message : String(err);
+  return new LegacySourceError(`Could not open v0.5 database: ${detail}`);
 }
 
 function asString(value: unknown, fallback = ""): string {

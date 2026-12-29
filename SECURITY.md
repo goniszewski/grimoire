@@ -4,6 +4,10 @@
 
 | Version | Supported |
 | --- | --- |
+| `1.6.2` | Yes |
+| `1.6.1` | Yes |
+| `1.6.0` | Yes |
+| `1.5.0` | Yes |
 | `1.4.0` | Yes |
 | `1.3.1` | Yes |
 | `1.3.0` | Yes |
@@ -34,7 +38,7 @@ Please include:
 
 ## Security Boundary Summary
 
-Grimoire is local-first, single-user, and loopback-first for `1.4.0`.
+Grimoire is local-first, single-user, and loopback-first for `1.6.2`.
 
 - Native daemon default: `127.0.0.1:3210`.
 - Docker host port default: `127.0.0.1:3210:3210`.
@@ -107,8 +111,10 @@ other sites cannot frame the UI.
 - Request-body caps enforced while reading the stream, so chunked bodies
   (no `Content-Length`) and bodies larger than their declared
   `Content-Length` are rejected with `413` just like oversized declared
-  bodies. Mutating routes cap at 64 KiB by default, `/capture` at 256 KiB,
-  `/settings` at 512 KiB, and `/import` at 10 MiB.
+  bodies. Mutating routes cap at 256 KiB by default; backup, restore,
+  reprocess, integration-token, and other control routes cap at 64 KiB;
+  `/bookmarks` and `/bookmarks/:id` at 640 KiB (notes up to 100 000
+  characters); `/settings` at 512 KiB; and `/import` at 10 MiB.
 
 ### Data Protection
 
@@ -127,10 +133,17 @@ other sites cannot frame the UI.
 
 - The intended one-command installer verifies the published SHA-256 checksum
   before extraction.
-- Detached `.asc` signatures are verified when published or explicitly
-  provided.
-- The packaged `grimoire update install` flow verifies checksums, verifies
-  optional detached signatures, rejects unsafe archive layouts, runs the native
+- Detached `.asc` signatures are required. The one-command installer verifies
+  each archive's signature against the pinned Grimoire release key and refuses
+  to run the archive's installer when no signature is published or `gpg` is
+  not installed. Setting `LITTLEIMP_ALLOW_UNSIGNED_UPGRADE=1` is an explicit
+  opt-out that falls back to checksum verification only; the checksum comes
+  from the same host as the archive, so it does not protect against a tampered
+  release.
+- The packaged `grimoire update install` flow verifies checksums, requires a
+  detached signature by default (`--allow-unsigned` or
+  `LITTLEIMP_ALLOW_UNSIGNED_UPGRADE=1` opts out), rejects unsafe archive
+  layouts, runs the native
   installer in upgrade mode, and confirms `/health` reports the upgraded
   version. The legacy `littleimp` alias has the same behavior for native
   packaged installs; Homebrew-managed installs are upgraded with
@@ -155,7 +168,7 @@ expired review dates fail the check. The same gate runs in CI (Quality Gates,
 - Any local process that can reach `127.0.0.1:3210` can call unprotected REST
   routes. This is part of the local-first trust model.
 - Grimoire is not designed for multi-user hosts or shared public servers in
-  `1.1.0`.
+  `1.6.1`.
 - DNS rebinding is not fully mitigated and is accepted only because the daemon
   is loopback-only.
 - Content extraction fetches user-supplied public URLs. Protections reduce
@@ -176,7 +189,8 @@ expired review dates fail the check. The same gate runs in CI (Quality Gates,
 3. Protect your OS account and avoid untrusted local processes.
 4. Use local LLM providers when you do not want content sent to external AI
    services.
-5. Verify release archives with checksums and signatures where available.
+5. Verify release archives with their checksums and signatures, and do not set
+   `LITTLEIMP_ALLOW_UNSIGNED_UPGRADE=1` unless you trust the download source.
 6. Keep backups and encrypted backup passwords separately.
 7. Review imported bookmarks before processing large imports.
 
@@ -196,7 +210,7 @@ When contributing:
 
 ## Future Security Work
 
-These are not shipped in `1.1.0`:
+These are not shipped in `1.6.1`:
 
 - Optional authentication for future public or multi-user modes.
 - Per-client rate limiting for authenticated non-local deployment modes.

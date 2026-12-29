@@ -2,15 +2,27 @@ import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Keyboard } from "lucide-react";
 
-const shortcuts = [
-  { keys: ["⌘", "K"], description: "Focus search bar" },
-  { keys: ["⌘", "N"], description: "Add new bookmark" },
-  { keys: ["?"], description: "Show this cheat sheet" },
-  { keys: ["Paste"], description: "Auto-save a URL from clipboard" },
-];
+function isApplePlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+  const platform = nav.userAgentData?.platform ?? nav.platform ?? "";
+  return /mac|iphone|ipad|ipod/i.test(platform);
+}
+
+function getShortcuts(): Array<{ keys: string[]; description: string }> {
+  const mod = isApplePlatform() ? "⌘" : "Ctrl";
+  return [
+    { keys: [mod, "K"], description: "Open command palette" },
+    // Cmd/Ctrl+N opens a browser window in normal tabs, so plain N is the listed key.
+    { keys: ["N"], description: "Add new bookmark" },
+    { keys: ["?"], description: "Show this cheat sheet" },
+    { keys: ["Paste"], description: "Auto-save a URL from clipboard" },
+  ];
+}
 
 export function KeyboardShortcuts() {
   const [open, setOpen] = useState(false);
+  const shortcuts = getShortcuts();
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
