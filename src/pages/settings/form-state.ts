@@ -12,6 +12,7 @@ export const PROVIDER_LABELS: Record<Provider, string> = {
   deepseek: "DeepSeek",
   cheaperinference: "Cheaper Inference",
   requesty: "Requesty",
+  aiapi_network: "AI API (aiapi.network)",
   litellm: "LiteLLM",
   none: "None",
 };
@@ -25,9 +26,10 @@ export const FALLBACK_PROVIDER_OPTIONS: FallbackProvider[] = [
   "deepseek",
   "cheaperinference",
   "requesty",
+  "aiapi_network",
   "litellm",
 ];
-export type ApiKeyProvider = "anthropic" | "openrouter" | "openai_compatible" | "deepseek" | "cheaperinference" | "requesty" | "litellm";
+export type ApiKeyProvider = "anthropic" | "openrouter" | "openai_compatible" | "deepseek" | "cheaperinference" | "requesty" | "aiapi_network" | "litellm";
 
 export interface ApiKeyProviderFormState {
   api_key: string;
@@ -46,6 +48,7 @@ export interface AiFormState {
   deepseek: ApiKeyProviderFormState;
   cheaperinference: ApiKeyProviderFormState;
   requesty: ApiKeyProviderFormState;
+  aiapi_network: ApiKeyProviderFormState;
   litellm: ApiKeyProviderFormState;
 }
 
@@ -122,6 +125,11 @@ export const apiKeyProviderMeta: Record<ApiKeyProvider, {
     baseUrlPlaceholder: "https://router.requesty.ai/v1",
     modelPlaceholder: "openai/gpt-4o-mini",
   },
+  aiapi_network: {
+    apiKeyPlaceholder: "aiapi_...",
+    baseUrlPlaceholder: "https://api.aiapi.network/v1",
+    modelPlaceholder: "deepseek-v4.1-flash",
+  },
   litellm: {
     apiKeyPlaceholder: "optional virtual key (sk-...)",
     baseUrlPlaceholder: "http://localhost:4000",
@@ -164,6 +172,11 @@ export function defaultAiFormState(): AiFormState {
       api_key: "",
       base_url: "https://router.requesty.ai/v1",
       model: "openai/gpt-4o-mini",
+    },
+    aiapi_network: {
+      api_key: "",
+      base_url: "https://api.aiapi.network/v1",
+      model: "deepseek-v4.1-flash",
     },
     litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
   };
@@ -209,6 +222,7 @@ export function aiFormStateFromSettings(settings: Partial<ApiSettings["ai"]> | u
     deepseek: mergeApiKeyProvider(defaults.deepseek, settings?.deepseek),
     cheaperinference: mergeApiKeyProvider(defaults.cheaperinference, settings?.cheaperinference),
     requesty: mergeApiKeyProvider(defaults.requesty, settings?.requesty),
+    aiapi_network: mergeApiKeyProvider(defaults.aiapi_network, settings?.aiapi_network),
     litellm: mergeApiKeyProvider(defaults.litellm, settings?.litellm),
   };
 }

@@ -476,6 +476,7 @@ export const DEMO_SETTINGS: SettingsDto = {
     deepseek: { api_key: "", base_url: "https://example.invalid/deepseek", model: "deepseek-chat" },
     cheaperinference: { api_key: "", base_url: "https://example.invalid/cheaperinference", model: "gpt-5.4-mini" },
     requesty: { api_key: "", base_url: "https://example.invalid/requesty", model: "openai/gpt-4o-mini" },
+    aiapi_network: { api_key: "", base_url: "https://example.invalid/aiapi-network", model: "deepseek-v4.1-flash" },
     litellm: { api_key: "", base_url: "https://example.invalid/litellm", model: "gpt-4o-mini" },
     embeddings: {
       provider: "openai",

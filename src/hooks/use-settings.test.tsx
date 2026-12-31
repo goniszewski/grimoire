@@ -33,6 +33,7 @@ function settingsResponse(runtimeEnrichment: boolean) {
         deepseek: { api_key: "", base_url: "https://api.deepseek.com", model: "deepseek-v4-flash" },
         cheaperinference: { api_key: "", base_url: "https://api.cheaperinference.com/v1", model: "gpt-5.4-mini" },
         requesty: { api_key: "", base_url: "https://router.requesty.ai/v1", model: "openai/gpt-4o-mini" },
+        aiapi_network: { api_key: "", base_url: "https://api.aiapi.network/v1", model: "deepseek-v4.1-flash" },
         litellm: { api_key: "", base_url: "http://localhost:4000", model: "gpt-4o-mini" },
         embeddings: {
           provider: "openai" as const,
