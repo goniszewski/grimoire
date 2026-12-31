@@ -993,6 +993,20 @@ describe("settings-driven AI runtime configuration", () => {
         expectedOpenRouterTitle: null,
       },
       {
+        provider: "aiapi_network",
+        patch: {
+          aiapi_network: {
+            api_key: "aiapi-network-key",
+            base_url: "https://api.aiapi.network/v1",
+            model: "deepseek-v4.1-flash",
+          },
+        },
+        expectedUrl: "https://api.aiapi.network/v1/chat/completions",
+        expectedAuth: "Bearer aiapi-network-key",
+        expectedModel: "deepseek-v4.1-flash",
+        expectedOpenRouterTitle: null,
+      },
+      {
         provider: "litellm",
         patch: {
           litellm: {

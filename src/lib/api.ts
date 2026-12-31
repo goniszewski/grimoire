@@ -403,6 +403,11 @@ export interface ApiSettings {
       base_url: SettingsDto["ai"]["requesty"]["base_url"];
       model: SettingsDto["ai"]["requesty"]["model"];
     };
+    aiapi_network: {
+      api_key: SettingsDto["ai"]["aiapi_network"]["api_key"];
+      base_url: SettingsDto["ai"]["aiapi_network"]["base_url"];
+      model: SettingsDto["ai"]["aiapi_network"]["model"];
+    };
     litellm: {
       api_key: SettingsDto["ai"]["litellm"]["api_key"];
       base_url: SettingsDto["ai"]["litellm"]["base_url"];
