@@ -7,14 +7,10 @@ import { CategoryRepository } from "../db/category-repository.js";
 import { SearchRepository, SearchMode } from "../db/search-repository.js";
 import { JobQueue } from "../queue.js";
 import { log } from "../logger.js";
-import { isPublicHttpUrl, redactUrlForLog } from "../lib/public-url.js";
+import { parsePublicHttpUrl, redactUrlForLog } from "../lib/public-url.js";
 import { resolveRuntimeSettings } from "../runtime-settings.js";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-function isValidUrl(raw: string): boolean {
-  return isPublicHttpUrl(raw);
-}
 
 function safeDecode(value: string): string {
   try {
@@ -242,14 +238,18 @@ export function createMcpServer(deps: McpDeps): McpServer {
       }),
     },
     ({ url, title }) => {
-      if (!isValidUrl(url)) {
+      const parsedUrl = parsePublicHttpUrl(url);
+      if (!parsedUrl.ok) {
         return textContent(
           `Invalid URL: "${url}". Only http/https URLs to public hosts are accepted.`
         );
       }
 
+      // Store and dedupe on the trimmed URL, matching POST /bookmarks.
+      const normalizedUrl = parsedUrl.href;
+
       // Idempotency check
-      const existing = bookmarkRepo.findByUrl(url);
+      const existing = bookmarkRepo.findByUrl(normalizedUrl);
       if (existing) {
         if (existing.is_trashed) {
           return textContent(
@@ -266,10 +266,10 @@ export function createMcpServer(deps: McpDeps): McpServer {
         );
       }
 
-      const bookmark = bookmarkRepo.create(url, title);
+      const bookmark = bookmarkRepo.create(normalizedUrl, title);
       deps.queue.enqueue("ingest", { bookmarkId: bookmark.id, url: bookmark.url });
 
-      log.info("MCP add_bookmark", { bookmarkId: bookmark.id, url: redactUrlForLog(url) });
+      log.info("MCP add_bookmark", { bookmarkId: bookmark.id, url: redactUrlForLog(normalizedUrl) });
 
       return textContent(
         `Saved! Bookmark id:${bookmark.id} — the content extraction pipeline has started.`

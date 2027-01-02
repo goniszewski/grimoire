@@ -55,6 +55,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   refetch occurs.
 - Bookmarks left unprocessed because the daemon stopped before queueing them
   are now queued at startup.
+- The MCP `add_bookmark` tool trims the URL before checking for duplicates and
+  saving, as `POST /bookmarks` does.
 
 ### Security
 - After 30 failed integration token attempts within a minute, token-protected
